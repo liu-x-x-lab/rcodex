@@ -31,7 +31,10 @@ const MODEL_OPTIONS_RETRY_MS = 30_000;
 const WARM_STANDBY_IDLE_MS = 10 * 60_000;
 const MAX_PERMISSION_SUMMARY_BYTES = 1024;
 const MAX_PERMISSION_COMMAND_BYTES = 4000;
-const CANONICAL_EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"] as const;
+const CANONICAL_EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const MAX_CONFIG_MODEL_OPTIONS = 256;
+const MAX_THOUGHT_OPTIONS = 32;
+const MAX_AVAILABLE_MODELS = 1024;
 
 export interface AntigravityTurn {
   sessionId: string;
@@ -1183,39 +1186,117 @@ function selectConfigValues(option: SessionConfigOption | undefined): Array<{ va
     .filter((item) => Boolean(item.value));
 }
 
-function modelOptionsFromSessionResult(
+function splitModelVariantEffort(
+  modelId: string,
+  sortedKnownEfforts: readonly string[],
+): { baseId: string; effort: string } | undefined {
+  for (const effort of sortedKnownEfforts) {
+    if (modelId.length <= effort.length + 1) continue;
+    const separator = modelId[modelId.length - effort.length - 1];
+    if ((separator === "-" || separator === ":") && modelId.endsWith(effort)) {
+      return {
+        baseId: modelId.slice(0, modelId.length - effort.length - 1),
+        effort,
+      };
+    }
+  }
+  return undefined;
+}
+
+function extractVariantLabelBase(
+  rawName: string | undefined,
+  effort: string,
+  effortLabel: string | undefined,
+): string | undefined {
+  const name = typeof rawName === "string" ? rawName.trim() : "";
+  if (!name || !name.endsWith(")")) return undefined;
+  const openParen = name.lastIndexOf(" (");
+  if (openParen <= 0) return undefined;
+  const suffixLabel = name.slice(openParen + 2, -1).trim().toLowerCase();
+  if (!suffixLabel) return undefined;
+  if (
+    suffixLabel !== effort.toLowerCase()
+    && suffixLabel !== effortLabel?.trim().toLowerCase()
+  ) {
+    return undefined;
+  }
+  const baseLabel = name.slice(0, openParen).trim();
+  return baseLabel || undefined;
+}
+
+function appendBoundedEffort(
+  target: Map<string, string[]>,
+  key: string,
+  effort: string,
+): void {
+  let list = target.get(key);
+  if (!list) {
+    list = [];
+    target.set(key, list);
+  }
+  if (list.length < MAX_THOUGHT_OPTIONS && !list.includes(effort)) {
+    list.push(effort);
+  }
+}
+
+function sortEfforts(efforts: string[]): string[] {
+  return efforts.slice().sort((a, b) => {
+    const ai = CANONICAL_EFFORT_ORDER.indexOf(a as (typeof CANONICAL_EFFORT_ORDER)[number]);
+    const bi = CANONICAL_EFFORT_ORDER.indexOf(b as (typeof CANONICAL_EFFORT_ORDER)[number]);
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  });
+}
+
+export function modelOptionsFromSessionResult(
   options: SessionConfigOption[] | undefined,
   modelsInfo?: AntigravitySessionModelsInfo,
 ): AntigravityModelOption[] {
-  const baseModels = modelOptionsFromConfig(options);
+  const baseModels = modelOptionsFromConfig(options).slice(0, MAX_CONFIG_MODEL_OPTIONS);
   if (baseModels.length === 0) return [];
   const thoughtOption = options?.find((option) => option.type === "select"
     && (option.category === "thought_level" || option.id === "thought_level"));
-  const thoughtValues = selectConfigValues(thoughtOption);
+  const thoughtValues = selectConfigValues(thoughtOption).slice(0, MAX_THOUGHT_OPTIONS);
   const effortLabels = new Map<string, string>(thoughtValues.map((item) => [item.value, item.name]));
   const knownEfforts = new Set<string>([...CANONICAL_EFFORT_ORDER, ...effortLabels.keys()]);
+  const sortedKnownEfforts = [...knownEfforts].sort((a, b) => b.length - a.length);
   const currentModelId = currentConfigValue(options, "model");
   const currentThought = currentConfigValue(options, "thought_level");
-  const availableIds = new Set(
-    (modelsInfo?.availableModels ?? [])
-      .map((item) => typeof item.modelId === "string" ? item.modelId.trim() : "")
-      .filter(Boolean),
-  );
+
+  // 单趟预索引 availableModels：同时兼容 `<modelId>-<effort>`、`<modelId>:<effort>`
+  // 以及 agy 自定义/路由模型在 configOptions 中使用显示名 slug 聚合变体的协议格式。
+  const availableIds = new Set<string>();
+  const effortsById = new Map<string, string[]>();
+  const effortsByLabel = new Map<string, string[]>();
+  for (const item of (modelsInfo?.availableModels ?? []).slice(0, MAX_AVAILABLE_MODELS)) {
+    const modelId = typeof item.modelId === "string" ? item.modelId.trim() : "";
+    if (!modelId || modelId.length > 256) continue;
+    availableIds.add(modelId);
+    const variant = splitModelVariantEffort(modelId, sortedKnownEfforts);
+    if (!variant) continue;
+    appendBoundedEffort(effortsById, variant.baseId, variant.effort);
+    const labelBase = extractVariantLabelBase(item.name, variant.effort, effortLabels.get(variant.effort));
+    if (labelBase) appendBoundedEffort(effortsByLabel, labelBase, variant.effort);
+  }
+
+  const labelCounts = new Map<string, number>();
+  for (const model of baseModels) {
+    labelCounts.set(model.label, (labelCounts.get(model.label) ?? 0) + 1);
+  }
 
   return baseModels.map((model) => {
     let matchedEfforts: string[] = [];
     if (availableIds.size > 0) {
-      const prefix = `${model.id}-`;
-      for (const variantId of availableIds) {
-        if (!variantId.startsWith(prefix)) continue;
-        const suffix = variantId.slice(prefix.length);
-        if (knownEfforts.has(suffix) && !matchedEfforts.includes(suffix)) matchedEfforts.push(suffix);
+      const byId = effortsById.get(model.id);
+      const byLabel = !byId && labelCounts.get(model.label) === 1
+        ? effortsByLabel.get(model.label)
+        : undefined;
+      const rawMatched = byId ?? byLabel;
+      if (rawMatched && rawMatched.length > 0) {
+        matchedEfforts = sortEfforts(rawMatched);
+      } else if (model.id === currentModelId && thoughtValues.length > 0) {
+        // 当前模型在 configOptions 中已直接暴露 thought_level，即使变体列表未能对齐也按真实配置开放。
+        matchedEfforts = thoughtValues.map((item) => item.value);
       }
-      matchedEfforts.sort((a, b) => {
-        const ai = CANONICAL_EFFORT_ORDER.indexOf(a as (typeof CANONICAL_EFFORT_ORDER)[number]);
-        const bi = CANONICAL_EFFORT_ORDER.indexOf(b as (typeof CANONICAL_EFFORT_ORDER)[number]);
-        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-      });
     } else if (thoughtValues.length > 0) {
       matchedEfforts = thoughtValues.map((item) => item.value);
     }
