@@ -22,6 +22,7 @@ export const SESSION_GROUP_EXPANDED_KEY = "rcodexConsoleExpandedSessionGroups";
 export const SESSION_GROUP_COLLAPSED_KEY = "rcodexConsoleCollapsedSessionGroups";
 export const SESSION_LIST_COLLAPSED_KEY = "rcodexConsoleSessionListCollapsed";
 export const SESSION_CREATE_TYPE_KEY = "rcodexConsoleLastSessionType";
+export const SESSION_SEND_SHORTCUT_KEY = "rcodexConsoleSendShortcut";
 export const CONSOLE_CLIENT_INSTANCE_ID_KEY = "rcodexConsoleClientInstanceId";
 export const SESSION_EVENT_FETCH_LIMIT = 300;
 
@@ -96,6 +97,9 @@ export function createConsoleState(globalScope = globalThis) {
     view: storageValue(globalScope.sessionStorage, VIEW_KEY, "sessions"),
     themeMode: storageValue(globalScope.localStorage, THEME_KEY, "system"),
     themeFamily: storageValue(globalScope.localStorage, THEME_FAMILY_KEY, "openclaw"),
+    sendShortcut: storageValue(globalScope.localStorage, SESSION_SEND_SHORTCUT_KEY, "ctrl-enter") === "enter"
+      ? "enter"
+      : "ctrl-enter",
     refreshTimer: 0,
     consoleReconnect: createReconnectState(),
     sessionReconcileQueue: createLimitedTaskQueue(2),

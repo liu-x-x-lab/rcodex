@@ -2,6 +2,64 @@ export const MAX_PENDING_SESSION_FILES = 5;
 export const MAX_PENDING_WORKSPACE_REFERENCES = 5;
 export const MAX_WORKSPACE_REFERENCE_FILE_BYTES = 1_048_576;
 export const MAX_WORKSPACE_REFERENCE_TOTAL_BYTES = 2 * 1_048_576;
+export const SESSION_SEND_SHORTCUT_MODES = Object.freeze(["ctrl-enter", "enter"]);
+export const DEFAULT_SESSION_SEND_SHORTCUT = "ctrl-enter";
+
+export function normalizeSessionSendShortcut(value) {
+  return value === "enter" ? "enter" : DEFAULT_SESSION_SEND_SHORTCUT;
+}
+
+export function nextSessionSendShortcut(value) {
+  return normalizeSessionSendShortcut(value) === "enter" ? "ctrl-enter" : "enter";
+}
+
+export function shouldSubmitPromptOnKeydown(event, mode = DEFAULT_SESSION_SEND_SHORTCUT) {
+  // 忽略中文等输入法组合态（含旧浏览器 keyCode 229），防止选词回车误发送。
+  if (!event || event.key !== "Enter" || event.isComposing || event.keyCode === 229) {
+    return false;
+  }
+  if (normalizeSessionSendShortcut(mode) === "enter") {
+    return !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+  }
+  return Boolean((event.ctrlKey || event.metaKey) && !event.altKey);
+}
+
+export function isMacPlatform(navigatorLike = globalThis?.navigator) {
+  const platform = String(navigatorLike?.userAgentData?.platform || navigatorLike?.platform || "");
+  if (/mac/i.test(platform)) {
+    return true;
+  }
+  return /macintosh|mac os x/i.test(String(navigatorLike?.userAgent || ""));
+}
+
+export function sessionSendShortcutPresentation(
+  mode = DEFAULT_SESSION_SEND_SHORTCUT,
+  { isMac = false } = {},
+) {
+  const normalized = normalizeSessionSendShortcut(mode);
+  const modifierOptionLabel = isMac ? "⌘ + ↵" : "Ctrl + ↵";
+  const enterOptionLabel = "↵";
+  if (normalized === "enter") {
+    return {
+      mode: "enter",
+      isEnterSend: true,
+      isMac: Boolean(isMac),
+      modifierOptionLabel,
+      enterOptionLabel,
+      promptPlaceholderKey: "继续输入需求，Enter 发送，Shift+Enter 换行",
+    };
+  }
+  return {
+    mode: "ctrl-enter",
+    isEnterSend: false,
+    isMac: Boolean(isMac),
+    modifierOptionLabel,
+    enterOptionLabel,
+    promptPlaceholderKey: isMac
+      ? "继续输入需求，⌘+Enter 发送"
+      : "继续输入需求，Ctrl+Enter 发送",
+  };
+}
 
 function fileIdentity(file) {
   return [file?.name || "", Number(file?.size || 0), Number(file?.lastModified || 0)].join(":");

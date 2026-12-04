@@ -613,6 +613,7 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
 #view-providers.console-workbench-page .provider-add-inline .provider-add-dialog-card,
 #view-providers.console-workbench-page .extension-oauth-config,
 #view-system.console-workbench-page .system-connection-grid > .panel,
+#view-system.console-workbench-page .system-preferences-panel,
 #view-system.console-workbench-page :is(.system-monitor-group, .connection-status-panel, .approval-section),
 #view-automation.console-workbench-page .notification-ilink-binding,
 .models-dev-import-panel {
