@@ -393,3 +393,118 @@ test("ACP 轮次结束的 3M 整轮累计不会覆盖 usage_update 记录的当�
   assert.equal(tokenUsage.turnUsage.totalTokens, 3_000_000);
   assert.equal(tokenUsage.total.totalTokens, 3_000_000);
 });
+
+test("modelOptionsFromSessionResult 兼容冒号变体、自定义路由聚合模型与当前模型 thought_level 兜底", async () => {
+  const { modelOptionsFromSessionResult } = await import("./antigravity-runtime-client.js");
+  const { applyModelReasoning } = await import("./provider-model-options.js");
+
+  const configOptions = [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: "model-neon-·-https://router.example",
+      options: [
+        { value: "model-neon-·-https://router.example", name: "Model Neon · https://router.example" },
+        { value: "auto/model-neon", name: "Model Neon · routing group" },
+        { value: "https-router-example/model-carbon", name: "Model Carbon · https://router.example" },
+        { value: "provider-a/colon-model", name: "Colon Model" },
+        { value: "official-hyphen", name: "Official Hyphen" },
+      ],
+    },
+    {
+      id: "thought_level",
+      name: "Thinking Level",
+      category: "thought_level",
+      type: "select",
+      currentValue: "high",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+        { value: "xhigh", name: "Extra" },
+      ],
+    },
+  ] as any;
+
+  const modelsInfo = {
+    currentModelId: "https-router-example/model-neon:high",
+    availableModels: [
+      { modelId: "https-router-example/model-neon:high", name: "Model Neon · https://router.example (High)" },
+      { modelId: "https-router-example/model-neon:low", name: "Model Neon · https://router.example (Low)" },
+      { modelId: "https-router-example/model-neon:medium", name: "Model Neon · https://router.example (Medium)" },
+      { modelId: "https-router-example/model-neon:xhigh", name: "Model Neon · https://router.example (XHigh)" },
+      { modelId: "auto/model-neon", name: "Model Neon · routing group" },
+      { modelId: "https-router-example/model-carbon", name: "Model Carbon · https://router.example" },
+      { modelId: "provider-a/colon-model:low", name: "Colon Model (Low)" },
+      { modelId: "provider-a/colon-model:high", name: "Colon Model (High)" },
+      { modelId: "official-hyphen-low", name: "Official Hyphen (Low)" },
+      { modelId: "official-hyphen-high", name: "Official Hyphen (High)" },
+      { modelId: "official-hyphen", name: "Official Hyphen" },
+    ],
+  };
+
+  const parsed = modelOptionsFromSessionResult(configOptions, modelsInfo);
+  const byId = new Map(parsed.map((item) => [item.id, item]));
+
+  assert.deepEqual(byId.get("model-neon-·-https://router.example")?.supportedReasoningEfforts, ["low", "medium", "high", "xhigh"]);
+  assert.equal(byId.get("model-neon-·-https://router.example")?.reasoning?.status, "supported");
+  assert.equal(byId.get("model-neon-·-https://router.example")?.reasoning?.defaultEffort, "high");
+  assert.equal(byId.get("model-neon-·-https://router.example")?.reasoning?.efforts.at(-1)?.label, "Extra");
+
+  assert.deepEqual(byId.get("provider-a/colon-model")?.supportedReasoningEfforts, ["low", "high"]);
+  assert.deepEqual(byId.get("official-hyphen")?.supportedReasoningEfforts, ["low", "high"]);
+  assert.equal(byId.get("auto/model-neon")?.reasoning?.status, "unsupported");
+  assert.deepEqual(byId.get("auto/model-neon")?.supportedReasoningEfforts, []);
+  assert.equal(byId.get("https-router-example/model-carbon")?.reasoning?.status, "unsupported");
+
+  // 即使当前模型切到不支持 thought_level 的模型（configOptions 不含 thought_level），其余聚合模型仍保留推理档位。
+  const withoutThought = modelOptionsFromSessionResult(
+    [{ ...configOptions[0], currentValue: "https-router-example/model-carbon" }] as any,
+    modelsInfo,
+  );
+  const neonWithoutThought = withoutThought.find((item) => item.id === "model-neon-·-https://router.example");
+  assert.deepEqual(neonWithoutThought?.supportedReasoningEfforts, ["low", "medium", "high", "xhigh"]);
+  assert.equal(neonWithoutThought?.reasoning?.status, "supported");
+  assert.equal(neonWithoutThought?.reasoning?.defaultEffort, undefined);
+
+  // 同名展示标签不发生跨模型误匹配；但当前激活模型在 configOptions 中有 thought_level 时仍应可用。
+  const duplicateLabels = modelOptionsFromSessionResult([
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: "dup-a",
+      options: [
+        { value: "dup-a", name: "Same Label" },
+        { value: "dup-b", name: "Same Label" },
+      ],
+    },
+    configOptions[1],
+  ] as any, {
+    availableModels: [
+      { modelId: "provider/dup:low", name: "Same Label (Low)" },
+      { modelId: "provider/dup:high", name: "Same Label (High)" },
+    ],
+  });
+  assert.deepEqual(duplicateLabels.find((item) => item.id === "dup-a")?.supportedReasoningEfforts, ["low", "medium", "high", "xhigh"]);
+  assert.equal(duplicateLabels.find((item) => item.id === "dup-b")?.supportedReasoningEfforts, undefined);
+
+  // 经过 applyModelReasoning 后保持 supported 状态，不会退回 unknown。
+  const resolved = applyModelReasoning(
+    { type: "antigravity" },
+    parsed.map((item) => ({
+      id: item.id,
+      label: item.label,
+      source: "config" as const,
+      supportedReasoningEfforts: item.supportedReasoningEfforts ?? [],
+      supportedServiceTiers: [],
+      reasoning: item.reasoning,
+    })),
+  );
+  const resolvedNeon = resolved.find((item) => item.id === "model-neon-·-https://router.example");
+  assert.equal(resolvedNeon?.reasoning?.status, "supported");
+  assert.deepEqual(resolvedNeon?.supportedReasoningEfforts, ["low", "medium", "high", "xhigh"]);
+});
