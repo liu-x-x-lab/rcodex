@@ -1067,6 +1067,12 @@
                           </span>
                           <span class="console-workbench-nav-badge gateway-security-pending"><strong id="approvalSecurityPendingCount">0</strong></span>
                         </button>
+                        <button id="systemPreferencesTab" class="console-workbench-nav-item" type="button" role="tab" data-tool-tab="preferences" aria-controls="gatewayPreferencesSection" aria-selected="false" tabindex="-1">
+                          <span class="console-workbench-nav-item-label">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"></path></svg>
+                            <span data-i18n="个性化设置">个性化设置</span>
+                          </span>
+                        </button>
                       </div>
                     </nav>
                   </div>
@@ -1272,6 +1278,32 @@
                             <div id="approvalRulesList" class="approval-group-list" aria-live="polite"></div>
                           </section>
                         </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="gatewayPreferencesSection" class="console-workbench-panel gateway-section-block" role="tabpanel" data-tool-panel="preferences" aria-labelledby="systemPreferencesTab" hidden>
+                    <header class="console-workbench-main-header gateway-section-heading">
+                      <div class="console-workbench-main-heading">
+                        <h3 id="gatewayPreferencesSectionTitle" data-i18n="个性化设置">个性化设置</h3>
+                      </div>
+                    </header>
+                    <div class="console-workbench-body">
+                      <div class="console-workbench-body-inner system-preferences-grid">
+                        <section class="system-preferences-group" aria-labelledby="preferencesShortcutsHeading">
+                          <h4 id="preferencesShortcutsHeading" class="system-preferences-group-heading" data-i18n="快捷键">快捷键</h4>
+                          <article class="panel system-preferences-panel" data-animate="card">
+                            <div class="system-preference-row">
+                              <label class="system-preference-label" for="preferencesSendShortcutSelect" data-i18n="发送消息">发送消息</label>
+                              <div class="system-preference-control">
+                                <select id="preferencesSendShortcutSelect" aria-label="发送消息" data-i18n-aria-label="发送消息">
+                                  <option value="ctrl-enter">Ctrl + ↵</option>
+                                  <option value="enter">↵</option>
+                                </select>
+                              </div>
+                            </div>
+                          </article>
+                        </section>
                       </div>
                     </div>
                   </section>

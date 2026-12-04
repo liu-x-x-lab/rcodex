@@ -60,6 +60,11 @@ import {
   addPendingSessionFiles,
   addPendingWorkspaceFileReference,
   clipboardImageFiles,
+  isMacPlatform,
+  nextSessionSendShortcut,
+  normalizeSessionSendShortcut,
+  sessionSendShortcutPresentation,
+  shouldSubmitPromptOnKeydown,
   uploadConsoleSessionAttachments,
 } from "./console-assets/console-session-input.js";
 import {
@@ -75,6 +80,7 @@ import {
 import {
   SESSION_LIST_COLLAPSED_KEY,
   SESSION_CREATE_TYPE_KEY,
+  SESSION_SEND_SHORTCUT_KEY,
   beginSessionDetailRequest,
   createConsoleState,
   isCurrentSessionDetailRequest,
@@ -5740,7 +5746,14 @@ test("Console 会话输入按状态自动选择继续或插话", () => {
   assert.match(source, /elements\.sessionQuickPrompts\.addEventListener\("click", handleSessionQuickPromptsClick\)/);
   assert.match(source, /sessionQuickPromptSave\.addEventListener\("click", addCustomQuickPrompt\)/);
   assert.match(source, /function handleSessionPromptKeydown\(event\)/);
-  assert.match(source, /event\.key !== "Enter"[\s\S]*?!event\.ctrlKey/);
+  assert.match(source, /!shouldSubmitPromptOnKeydown\(event, state\.sendShortcut\)/);
+  assert.match(source, /preferencesSendShortcutSelect\?\.addEventListener\("change"/);
+  assert.match(html, /id="systemPreferencesTab"[^>]*data-tool-tab="preferences"/);
+  assert.match(html, /id="gatewayPreferencesSection"[^>]*data-tool-panel="preferences"/);
+  assert.match(html, /id="preferencesSendShortcutSelect"/);
+  assert.match(html, /<option value="ctrl-enter">/);
+  assert.match(html, /<option value="enter">/);
+  assert.doesNotMatch(html, /id="sessionSendShortcutButton"/);
   assert.match(source, /sessionPromptInput\.value\.trim\(\)/);
   assert.match(source, /sessionInputForm\.requestSubmit\(elements\.sessionSubmitButton\)/);
   const interruptSource = source.match(
@@ -5764,6 +5777,61 @@ test("Console 会话输入按状态自动选择继续或插话", () => {
   const headerActions = html.match(/<div class="session-detail-actions">[\s\S]*?<\/div>/)?.[0] ?? "";
   assert.doesNotMatch(headerActions, /sessionSteerModeButton/);
   assert.doesNotMatch(headerActions, /sessionInterruptButton/);
+});
+
+test("Console 发送快捷键支持在 Ctrl+Enter 与 Enter 之间切换并忽略输入法组合态", () => {
+  assert.equal(normalizeSessionSendShortcut(undefined), "ctrl-enter");
+  assert.equal(normalizeSessionSendShortcut("invalid"), "ctrl-enter");
+  assert.equal(normalizeSessionSendShortcut("enter"), "enter");
+  assert.equal(nextSessionSendShortcut("ctrl-enter"), "enter");
+  assert.equal(nextSessionSendShortcut("enter"), "ctrl-enter");
+
+  // 默认 Ctrl/Cmd+Enter 发送，裸 Enter 不触发发送
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter" }, "ctrl-enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", ctrlKey: true }, "ctrl-enter"), true);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", metaKey: true }, "ctrl-enter"), true);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", ctrlKey: true, altKey: true }, "ctrl-enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", ctrlKey: true, isComposing: true }, "ctrl-enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", ctrlKey: true, keyCode: 229 }, "ctrl-enter"), false);
+
+  // Enter 发送模式下，裸 Enter 发送，Shift+Enter 与输入法选词均不触发发送
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter" }, "enter"), true);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", shiftKey: true }, "enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", ctrlKey: true }, "enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", metaKey: true }, "enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", altKey: true }, "enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", isComposing: true }, "enter"), false);
+  assert.equal(shouldSubmitPromptOnKeydown({ key: "Enter", keyCode: 229 }, "enter"), false);
+
+  assert.equal(isMacPlatform({ platform: "MacIntel" }), true);
+  assert.equal(isMacPlatform({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" }), true);
+  assert.equal(isMacPlatform({ platform: "Win32", userAgent: "Windows NT 10.0" }), false);
+
+  const pcDefault = sessionSendShortcutPresentation("ctrl-enter", { isMac: false });
+  assert.equal(pcDefault.isEnterSend, false);
+  assert.equal(pcDefault.modifierOptionLabel, "Ctrl + ↵");
+  assert.equal(pcDefault.enterOptionLabel, "↵");
+  assert.equal(pcDefault.promptPlaceholderKey, "继续输入需求，Ctrl+Enter 发送");
+
+  const macDefault = sessionSendShortcutPresentation("ctrl-enter", { isMac: true });
+  assert.equal(macDefault.isMac, true);
+  assert.equal(macDefault.modifierOptionLabel, "⌘ + ↵");
+  assert.equal(macDefault.enterOptionLabel, "↵");
+  assert.equal(macDefault.promptPlaceholderKey, "继续输入需求，⌘+Enter 发送");
+
+  assert.equal(sessionSendShortcutPresentation("enter").isEnterSend, true);
+  assert.equal(
+    sessionSendShortcutPresentation("enter").promptPlaceholderKey,
+    "继续输入需求，Enter 发送，Shift+Enter 换行",
+  );
+
+  const storage = new Map([[SESSION_SEND_SHORTCUT_KEY, "enter"]]);
+  const state = createConsoleState({
+    localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: "http://localhost:8787" },
+  } as any);
+  assert.equal(state.sendShortcut, "enter");
 });
 
 test("Console 会话输入栏支持当前会话模型与推理强度切换", () => {

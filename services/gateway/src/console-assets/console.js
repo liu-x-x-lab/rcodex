@@ -160,6 +160,10 @@ import {
   addPendingSessionFiles,
   addPendingWorkspaceFileReference,
   clipboardImageFiles,
+  isMacPlatform,
+  normalizeSessionSendShortcut,
+  sessionSendShortcutPresentation,
+  shouldSubmitPromptOnKeydown,
   uploadConsoleSessionAttachments,
 } from "./console-session-input.js";
 import { sessionComposerAction, sessionComposerButtonLabels } from "./console-session-composer.js?v=console-provider-capabilities-20260912-console-runtime-config-20261009-schedule-recovery-20261020-pi-direct-steer-20261028-antigravity-20261123-capabilities-deveco-code-20261126";
@@ -246,6 +250,7 @@ import {
   SESSION_LIST_COLLAPSED_KEY,
   SESSION_CREATE_TYPE_KEY,
   SESSION_QUICK_PROMPTS_KEY,
+  SESSION_SEND_SHORTCUT_KEY,
   THEME_FAMILY_KEY,
   THEME_KEY,
   VIEW_KEY,
@@ -630,6 +635,7 @@ const elements = {
   sessionPermissionLabel: document.getElementById("sessionPermissionLabel"),
   sessionPermissionPopover: document.getElementById("sessionPermissionPopover"),
   sessionPermissionOptions: document.getElementById("sessionPermissionOptions"),
+  preferencesSendShortcutSelect: document.getElementById("preferencesSendShortcutSelect"),
   sessionSubmitButton: document.getElementById("sessionSubmitButton"),
   sessionDrawer: document.getElementById("sessionDrawer"),
   sessionDrawerClose: document.getElementById("sessionDrawerClose"),
@@ -4384,11 +4390,38 @@ function handleSessionInputDrop(event) {
 }
 
 // 快捷提示词已拆分到 console-quick-prompts.js
+function renderSessionSendShortcut() {
+  state.sendShortcut = normalizeSessionSendShortcut(state.sendShortcut);
+  const presentation = sessionSendShortcutPresentation(state.sendShortcut, {
+    isMac: isMacPlatform(globalThis.navigator),
+  });
+  const select = elements.preferencesSendShortcutSelect;
+  if (select) {
+    for (const option of select.options) {
+      if (option.value === "ctrl-enter") {
+        option.textContent = presentation.modifierOptionLabel;
+      } else if (option.value === "enter") {
+        option.textContent = presentation.enterOptionLabel;
+      }
+    }
+    select.value = presentation.mode;
+    refreshThemedSelect(select);
+  }
+  if (elements.sessionPromptInput) {
+    elements.sessionPromptInput.dataset.i18nPlaceholder = presentation.promptPlaceholderKey;
+    elements.sessionPromptInput.placeholder = t(presentation.promptPlaceholderKey);
+  }
+}
+
+function selectSessionSendShortcut(mode) {
+  state.sendShortcut = normalizeSessionSendShortcut(mode);
+  setStorageValue(globalThis.localStorage, SESSION_SEND_SHORTCUT_KEY, state.sendShortcut);
+  renderSessionSendShortcut();
+}
+
 function handleSessionPromptKeydown(event) {
   if (
-    event.key !== "Enter"
-    || !event.ctrlKey
-    || event.isComposing
+    !shouldSubmitPromptOnKeydown(event, state.sendShortcut)
     || elements.sessionSubmitButton.dataset.action === "interrupt"
     || (!elements.sessionPromptInput.value.trim() && !state.sessionImageFeedback)
   ) {
@@ -8353,6 +8386,7 @@ function renderLocaleSensitiveView() {
   applyStaticConsoleTranslations(document);
   renderLocaleToggleButtons();
   renderSoundToggle();
+  renderSessionSendShortcut();
   applyTheme();
   if (!state.token) return;
   renderProviderCards(state.providers);
@@ -8915,7 +8949,7 @@ elements.sessionCreateType.addEventListener("click", (event) => {
 elements.sessionCreatePanel.addEventListener("input", captureCreateDraft);
 elements.sessionCreatePanel.addEventListener("change", captureCreateDraft);
 elements.sessionCreatePrompt.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing && event.keyCode !== 229) {
+  if (shouldSubmitPromptOnKeydown(event, state.sendShortcut) && elements.sessionCreatePrompt.value.trim()) {
     event.preventDefault();
     elements.sessionCreatePanel.requestSubmit();
   }
@@ -9206,6 +9240,9 @@ elements.sessionAgentDetailBody.addEventListener("scroll", () => {
   }
 }, { passive: true });
 elements.sessionInputForm.addEventListener("submit", submitSessionInput);
+elements.preferencesSendShortcutSelect?.addEventListener("change", () => {
+  selectSessionSendShortcut(elements.preferencesSendShortcutSelect.value);
+});
 elements.sessionPromptInput.addEventListener("input", handleSessionPromptInput);
 elements.sessionPromptInput.addEventListener("keydown", handleSessionPromptKeydown);
 elements.sessionPromptInput.addEventListener("paste", handleSessionPromptPaste);
@@ -9413,6 +9450,7 @@ renderSessionCreateReasoningOptions();
 renderSessionQuickPrompts();
 applyTheme();
 renderSoundToggle();
+renderSessionSendShortcut();
 if (state.token) {
   showDashboard();
   refreshDashboard({ refreshSessions: true }).finally(() => openConsoleSocket());
