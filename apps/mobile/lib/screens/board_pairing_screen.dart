@@ -79,7 +79,7 @@ class _BoardPairingScreenState extends State<BoardPairingScreen> {
 
   Future<void> _handleScan(zxing.Code code) async {
     final value = code.text?.trim();
-    if (value == null || value.isEmpty || _pairing) {
+    if (!mounted || value == null || value.isEmpty || _pairing) {
       return;
     }
     await _pairWithRawValue(value);
@@ -388,7 +388,7 @@ class _BoardPairingScreenState extends State<BoardPairingScreen> {
                   cropPercent: 0.68,
                   resolution: zxing.ResolutionPreset.medium,
                   lensDirection: zxing.CameraLensDirection.back,
-                  showGallery: false,
+                  showGallery: true,
                   showToggleCamera: false,
                   actionButtonsAlignment: Alignment.bottomRight,
                   actionButtonsBackgroundColor: Colors.black.withValues(
@@ -400,12 +400,14 @@ class _BoardPairingScreenState extends State<BoardPairingScreen> {
                   ),
                 ),
                 Center(
-                  child: Container(
-                    width: 220,
-                    height: 220,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: tokens.warning, width: 3),
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 220,
+                      height: 220,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: tokens.warning, width: 3),
+                      ),
                     ),
                   ),
                 ),

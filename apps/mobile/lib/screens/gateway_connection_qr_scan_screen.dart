@@ -30,7 +30,7 @@ class _GatewayConnectionQrScanScreenState
 
   Future<void> _handleScan(zxing.Code code) async {
     final value = code.text?.trim();
-    if (value == null || value.isEmpty || _handlingScan) {
+    if (!mounted || value == null || value.isEmpty || _handlingScan) {
       return;
     }
 
@@ -95,7 +95,7 @@ class _GatewayConnectionQrScanScreenState
                   resolution: gatewayQrScanResolution,
                   lensDirection: zxing.CameraLensDirection.back,
                   showScannerOverlay: gatewayQrScanShowNativeOverlay,
-                  showGallery: false,
+                  showGallery: true,
                   showToggleCamera: false,
                   actionButtonsAlignment: Alignment.bottomRight,
                   actionButtonsBackgroundColor: Colors.black.withValues(
@@ -107,12 +107,14 @@ class _GatewayConnectionQrScanScreenState
                   ),
                 ),
                 Center(
-                  child: Container(
-                    width: gatewayQrScanGuideSize,
-                    height: gatewayQrScanGuideSize,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: tokens.warning, width: 3),
+                  child: IgnorePointer(
+                    child: Container(
+                      width: gatewayQrScanGuideSize,
+                      height: gatewayQrScanGuideSize,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: tokens.warning, width: 3),
+                      ),
                     ),
                   ),
                 ),

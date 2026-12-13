@@ -36,11 +36,11 @@
 	<key>NSAppleMusicUsageDescription</key>
 	<string>rCodex 需要在你主动选择音频附件时访问媒体资料库，用于把音频作为会话附件发送给 Gateway。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>rCodex 需要在你主动拍摄附件或扫描桌面看板二维码时访问相机。</string>
+	<string>rCodex 需要在你拍摄附件、扫码登录或扫码配对桌面看板时使用相机。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>rCodex 需要在你主动录制视频附件时访问麦克风，用于随视频一起保存声音并作为会话附件发送。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>rCodex 需要在你主动选择图片或视频附件时访问照片资料库，用于把所选媒体作为会话附件发送给 Gateway。</string>
+	<string>rCodex 使用你选择的照片在本机识别登录或看板配对二维码，也可将你选择的图片或视频作为会话附件发送给 Gateway。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>rCodex 需要在你主动下载图片时将图片添加到系统相册。</string>
 	<key>UIApplicationSceneManifest</key>
