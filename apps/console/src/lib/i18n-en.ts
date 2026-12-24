@@ -5,6 +5,8 @@ export type ConsoleLocale = "zh" | "en"
 
 export const EN_EXACT_MESSAGES: Record<string, string> = {
   "正在创建会话…": "Creating session…",
+  "正在补充回复待拍板": "Replying to pending decision",
+  "取消关联": "Unlink",
   "正在发送首条消息…": "Sending message…",
   "正在上传图片…": "Uploading image…",
   "正在上传附件": "Uploading files",
@@ -5176,6 +5178,7 @@ export const EN_EXACT_MESSAGES: Record<string, string> = {
 
 // 动态模板精确匹配规则（按特异性由高到低排列，仅匹配明确的产品 UI 模式）
 export const EN_PATTERN_RULES: Array<[RegExp, (...args: string[]) => string]> = [
+  [/^正在补充回复 (.+)$/, (_, sender) => `Replying to ${sender}`],
   [/^已将「(.+)」(\d+) 人切至 (.+)$/, (_, group, n, target) => `Switched "${group}" (${n}) to ${target}`],
   [/^本群涉及 (\d+) 人$/, (_, n) => `${n} in this group`],
   [/^已将「(.+)」整组切换$/, (_, group) => `Switched entire group "${group}"`],

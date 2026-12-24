@@ -279,7 +279,7 @@ export function ProviderModelDualPicker({
             data-i18n-ignore="true"
             className={cn(
               "truncate font-semibold text-foreground",
-              compact ? "text-xs" : "text-[12.5px]"
+              compact ? "text-xs" : "text-[13px]"
             )}
           >
             {triggerModelLabel}
@@ -355,7 +355,7 @@ export function ProviderModelDualPicker({
                           aria-hidden="true"
                         />
                       </button>
-                      <div className="flex items-center justify-between gap-1 pl-5 text-[10.5px] text-muted-foreground">
+                      <div className="flex items-center justify-between gap-1 pl-5 text-[11px] text-muted-foreground">
                         {qInfo?.remaining !== undefined ? (
                           <span className="flex min-w-0 flex-1 items-center gap-1.5">
                             <span className="h-1 w-10 overflow-hidden rounded-full bg-muted-foreground/20">
@@ -385,7 +385,7 @@ export function ProviderModelDualPicker({
                             }}
                             aria-label={`${t("同模型直切")} ${prov.label}`}
                             title={t("同模型直切")}
-                            className="inline-flex min-h-9 shrink-0 items-center gap-0.5 rounded-md bg-info-soft px-1.5 text-[10.5px] font-medium text-info-foreground transition-opacity hover:opacity-100 sm:min-h-7 sm:opacity-0 sm:group-hover/prov:opacity-100 sm:focus-visible:opacity-100"
+                            className="inline-flex min-h-9 shrink-0 items-center gap-0.5 rounded-md bg-info-soft px-1.5 text-[11px] font-medium text-info-foreground transition-opacity hover:opacity-100 sm:min-h-7 sm:opacity-0 sm:group-hover/prov:opacity-100 sm:focus-visible:opacity-100"
                           >
                             <span className="hidden sm:inline">{t("直切")}</span>
                             <ArrowUpRightIcon className="size-3" />

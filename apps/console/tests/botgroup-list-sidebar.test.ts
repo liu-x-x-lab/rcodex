@@ -195,7 +195,7 @@ test("BotGroupListSidebar 与 BotGroupAvatarStack 满足窄轨视觉 Token、Too
   assert.match(sidebarSource, /<BotGroupAvatarStack[\s\S]*?frameless/)
   assert.doesNotMatch(sidebarSource, /border-primary\/45 ring-1 ring-primary\/20/)
   assert.match(avatarSource, /!frameless && "border border-border\/60 bg-muted\/60"/)
-  assert.match(sidebarSource, /bg-warning px-1 text-\[10px\] leading-none font-bold text-foreground ring-2 ring-sidebar tabular-nums dark:text-background/)
+  assert.match(sidebarSource, /bg-warning px-1 text-\[10px\] leading-none font-bold text-foreground ring-2 tabular-nums dark:text-background/)
   assert.match(sidebarSource, /TooltipProvider delay=\{150\}/)
   assert.match(sidebarSource, /side="right"\s+sideOffset=\{8\}/)
   assert.match(sidebarSource, /aria-expanded=\{false\}/)
@@ -217,7 +217,7 @@ test("BotGroupListSidebar 与 BotGroupAvatarStack 满足窄轨视觉 Token、Too
     assert.match(viewText, /<SidebarTrigger[^>]*md:hidden/, `${rel} 应在桌面端隐藏重复 SidebarTrigger`)
   }
 
-  assert.match(avatarSource, /ring-2 ring-sidebar motion-reduce:animate-none/)
+  assert.match(avatarSource, /ring-2 motion-reduce:animate-none/)
   assert.match(viewSource, /<BotGroupListSidebar/)
 })
 
@@ -227,19 +227,13 @@ test("群列表展开和窄轨共用状态色，暗色石墨运行用信息色�
 
   assert.match(sidebarSource, /const hasAttention = railBadge\.kind === "attention"/)
   assert.match(sidebarSource, /const isRunning = railBadge\.kind === "running"/)
-  assert.match(sidebarSource, /hasAttention\s*\? active\s*\? "border-warning\/60"/)
-  assert.match(sidebarSource, /isRunning\s*\? active\s*\? "border-primary\/60 bg-primary\/10 text-foreground dark-graphite:border-info\/60/)
-  assert.match(sidebarSource, /border-primary\/35 bg-primary\/\[0\.06\] text-foreground hover:bg-primary\/10/)
-  assert.match(sidebarSource, /dark-graphite:border-info-border\/70 dark-graphite:bg-info-soft\/55/)
-  assert.equal(sidebarSource.match(/"border-primary\/40 bg-accent text-accent-foreground"/g)?.length, 2)
-  assert.equal(sidebarSource.match(/,\s*statusClassName\b/g)?.length, 2)
+  assert.match(sidebarSource, /hasAttention\s*\? "font-semibold text-warning"\s*: isRunning\s*\? "font-medium text-primary dark-graphite:text-info-foreground"/)
   assert.equal(sidebarSource.match(/busy=\{isRunning\}/g)?.length, 2)
-  assert.match(sidebarSource, /font-medium text-primary/)
   assert.match(sidebarSource, /: isRunning \? \(\s*<Badge\s+variant="outline"\s+data-testid=\{`sidebar-botgroup-running-\$\{group\.id\}`\}/)
   assert.match(sidebarSource, /liveText \|\| runningLabel\s*:\s*scheduleText/)
   assert.equal(sidebarSource.match(/queued=\{isQueued\}/g)?.length, 2)
-  assert.match(avatarSource, /rounded-full bg-muted-foreground ring-2 ring-sidebar/)
-  assert.match(avatarSource, /rounded-full bg-primary ring-2 ring-sidebar/)
+  assert.match(avatarSource, /rounded-full bg-muted-foreground ring-2/)
+  assert.match(avatarSource, /rounded-full bg-primary ring-2/)
   assert.match(avatarSource, /dark-graphite:bg-info/)
   assert.doesNotMatch(avatarSource, /overflow-hidden/)
 })
@@ -247,7 +241,7 @@ test("群列表展开和窄轨共用状态色，暗色石墨运行用信息色�
 test("排队行、待审批和待拍板具有不依赖色觉的状态标记", () => {
   const sidebarSource = fs.readFileSync(SIDEBAR_PATH, "utf8")
 
-  assert.match(sidebarSource, /isQueued\s*\? "border-dashed border-border\/80 bg-muted\/45"/)
+  assert.match(sidebarSource, /isQueued\s*\?\s*liveText \|\| railBadge\.label/)
   assert.match(sidebarSource, /<ClockIcon aria-hidden="true" \/>\s*\{railBadge\.label\}/)
   assert.match(sidebarSource, /<ShieldAlertIcon aria-hidden="true" \/>\s*待审批/)
   assert.match(sidebarSource, /<ShieldAlertIcon aria-hidden="true" \/>\s*待拍板/)

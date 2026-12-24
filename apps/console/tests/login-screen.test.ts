@@ -9,7 +9,7 @@ const SHOWCASE_PATH = path.join(CONSOLE_ROOT, "src/components/login-brand-showca
 const LOGIN_PATH = path.join(CONSOLE_ROOT, "src/components/login-screen.tsx")
 const CSS_PATH = path.join(CONSOLE_ROOT, "src/index.css")
 
-test("极简版画舞台已脱离 rC 图形 Logo 与旧版三栏参数铭牌，并在窄屏保持可见", () => {
+test("品牌舞台保留 r-Branch 标志、双语宣言与动效减弱适配", () => {
   const showcase = fs.readFileSync(SHOWCASE_PATH, "utf8")
   const css = fs.readFileSync(CSS_PATH, "utf8")
 
@@ -17,42 +17,29 @@ test("极简版画舞台已脱离 rC 图形 Logo 与旧版三栏参数铭牌，�
   assert.doesNotMatch(showcase, /rc-login-poster|rc-login-mh-cut|rc-poster-monolith/)
   assert.doesNotMatch(showcase, /01 \/ LOCAL|多模型源热切|协作群与任务调度|亮暗主题同步/)
 
-  // 窄屏可见且桌面端左栏保留双主题版画艺术，禁止用无上界 sm: 类覆盖 min-[860px]: 桌面全高
-  assert.doesNotMatch(showcase, /hidden\s+min-\[860px\]:flex/)
-  assert.doesNotMatch(showcase, /\bsm:(?:h-|px-|py-|text-)/)
-  assert.match(showcase, /min-\[860px\]:h-full/)
-  assert.match(showcase, /className="rc-horizon-stage relative flex/)
-  assert.match(showcase, /#F3EFE8/)
-  assert.match(showcase, /#141316/)
-  assert.match(showcase, /#E86A42/)
-  assert.match(showcase, /#1E3A5F/)
-  assert.match(showcase, /block size-full dark:hidden/)
-  assert.match(showcase, /hidden size-full dark:block/)
+  // 保留 r-Branch 品牌舞台与双语标题
+  assert.match(showcase, /className="rc-login-brand-stage"/)
+  assert.match(showcase, /M 20 49 V 28 A 12 12 0 0 1 32 16 H 44/)
+  assert.match(showcase, /GATEWAY · CONSOLE/)
+  assert.match(showcase, /随时随地，指挥你的 AI 团队/)
+  assert.match(showcase, /开源自托管多智能体协作平台/)
+  assert.match(showcase, /rcodex\.org/)
 
-  // 极简字标与底部高对比宣言
-  assert.match(showcase, />\s*rCodex\s*</)
-  assert.match(showcase, />\s*Gateway Console\s*</)
-  assert.match(showcase, /随时随地，驾驭研发。/)
-  assert.match(showcase, /Self-Hosted AI Coding Gateway · 私有可控 · 多端直连/)
-  assert.match(showcase, /text-\[#F5F3EE\]/)
-
-  // CSS 支持亮暗切换与减少动态效果
-  assert.match(css, /\.rc-horizon-stage\s*\{/)
-  assert.match(css, /\.dark\s+\.rc-horizon-stage\s*\{/)
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.rc-horizon-drift/)
+  // CSS 支持减少动态效果
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
 })
 
-test("登录表单保留左右分栏、完整认证能力与主题语言切换并去除重复徽标", () => {
+test("登录表单保留左右分栏、Token 优先认证、账号密码折叠与验证码", () => {
   const login = fs.readFileSync(LOGIN_PATH, "utf8")
 
-  assert.match(login, /min-\[860px\]:grid-cols-\[minmax\(0,1\.38fr\)_minmax\(410px,496px\)\]/)
   assert.match(login, /<LoginBrandShowcase\s*\/>/)
-  assert.doesNotMatch(login, /ShieldCheckIcon/)
-  assert.doesNotMatch(login, /rCodex Console/)
-  assert.match(login, /欢迎回来/)
-  assert.match(login, /登录以进入 rCodex 控制台/)
+  assert.match(login, /BrandBranchMark/)
+  assert.match(login, /连接工作台/)
+  assert.match(login, /账号密码登录/)
+  assert.match(login, /gatewayApi\.tokenLogin/)
   assert.match(login, /gatewayApi\.login/)
   assert.match(login, /gatewayApi\.captcha/)
+  assert.match(login, /rc-login-token/)
   assert.match(login, /rc-login-user/)
   assert.match(login, /rc-login-pass/)
   assert.match(login, /rc-login-captcha/)
