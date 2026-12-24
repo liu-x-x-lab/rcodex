@@ -103,6 +103,12 @@ npm_publish() {
   npm ci
   rm -rf dist
   RCODEX_SKIP_CONSOLE_V2_BUILD=1 npm run build
+  leaked_maps="$(find "$GATEWAY_DIR/dist/console-v2" -type f -name '*.map' 2>/dev/null || true)"
+  if [ -n "$leaked_maps" ]; then
+    echo "dist/console-v2 包含禁止分发的 Source Map 文件:" >&2
+    printf '%s\n' "$leaked_maps" >&2
+    exit 1
+  fi
   package_name="$(npm pack --ignore-scripts=false --pack-destination "$DIST_DIR" | tail -n 1)"
   package_path="$DIST_DIR/$package_name"
 

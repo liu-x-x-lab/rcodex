@@ -210,6 +210,13 @@ try {
   try {
     npm run build
     if ($LASTEXITCODE -ne 0) { throw "Gateway 构建失败" }
+    $v2DistDir = Join-Path $GatewayDir "dist\console-v2"
+    if (Test-Path $v2DistDir) {
+      $leakedMaps = @(Get-ChildItem -LiteralPath $v2DistDir -Recurse -File -Filter "*.map")
+      if ($leakedMaps.Count -gt 0) {
+        throw "dist\console-v2 包含禁止分发的 Source Map 文件：$($leakedMaps.FullName -join ', ')"
+      }
+    }
   } finally {
     Remove-Item Env:RCODEX_SKIP_CONSOLE_V2_BUILD -ErrorAction SilentlyContinue
   }

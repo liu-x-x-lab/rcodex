@@ -5,6 +5,12 @@ import { buildAppUsageSummary, parseAppUsagePeriod } from "../app-usage-summary.
 import { latestSessionActivityAt } from "../bootstrap/gateway-console-dashboard.js";
 import { buildConsoleActivityFeed } from "../console-activity-feed.js";
 import { buildConsoleConnectionSnapshot } from "../console-connection.js";
+import {
+  CLIENT_ERROR_RECENT_LIMIT,
+  getConsoleClientErrorStore,
+  MAX_CLIENT_ERROR_BODY_BYTES,
+  parseConsoleClientErrorPayload,
+} from "../console-client-errors.js";
 import { buildConsoleOverview } from "../console-overview.js";
 import { buildConsoleQualityAnalytics } from "../console-quality-analytics.js";
 import { buildConsoleApprovalDetails } from "../console-summary.js";
@@ -12,7 +18,7 @@ import { buildConsoleUsageAnalytics, type ConsoleUsagePeriod } from "../console-
 import { buildDiagnosticsInsights } from "../diagnostics-insights.js";
 import { handleFilesystemRootsRoute } from "../filesystem-roots-route.js";
 import { FILESYSTEM_ROOT_LIMITS } from "../filesystem-roots-store.js";
-import { readJsonBody } from "../http-json-body.js";
+import { JsonBodyReadError, readJsonBody } from "../http-json-body.js";
 import {
   defaultP2pProbeCoordinator,
   P2pProbeError,
@@ -176,6 +182,45 @@ export async function handleConsoleApiRoutes(
     return true;
   }
 
+  if (method === "POST" && pathname === "/console-api/client-errors") {
+    if (!authorizedAsUser) {
+      writeJson(res, 401, { error: "unauthorized" }, NO_STORE_HEADERS);
+      return true;
+    }
+    const store = getConsoleClientErrorStore(config.dataDir);
+    // 仅按主鉴权身份生成限流键，防止 Bearer 客户端变换无害 Cookie 绕过限流桶。
+    const sourceKey =
+      req.headers.authorization?.trim() ||
+      req.headers.cookie?.trim() ||
+      req.socket?.remoteAddress ||
+      "anonymous";
+    if (!store.allowRequest(sourceKey)) {
+      writeJson(res, 429, { error: "rate_limited" }, NO_STORE_HEADERS);
+      return true;
+    }
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, MAX_CLIENT_ERROR_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof JsonBodyReadError) {
+        const statusCode = error.code === "request_body_too_large" ? 413 : 400;
+        writeJson(res, statusCode, { error: error.code }, NO_STORE_HEADERS);
+        return true;
+      }
+      writeJson(res, 400, { error: "invalid_json_body" }, NO_STORE_HEADERS);
+      return true;
+    }
+    const parsed = parseConsoleClientErrorPayload(body);
+    if (!parsed.ok) {
+      writeJson(res, 400, { error: "invalid_client_error_payload", detail: parsed.error }, NO_STORE_HEADERS);
+      return true;
+    }
+    store.record(parsed.value);
+    res.writeHead(204, NO_STORE_HEADERS);
+    res.end();
+    return true;
+  }
+
   if (method === "GET" && url === "/diagnostics") {
     const now = new Date();
     const insights = await buildDiagnosticsInsights({
@@ -221,6 +266,7 @@ export async function handleConsoleApiRoutes(
           unifiedProviderService.getAllProviders(),
         ),
       },
+      recentConsoleErrors: getConsoleClientErrorStore(config.dataDir).getRecent(CLIENT_ERROR_RECENT_LIMIT),
     });
     return true;
   }

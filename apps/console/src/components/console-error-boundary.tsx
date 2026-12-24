@@ -1,5 +1,6 @@
 import * as React from "react"
 import { copyTextToClipboard } from "@/lib/clipboard-files"
+import { reportConsoleClientError } from "@/lib/console-error-reporter"
 import {
   consoleBuildId,
   extractComponentName,
@@ -26,6 +27,7 @@ export class ConsoleErrorBoundary extends React.Component<
     const component = extractComponentName(info.componentStack)
     // 仅在本地控制台保留原始异常和组件栈，页面诊断摘要仍只输出脱敏字段。
     console.error(`[ConsoleErrorBoundary] build=${consoleBuildId} scope=${scope}`, error, info.componentStack)
+    reportConsoleClientError(error, scope, component)
     this.setState({ failure: { error, component } })
   }
 
