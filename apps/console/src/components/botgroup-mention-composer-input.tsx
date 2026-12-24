@@ -96,8 +96,8 @@ export const BotGroupMentionComposerInput = React.forwardRef<MentionEditor, Prop
 
     // 普通输入保留原生文本节点和组合区。仅外部回填或标签结构变化时重建。
     React.useLayoutEffect(() => {
-      const el = root.current!
-      if (composing.current) return
+      const el = root.current
+      if (!el || composing.current) return
       const normalizedValue = normalizeMentionDraft(props.value)
       const currentAtoms = atomsRef.current
       const spans = findMentionMatchesInText(normalizedValue, matcher).flatMap(match => {

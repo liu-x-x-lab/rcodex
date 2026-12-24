@@ -270,3 +270,14 @@ test("生效账号缺少 Gemini 读数时不借用 Claude、未知分组、通�
   assert.equal(quotaChipText(chip, "detailed"), "--%")
   assert.equal(claude.remaining, 31)
 })
+
+test("StatusBarUsageArea 移除 layout 自依赖并通过 rAF 合并与单帧步数上限防临界死循环", () => {
+  const src = readFileSync(new URL("../src/components/quota-status-bar.tsx", import.meta.url), "utf8")
+  assert.match(src, /const layoutRef = React\.useRef\(layout\)/)
+  assert.match(src, /const MAX_QUOTA_LAYOUT_STEPS_PER_FRAME = 2/)
+  assert.match(src, /typeof ResizeObserver !== "function"/)
+  assert.match(src, /window\.requestAnimationFrame\(/)
+  assert.match(src, /new ResizeObserver\(scheduleMeasure\)/)
+  assert.match(src, /\}, \[enabled, chips\]\)/)
+  assert.doesNotMatch(src, /\}, \[enabled, chips, layout\]\)/)
+})

@@ -61,6 +61,9 @@ function QuotaChipButton({ chip, level, onSelect }: { chip: QuotaStatusChip; lev
 export function StatusBarUsageArea({ enabled = true, quota, refreshRef }: { enabled?: boolean; quota: ReturnType<typeof useQuotaSummary>; refreshRef?: React.MutableRefObject<(() => void) | null> }) {
   const [open, setOpen] = React.useState(false)
   const [layout, setLayout] = React.useState(() => quotaRowLayout(0))
+  const layoutRef = React.useRef(layout)
+  const stepCountRef = React.useRef(0)
+  const rafRef = React.useRef<number | null>(null)
   const { level, max } = layout
   const containerRef = React.useRef<HTMLDivElement>(null)
   const rowRef = React.useRef<HTMLDivElement>(null)
@@ -70,26 +73,62 @@ export function StatusBarUsageArea({ enabled = true, quota, refreshRef }: { enab
   const chips = React.useMemo(() => buildQuotaStatusChips(items, isEnglish), [items, isEnglish])
   const visible = React.useMemo(() => prioritizeQuotaChips(chips, max), [chips, max])
   React.useLayoutEffect(() => {
-    if (enabled && containerRef.current) {
-      setLayout(quotaRowLayout(containerRef.current.getBoundingClientRect().width))
-    }
+    layoutRef.current = layout
+  }, [layout])
+  React.useLayoutEffect(() => {
+    if (!enabled || !containerRef.current) return
+    const next = quotaRowLayout(containerRef.current.getBoundingClientRect().width)
+    layoutRef.current = next
+    setLayout((prev) => (prev.width === next.width && prev.index === next.index ? prev : next))
   }, [enabled, chips])
   React.useLayoutEffect(() => {
     const container = containerRef.current
     const row = rowRef.current
     if (!enabled || !container || !row || !chips.length) return
+    // 单帧内档位收敛最多步进 2 次，避免临界宽度反复切档击穿全局 root 边界。
+    const MAX_QUOTA_LAYOUT_STEPS_PER_FRAME = 2
     const measure = () => {
+      if (stepCountRef.current >= MAX_QUOTA_LAYOUT_STEPS_PER_FRAME) return
       const available = container.getBoundingClientRect().width
       const required = row.getBoundingClientRect().width
-      const next = quotaRowLayout(available, layout, required)
-      if (layout.width !== next.width || layout.index !== next.index) setLayout(next)
+      const current = layoutRef.current
+      const next = quotaRowLayout(available, current, required)
+      if (current.width !== next.width || current.index !== next.index) {
+        stepCountRef.current += 1
+        layoutRef.current = next
+        setLayout((prev) => (prev.width === next.width && prev.index === next.index ? prev : next))
+      }
     }
-    measure()
-    const observer = new ResizeObserver(measure)
+    const scheduleMeasure = () => {
+      if (rafRef.current !== null) return
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null
+        stepCountRef.current = 0
+        measure()
+      })
+    }
+    scheduleMeasure()
+    if (typeof ResizeObserver !== "function") {
+      return () => {
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current)
+          rafRef.current = null
+        }
+        stepCountRef.current = 0
+      }
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(container)
     observer.observe(row)
-    return () => observer.disconnect()
-  }, [enabled, chips, layout])
+    return () => {
+      observer.disconnect()
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      stepCountRef.current = 0
+    }
+  }, [enabled, chips])
   React.useEffect(() => {
     if (!refreshRef) return
     refreshRef.current = () => load(true)

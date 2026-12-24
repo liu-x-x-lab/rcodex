@@ -218,17 +218,35 @@ export function StatusBarPluginStrip() {
     const container = strip.current
     const row = probe.current
     if (!container || !row || !panels) return
+    let rafId: number | null = null
     const measure = () => {
-      const widths = Array.from(row.children, child => child.getBoundingClientRect().width)
-      const menu = widths.pop()!
-      const gap = parseFloat(getComputedStyle(row).columnGap)
-      setCount(fitStatusBarPanels(container.getBoundingClientRect().width, widths, panels.length, menu, gap))
+      const widths = Array.from(row.children, (child) => child.getBoundingClientRect().width)
+      const menu = widths.pop() ?? 0
+      const parsedGap = Number.parseFloat(getComputedStyle(row).columnGap)
+      const gap = Number.isFinite(parsedGap) ? parsedGap : 0
+      const next = fitStatusBarPanels(container.getBoundingClientRect().width, widths, panels.length, menu, gap)
+      setCount((prev) => (prev === next ? prev : next))
     }
-    measure()
-    const observer = new ResizeObserver(measure)
+    const scheduleMeasure = () => {
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        measure()
+      })
+    }
+    scheduleMeasure()
+    if (typeof ResizeObserver !== "function") {
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId)
+      }
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(container)
     observer.observe(row)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+    }
   }, [panels, limit])
   if (!host || !panels?.length) return null
   const candidates = panels.slice(0, limit)

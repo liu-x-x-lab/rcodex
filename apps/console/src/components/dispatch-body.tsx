@@ -6,20 +6,41 @@ export function DispatchBody({ children }: { children: React.ReactNode }) {
   const { t } = useI18n()
   const body = React.useRef<HTMLDivElement>(null)
   const [long, setLong] = React.useState(false)
+  const longRef = React.useRef(false)
   const [expanded, setExpanded] = React.useState(false)
   React.useLayoutEffect(() => {
-    const node = body.current!
-    // 观察未裁切的正文，图片异步加载和窗口变宽后都能恢复正确高度。
+    const node = body.current
+    if (!node) return
+    let rafId: number | null = null
+    // 观察未裁切的正文，图片异步加载和窗口变宽后都能恢复正确高度，并留 8px 滞后区间防临界震荡。
     const measure = () => {
-      const overflow = node.getBoundingClientRect().height > 320
-      setLong(overflow)
-      if (!overflow) setExpanded(false)
+      const height = node.getBoundingClientRect().height
+      const prev = longRef.current
+      const next = prev ? height > 316 : height > 324
+      if (prev === next) return
+      longRef.current = next
+      setLong(next)
+      if (!next) setExpanded(false)
     }
-    measure()
-    if (typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(measure)
+    const scheduleMeasure = () => {
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        measure()
+      })
+    }
+    scheduleMeasure()
+    if (typeof ResizeObserver !== "function") {
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId)
+      }
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(node)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+    }
   }, [])
   return (
     <div className="min-w-0">

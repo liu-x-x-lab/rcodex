@@ -47,15 +47,34 @@ function ApprovalPreview({
   const lines = React.useMemo(() => text.split(/\r\n?|\n/).length, [text])
   const canExpand = lines > 4 || overflow
 
-  // 窄屏下单行命令也可能折成五行以上，按实际排版补充判断。
+  // 窄屏下单行命令也可能折成五行以上，按实际排版补充判断并合并至单帧 rAF。
   React.useLayoutEffect(() => {
     const node = pre.current
     if (!node || expanded || lines > 4) return
-    const measure = () => setOverflow(node.scrollHeight > node.clientHeight)
-    measure()
-    const observer = new ResizeObserver(measure)
+    let rafId: number | null = null
+    const measure = () => {
+      const next = node.scrollHeight > node.clientHeight
+      setOverflow((prev) => (prev === next ? prev : next))
+    }
+    const scheduleMeasure = () => {
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        measure()
+      })
+    }
+    scheduleMeasure()
+    if (typeof ResizeObserver !== "function") {
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId)
+      }
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(node)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+    }
   }, [expanded, lines, text])
 
   React.useEffect(() => {

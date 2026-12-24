@@ -316,3 +316,15 @@ test("TaskBotProcessView 对齐 SessionTraceBlock 外层折叠胶囊且仅在运
   assert.match(src, /formatTraceElapsed\(startedAt, endedAt, hasRunning, nowMs\)/)
   assert.match(src, /if \(!hasRunning\) return/)
 })
+
+test("TaskBotProcess 执行步骤行共享单例 ResizeObserver 并经单帧 rAF 批处理测量", () => {
+  const src = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/components/taskbot-process.tsx"),
+    "utf8"
+  )
+  assert.match(src, /const processRowResizeCallbacks = new WeakMap<Element, \(\) => void>\(\)/)
+  assert.match(src, /let sharedProcessRowObserver: ResizeObserver \| null = null/)
+  assert.match(src, /window\.requestAnimationFrame\(flushProcessRowMeasurements\)/)
+  assert.match(src, /typeof ResizeObserver !== "function"/)
+  assert.match(src, /observeProcessRowElement\(summaryRef\.current, measure\)/)
+})
