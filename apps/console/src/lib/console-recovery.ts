@@ -188,7 +188,45 @@ export function lazyWithRecovery<T extends Exclude<React.ElementType, string>>(
   }
 }
 
-export function recoverySummary(error: unknown, scope: "root" | "view", component?: string | null) {
+export type ConsoleRecoveryScope = "root" | "view" | "chrome" | "panel" | "composer" | "item"
+
+/**
+ * 浅比较错误边界 resetKeys 数组（使用 Object.is），用于切换群/会话/抽屉对象时自动复位。
+ */
+export function areResetKeysEqual(
+  prev?: readonly unknown[],
+  next?: readonly unknown[]
+): boolean {
+  if (prev === next) return true
+  const prevLen = prev?.length ?? 0
+  const nextLen = next?.length ?? 0
+  if (prevLen !== nextLen) return false
+  for (let i = 0; i < prevLen; i += 1) {
+    if (!Object.is(prev![i], next![i])) return false
+  }
+  return true
+}
+
+/**
+ * 记录重试时间戳并判断时间窗内是否已连续失败达到收敛阈值（默认 5 秒内 2 次）。
+ */
+export function trackRetryAttempt(
+  prevTimestamps: readonly number[],
+  now: number,
+  windowMs = 5000,
+  threshold = 2
+): { timestamps: number[]; repeatedFailure: boolean } {
+  const timestamps = [
+    ...prevTimestamps.filter((ts) => now - ts >= 0 && now - ts <= windowMs),
+    now,
+  ]
+  return {
+    timestamps,
+    repeatedFailure: timestamps.length >= threshold,
+  }
+}
+
+export function recoverySummary(error: unknown, scope: ConsoleRecoveryScope, component?: string | null) {
   const moduleFailure = isModuleFailure(error)
   // 只输出固定分类和构建生成的资源名，不传递原始异常、堆栈、路由或查询参数。
   const asset = moduleFailure

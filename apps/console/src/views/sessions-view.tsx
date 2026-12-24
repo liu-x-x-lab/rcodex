@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { useListSnapshot } from "@/hooks/use-list-snapshot"
 import { ListLoadError } from "@/components/list-load-error"
 import { EditMessageContext, useMessageReedit } from "@/components/message-reedit"
@@ -390,6 +391,11 @@ export function SessionsView({
   const [wsReconnectBannerVisible, setWsReconnectBannerVisible] = React.useState(false)
 
   const [draft, setDraft] = React.useState("")
+  const draftRef = React.useRef(draft)
+  React.useLayoutEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+  const getDraftText = React.useCallback(() => draftRef.current, [])
   const [pendingFiles, setPendingFiles] = React.useState<File[]>([])
   const [composerDragActive, setComposerDragActive] = React.useState(false)
   const [rememberTarget, setRememberTarget] = React.useState<{
@@ -3526,6 +3532,16 @@ export function SessionsView({
                                   ref={getTimelineMeasureRef(item.id)}
                                   className="min-w-0 shrink-0"
                                 >
+                                  <ConsoleErrorBoundary
+                                    scope="item"
+                                    variant="compact"
+                                    resetKeys={[
+                                      selectedId,
+                                      item.id,
+                                      item.kind,
+                                      item.streaming ? "streaming" : item.endedAt ?? "",
+                                    ]}
+                                  >
                                   <SessionTimelineRow
                                     item={item}
                                     sessionId={selectedId}
@@ -3548,6 +3564,7 @@ export function SessionsView({
                                     onRetryErrorPrompt={handleRetryErrorForRow}
                                     onPrefillErrorPrompt={handlePrefillErrorForRow}
                                   />
+                                  </ConsoleErrorBoundary>
                                 </div>
                               )
                             }
@@ -3871,6 +3888,12 @@ export function SessionsView({
                       e.target.value = ""
                     }}
                   />
+                  <ConsoleErrorBoundary
+                    scope="composer"
+                    variant="inline"
+                    resetKeys={[activeSession.id]}
+                    getDraftText={getDraftText}
+                  >
                   <InputGroup
                     onDragOver={(e) => {
                       if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return
@@ -4091,6 +4114,7 @@ export function SessionsView({
                   </div>
                 </InputGroupAddon>
               </InputGroup>
+                  </ConsoleErrorBoundary>
                 </div>
               )
             })()}
@@ -4218,6 +4242,13 @@ export function SessionsView({
             </SheetDescription>
           </SheetHeader>
 
+          <ConsoleErrorBoundary
+            scope="panel"
+            variant="panel"
+            resetKeys={[diffSheetOpen, activeDiffPath || selectedId]}
+            fallbackActionLabel="关闭"
+            onFallbackAction={() => setDiffSheetOpen(false)}
+          >
           <div
             className={cn(
               "grid min-h-0 flex-1",
@@ -4485,6 +4516,7 @@ export function SessionsView({
               </ScrollArea>
             </div>
           </div>
+          </ConsoleErrorBoundary>
         </SheetContent>
       </Sheet>
 

@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import * as React from "react"
 import { ArrowRightIcon, TriangleAlertIcon } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -347,6 +348,13 @@ export function ModelGroupBatchSwitchDialog({
           <DialogTitle>{t("按 Provider 批量换源")}</DialogTitle>
         </DialogHeader>
 
+        <ConsoleErrorBoundary
+          scope="panel"
+          variant="panel"
+          resetKeys={[open, groups.length]}
+          fallbackActionLabel="关闭"
+          onFallbackAction={() => onOpenChange(false)}
+        >
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-5">
           {submitError && (
             <Alert variant="destructive" role="alert" className="shrink-0">
@@ -571,6 +579,7 @@ export function ModelGroupBatchSwitchDialog({
             </>
           )}
         </DialogFooter>
+        </ConsoleErrorBoundary>
       </DialogContent>
     </Dialog>
   )

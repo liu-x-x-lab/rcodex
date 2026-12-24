@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { copyTextToClipboard } from "@/lib/clipboard-files"
 import * as React from "react"
 import {
@@ -580,6 +581,13 @@ export function PluginFileViewerDialog({
             </div>
           </header>
 
+          <ConsoleErrorBoundary
+            scope="panel"
+            variant="panel"
+            resetKeys={[open, source.sourceKey, activeViewer?.key ?? ""]}
+            fallbackActionLabel="关闭"
+            onFallbackAction={() => handleDialogOpenChange(false)}
+          >
           <PluginFileViewerSurface
             key={source.sourceKey}
             ref={surfaceRef}
@@ -593,6 +601,7 @@ export function PluginFileViewerDialog({
             onDirtyChange={setIsDirty}
             onSavingChange={setSavingFile}
           />
+          </ConsoleErrorBoundary>
         </DialogContent>
       </Dialog>
 

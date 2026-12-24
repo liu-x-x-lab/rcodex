@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import * as React from "react"
 import {
   ArrowLeftIcon,
@@ -768,6 +769,13 @@ export function WorkspaceGitSheet({
           </div>
         </SheetHeader>
 
+        <ConsoleErrorBoundary
+          scope="panel"
+          variant="panel"
+          resetKeys={[open, workspacePath, tab]}
+          fallbackActionLabel="关闭"
+          onFallbackAction={() => onOpenChange(false)}
+        >
         {status?.state === "not-repository" ? (
           <Empty className="m-auto border-0">
             <EmptyHeader>
@@ -1249,6 +1257,7 @@ export function WorkspaceGitSheet({
             </div>
           </div>
         )}
+        </ConsoleErrorBoundary>
       </SheetContent>
 
       {!readOnly && api.gitSwitchBranch && (

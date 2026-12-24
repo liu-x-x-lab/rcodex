@@ -1235,7 +1235,7 @@ function ConsoleRoot() {
           className={activeView === "sessions" ? "flex h-full min-h-0 flex-1 flex-col" : "hidden"}
           aria-hidden={activeView !== "sessions"}
         >
-          <ConsoleErrorBoundary>
+          <ConsoleErrorBoundary scope="view" resetKeys={[activeView]}>
             <SessionsView
               active={activeView === "sessions"}
               telemetrySession={telemetrySession}
@@ -1248,21 +1248,21 @@ function ConsoleRoot() {
       )}
       {activeView === "providers" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <ProvidersView />
           </ConsoleViewBoundary>
         </div>
       )}
       {activeView === "usage" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <UsageView />
           </ConsoleViewBoundary>
         </div>
       )}
       {activeView === "automation" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <AutomationView />
           </ConsoleViewBoundary>
         </div>
@@ -1272,7 +1272,7 @@ function ConsoleRoot() {
           className={activeView === "botgroups" ? "flex h-full min-h-0 flex-1 flex-col" : "hidden"}
           aria-hidden={activeView !== "botgroups"}
         >
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <CallbackProvider jump={handleCreatedBotJump}>
             <BotGroupsView
               active={activeView === "botgroups"}
@@ -1302,7 +1302,7 @@ function ConsoleRoot() {
       )}
       {activeView === "task-board" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <CallbackProvider jump={handleCreatedBotJump}>
             <TaskBoardView
               active={activeView === "task-board"}
@@ -1320,7 +1320,7 @@ function ConsoleRoot() {
           className={activeView === "taskbots" ? "flex h-full min-h-0 flex-1 flex-col" : "hidden"}
           aria-hidden={activeView !== "taskbots"}
         >
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <TaskBotsView
               active={activeView === "taskbots"}
               bots={bots}
@@ -1350,7 +1350,7 @@ function ConsoleRoot() {
       )}
       {activeView === "templates" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <TemplatesView
               active={activeView === "templates"}
               bots={bots}
@@ -1367,14 +1367,14 @@ function ConsoleRoot() {
       )}
       {activeView === "memory" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <MemoryView />
           </ConsoleViewBoundary>
         </div>
       )}
       {activeView === "skills" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <SkillsView
               active={activeView === "skills"}
               bots={bots}
@@ -1387,7 +1387,7 @@ function ConsoleRoot() {
       )}
       {activeView === "plugins" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <PluginsView
               active={activeView === "plugins"}
               onIssueChange={setHasPluginIssue}
@@ -1398,7 +1398,7 @@ function ConsoleRoot() {
       )}
       {activeView === "plugin-page" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <PluginPageView
               active={activeView === "plugin-page"}
               activePageKey={activePluginPageKey}
@@ -1409,7 +1409,7 @@ function ConsoleRoot() {
       )}
       {activeView === "system" && (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          <ConsoleViewBoundary fallback={<ViewFallback />}>
+          <ConsoleViewBoundary fallback={<ViewFallback />} resetKeys={[activeView]} fallbackActionLabel="返回会话" onFallbackAction={() => handleSelectView("sessions")}>
             <SystemView
               onLogout={handleLogout}
               openNodesRequest={openNodesRequest}
