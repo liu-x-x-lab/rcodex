@@ -2,7 +2,7 @@ import type { RuntimeInstance } from "./agent-resource-monitor.js";
 import { EventEmitter } from "node:events";
 import net from "node:net";
 import { CodexAppServerClient, CodexAppServerTransientError,
-  type AppServerThread, type CodexRequestOptions, type JsonRpcNotification, type JsonRpcRequest } from "./codex-app-server-client.js";
+  type AppServerThread, type CodexAppServerStopOptions, type CodexRequestOptions, type JsonRpcNotification, type JsonRpcRequest } from "./codex-app-server-client.js";
 import { CodexNotInstalledError } from "./codex-command.js";
 import { CodexProviderRuntimeConfig, formatCodexRuntimeKey, isolatedCodexEnvironment,
   parseCodexRuntimeKey, type CodexRuntimeProvider, type PreparedCodexRuntime } from "./codex-provider-runtime-config.js";
@@ -122,16 +122,20 @@ export class CodexProviderRuntimeClient extends CodexAppServerClient {
     return id;
   }
 
-  override async stop(): Promise<void> {
+  override async stop(options?: CodexAppServerStopOptions): Promise<void> {
     const entries = [...this.runtimes.values()];
-    await Promise.all(entries.map(async (entry) => {
+    const results = await Promise.allSettled(entries.map(async (entry) => {
       entry.retiring = true;
       entry.threadIdle.reset();
       await entry.ready.catch(() => undefined);
-      await this.removeEntry(entry);
+      await this.removeEntry(entry, options);
     }));
     this.approvalOwners.clear();
     this.loginDeadlines.clear();
+    if (!options?.forceKillOnTimeout) {
+      const firstRejected = results.find((item): item is PromiseRejectedResult => item.status === "rejected");
+      if (firstRejected) throw firstRejected.reason;
+    }
   }
 
   override async restart(): Promise<void> {
@@ -528,13 +532,23 @@ export class CodexProviderRuntimeClient extends CodexAppServerClient {
       }
     }
     const prepared: PreparedCodexRuntime = await this.runtimeConfig.prepare(provider, entry.runtimeKey);
-    // 只有首份官方配置的 default 槽位使用固定健康检查端口，其他官方账号槽位也必须独占端口。
+    // 只有首份官方配置的 default 槽位优先使用固定健康检查端口；若被残留孤儿/其他实例占用则回退至空闲回环端口。
     const primaryOfficialId = this.options.getProviders().find((item) => item.type === "codex")?.id;
-    const port = entry.runtimeKey === primaryOfficialId && this.gatewayConfig.codexAppServerPort > 0
+    const preferFixedPort = entry.runtimeKey === primaryOfficialId && this.gatewayConfig.codexAppServerPort > 0;
+    const port = preferFixedPort
       ? this.gatewayConfig.codexAppServerPort : await (this.options.allocatePort ?? freePort)();
     try {
       return await this.startIsolatedClient(entry, provider, prepared, port);
     } catch (error) {
+      if (preferFixedPort && error instanceof Error && error.message === "codex_provider_port_in_use") {
+        const fallbackPort = await (this.options.allocatePort ?? freePort)();
+        if (fallbackPort !== port) {
+          console.warn(
+            `[codex-provider] 默认端口 ${port} 已被占用，自动回退至空闲回环端口 ${fallbackPort}（runtimeKey=${entry.runtimeKey}）`,
+          );
+          return await this.startIsolatedClient(entry, provider, prepared, fallbackPort);
+        }
+      }
       if (!isMissingCodexExecutableError(error)) {
         throw error;
       }
@@ -645,11 +659,11 @@ export class CodexProviderRuntimeClient extends CodexAppServerClient {
     });
   }
 
-  private async removeEntry(entry: RuntimeEntry): Promise<void> {
+  private async removeEntry(entry: RuntimeEntry, options?: CodexAppServerStopOptions): Promise<void> {
     // 确认自有进程退出后才释放名额；停止失败不能丢失 PID 跟踪或复用端口。
     entry.retiring = true;
     entry.threadIdle.reset();
-    try { await entry.client?.stop(); }
+    try { await entry.client?.stop(options); }
     catch (error) { entry.retiring = false; throw error; }
     for (const id of entry.ephemeralThreads) this.forgetThread(entry, id);
     if (this.runtimes.get(entry.runtimeKey) === entry) this.runtimes.delete(entry.runtimeKey);

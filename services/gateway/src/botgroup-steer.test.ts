@@ -150,6 +150,7 @@ async function waitUntil(pred: () => boolean, timeoutMs = 2000): Promise<void> {
 
 async function setupSteerEnv(options?: {
   autonomousEnabled?: boolean;
+  taskIsolationMode?: "legacy" | "shadow" | "enforced";
   providers?: ConstructorParameters<typeof BotGroupService>[0]["providers"];
   fetchImpl?: typeof fetch;
   onRouterUsage?: ConstructorParameters<typeof BotGroupService>[0]["onRouterUsage"];
@@ -200,7 +201,7 @@ async function setupSteerEnv(options?: {
     name: "实时引导测试群",
     workspacePath: repoDir,
     orchestration: {
-      taskIsolationMode: "legacy",
+      taskIsolationMode: options?.taskIsolationMode ?? "legacy",
       autonomousEnabled: options?.autonomousEnabled ?? false,
       ...(options?.autoRouteProviderConfigId ? { autoRouteProviderConfigId: options.autoRouteProviderConfigId } : {}),
       ...(options?.autoRouteModel ? { autoRouteModel: options.autoRouteModel } : {}),
@@ -214,6 +215,7 @@ async function setupSteerEnv(options?: {
 
   return {
     group,
+    store: botGroupStore,
     sessions,
     service,
     cleanup: async () => {
@@ -578,6 +580,205 @@ test("BotGroup Steer: LLM 联合判别显式 @ 转 queue 与无 @ 自动认领�
 
     env.sessions.finishTurn(devSessId, "部署与限流检查已完成。");
     await env.service.waitForIdle();
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("enforced 模式下同任务管理员热注入成功，不建新波次并持久化 anchors 且正常结算", async () => {
+  const env = await setupSteerEnv({ taskIsolationMode: "enforced", autonomousEnabled: true });
+  try {
+    // 1. 启动任务 1
+    const first = await env.service.sendGroupMessage(env.group.id, { content: "@dev 开始重构登录鉴权" });
+    await waitUntil(() => env.sessions.startCalls.length === 1);
+    const devSessId = env.sessions.startCalls[0]!.sessionId;
+    const task1Id = `${env.group.id}:${first.userMessage.seq}` as const;
+
+    // 2. 忙碌中显式 @dev 追加要求 -> enforced 同任务热注入成功
+    const steered = await env.service.sendGroupMessage(env.group.id, { content: "@dev 补充空字符串校验" });
+    assert.deepEqual(steered.steeredBotIds, ["dev-codex"]);
+    assert.deepEqual(steered.userMessage.meta?.steeredBotIds, ["dev-codex"]);
+    assert.equal(steered.userMessage.meta?.busyDeferredBotIds, undefined);
+    assert.equal(steered.userMessage.meta?.steerFallbackBotIds, undefined);
+    assert.equal(steered.userMessage.meta?.continueTaskRootSeq, first.userMessage.seq);
+    assert.equal(env.sessions.steerCalls.length, 1);
+
+    // 台账不新建任务/波次/intent，且原 dispatched intent 写入 steeredMessageSeqs
+    const ledgerFile = await env.service.ledger(env.group.id).read();
+    assert.deepEqual(Object.keys(ledgerFile.tasks), [task1Id]);
+    const t1 = ledgerFile.tasks[task1Id]!;
+    assert.equal(Object.keys(t1.waves).length, 1);
+    assert.equal(t1.intents.length, 1);
+    assert.equal(t1.intents[0]!.status, "dispatched");
+    assert.deepEqual(t1.intents[0]!.steeredMessageSeqs, [steered.userMessage.seq]);
+
+    // 3. 回合完成后正常结算为 completed，重启恢复不误报 interrupted_by_restart
+    env.sessions.finishTurn(devSessId, "重构与空字符串校验已完成。");
+    await env.service.waitForIdle();
+    const settled = await env.service.ledger(env.group.id).getTask(task1Id);
+    assert.equal(settled?.status, "completed");
+    assert.equal((await env.service.ledger(env.group.id).recoverWithSummary()).interrupted.length, 0);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("enforced 模式下跨任务/无 taskScope/拍板核销/成员交棒均策略性排队，竞态失败才记 steerFallbackBotIds", async () => {
+  let routerMode: "matched_ask" | "normal" = "normal";
+  let pendingAskSeq = 0;
+  const env = await setupSteerEnv({
+    taskIsolationMode: "enforced",
+    autonomousEnabled: true,
+    autoRouteProviderConfigId: "router-cfg",
+    autoRouteModel: "fast-mini",
+    providers: {
+      list: () => [],
+      get: (id: string) =>
+        id === "router-cfg"
+          ? ({
+              id: "router-cfg",
+              name: "Mock Router",
+              type: "openai-compatible",
+              enabled: true,
+              baseUrl: "https://mock-router.local/v1",
+              apiKey: "mock-key",
+              models: ["fast-mini"],
+              defaultModel: "fast-mini",
+              createdAt: "2026-12-24T00:00:00.000Z",
+              updatedAt: "2026-12-24T00:00:00.000Z",
+            } as never)
+          : undefined,
+    },
+    fetchImpl: async () => {
+      const content =
+        routerMode === "matched_ask"
+          ? JSON.stringify({
+              matchedAskSeq: pendingAskSeq,
+              claims: [{ botId: "dev-codex", note: "继续处理拍板", delivery: "steer" }],
+            })
+          : JSON.stringify({ intents: { "dev-codex": "steer" } });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content } }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+  try {
+    // 1. 先创建并完成两个由 dev-codex 发起的待拍板历史任务（制造不同 rootSeq 与两个 pending ask）
+    const t0Msg = await env.service.sendGroupMessage(env.group.id, { content: "@dev 历史任务" });
+    await waitUntil(() => env.sessions.startCalls.length === 1);
+    const activeSessId = env.sessions.startCalls[0]!.sessionId;
+    env.sessions.finishTurn(
+      activeSessId,
+      '请确认方案1：\n```botgroup-action\n{"action":"ask_user","question":"选择方案1？","options":["A","B"]}\n```',
+    );
+    const waitPendingAskCount = async (expectedCount: number) => {
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline) {
+        const state = await env.store.queryMessages(env.group.id, { limit: 40 });
+        const pending = state.messages.filter((m) => m.meta?.askUserStatus === "pending");
+        if (pending.length >= expectedCount) return pending;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error(`waitPendingAskCount(${expectedCount}) timeout`);
+    };
+    await waitPendingAskCount(1);
+    await env.service.waitForIdle();
+
+    await env.service.sendGroupMessage(env.group.id, { content: "@dev 历史任务2" });
+    await waitUntil(() => env.sessions.continueCalls.length === 1);
+    env.sessions.finishTurn(
+      activeSessId,
+      '请确认方案2：\n```botgroup-action\n{"action":"ask_user","question":"选择方案2？","options":["X","Y"]}\n```',
+    );
+    const pendingAsks = await waitPendingAskCount(2);
+    const devAskSeq1 = pendingAsks[0]!.seq;
+    const devAskSeq2 = pendingAsks[1]!.seq;
+    await env.service.waitForIdle();
+
+    // 2. 创建并保持在途任务 T1（dev-codex 运行中）
+    const t1Msg = await env.service.sendGroupMessage(env.group.id, { content: "@dev 执行当前主任务" });
+    await waitUntil(() => env.sessions.continueCalls.length === 2);
+
+    // 2a. 显式指向另一任务 T0 的 rootSeq -> 跨任务策略性排队，无 steerFallbackBotIds
+    const crossTask = await env.service.sendGroupMessage(env.group.id, {
+      content: `@dev 继续推进 #${t0Msg.userMessage.seq}`,
+    });
+    assert.deepEqual(crossTask.steeredBotIds, []);
+    assert.deepEqual(crossTask.userMessage.meta?.busyDeferredBotIds, ["dev-codex"]);
+    assert.equal(crossTask.userMessage.meta?.steerFallbackBotIds, undefined);
+    assert.equal(env.sessions.steerCalls.length, 0);
+
+    // 2b. 定向拍板（replyToAskSeq 指向忙碌 dev-codex 的待拍板）-> 强排队，无 steerFallbackBotIds
+    const explicitAskReply = await env.service.sendGroupMessage(env.group.id, {
+      content: "@dev 选择 A",
+      replyToAskSeq: devAskSeq1,
+    });
+    assert.deepEqual(explicitAskReply.steeredBotIds, []);
+    assert.deepEqual(explicitAskReply.userMessage.meta?.busyDeferredBotIds, ["dev-codex"]);
+    assert.equal(explicitAskReply.userMessage.meta?.steerFallbackBotIds, undefined);
+    assert.equal(env.sessions.steerCalls.length, 0);
+
+    // 2c. 隐式拍板核销（路由器返回 matchedAskSeq 指向忙碌 dev-codex 的待拍板）-> 强排队，无 steerFallbackBotIds
+    pendingAskSeq = devAskSeq2;
+    routerMode = "matched_ask";
+    const implicitAskReply = await env.service.sendGroupMessage(env.group.id, {
+      content: "选 X 吧",
+    });
+    assert.deepEqual(implicitAskReply.steeredBotIds, []);
+    assert.deepEqual(implicitAskReply.userMessage.meta?.busyDeferredBotIds, ["dev-codex"]);
+    assert.equal(implicitAskReply.userMessage.meta?.steerFallbackBotIds, undefined);
+    assert.equal(env.sessions.steerCalls.length, 0);
+
+    // 2d. 成员间交棒（L4969）在 enforced 模式下遇到忙碌 dev-codex 仍强制排队，不触发 steer
+    routerMode = "normal";
+    await env.service.sendGroupMessage(env.group.id, { content: "@ui 交棒主程" });
+    await waitUntil(() => env.sessions.startCalls.length === 2);
+    const uiSessId = env.sessions.startCalls[1]!.sessionId;
+    env.sessions.finishTurn(
+      uiSessId,
+      '交棒处理：\n```botgroup-action\n{"action":"delegate","handoffs":[{"to":"dev","task":"请接手检查"}]}\n```',
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(env.sessions.steerCalls.length, 0, "enforced 成员间交棒不应热注入活跃波次");
+
+    // 2e. 无 taskScope 的活跃绑定 -> 策略性排队，不记 steerFallbackBotIds
+    const bindings = (env.service as unknown as {
+      activeBindingsBySessionId: Map<string, { taskScope?: unknown }>;
+    }).activeBindingsBySessionId;
+    const savedScope = bindings.get(activeSessId)?.taskScope;
+    assert.ok(savedScope, "enforced 回合活跃绑定必须带有 taskScope");
+    delete bindings.get(activeSessId)!.taskScope;
+    const noScope = await env.service.sendGroupMessage(env.group.id, { content: "@dev 无绑定补充" });
+    assert.deepEqual(noScope.steeredBotIds, []);
+    assert.deepEqual(noScope.userMessage.meta?.busyDeferredBotIds, ["dev-codex"]);
+    assert.equal(noScope.userMessage.meta?.steerFallbackBotIds, undefined);
+    assert.equal(env.sessions.steerCalls.length, 0);
+    bindings.get(activeSessId)!.taskScope = savedScope;
+
+    // 3a. 竞态降级：trySteerActiveBot 抛错返回 fallback -> 同时记 busyDeferredBotIds 与 steerFallbackBotIds
+    env.sessions.failNextSteer = true;
+    const raceFallback = await env.service.sendGroupMessage(env.group.id, { content: "@dev 竞态追加" });
+    assert.deepEqual(raceFallback.steeredBotIds, []);
+    assert.deepEqual(raceFallback.userMessage.meta?.busyDeferredBotIds, ["dev-codex"]);
+    assert.deepEqual(raceFallback.userMessage.meta?.steerFallbackBotIds, ["dev-codex"]);
+    assert.equal(env.sessions.steerCalls.length, 1);
+
+    // 3b. 竞态降级：校验瞬间原 intent 已非 dispatched -> 同时记 busyDeferredBotIds 与 steerFallbackBotIds
+    const task1Id = `${env.group.id}:${t1Msg.userMessage.seq}` as const;
+    await env.service.ledger(env.group.id).update(task1Id, undefined, (task) => {
+      const intent = task.intents.find((i) => i.intentId === (savedScope as { intentId: string }).intentId);
+      if (intent) intent.status = "completed";
+    });
+    const staleIntent = await env.service.sendGroupMessage(env.group.id, { content: "@dev 结算瞬间追加" });
+    assert.deepEqual(staleIntent.steeredBotIds, []);
+    assert.deepEqual(staleIntent.userMessage.meta?.busyDeferredBotIds, ["dev-codex"]);
+    assert.deepEqual(staleIntent.userMessage.meta?.steerFallbackBotIds, ["dev-codex"]);
+    assert.equal(env.sessions.steerCalls.length, 1);
+
+    // 清理：中止本测试刻意堆积的多条排队 mock 回合，避免退出挂起
+    await env.service.interruptGroup(env.group.id, { reason: "forced_interrupt" });
+    await env.service.waitForIdle().catch(() => undefined);
   } finally {
     await env.cleanup();
   }

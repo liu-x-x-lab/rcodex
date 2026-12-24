@@ -519,3 +519,56 @@ test("测速临时线程退订后释放归属，迟到的关闭事件不重建�
     assert.equal(await router.resolveThreadProviderId(threadId), ephemeral ? undefined : official.id);
   }
 });
+
+test("默认官方槽位遇到 codex_provider_port_in_use 自动回退空闲回环端口并透传 forceKillOnTimeout", async () => {
+  const triedPorts: number[] = [];
+  const stopOptions: unknown[] = [];
+  const gatewayConfig = {
+    codexAppServerPort: 8899,
+    codexCommand: "codex",
+    codexCommandArgs: [],
+    codexRuntimeAvailable: true,
+  } as unknown as GatewayConfig;
+
+  const router = new CodexProviderRuntimeClient(gatewayConfig, {
+    getProviders: () => [official],
+    getProvider: () => official,
+    getSessions: () => [],
+    runtimeConfig: {
+      homePath: (id: string) => `/private/${id}`,
+      prepare: async (provider: CodexRuntimeProvider) => ({
+        homePath: `/private/${provider.id}`,
+        configPath: `/private/${provider.id}/config.toml`,
+        commandOverrides: [],
+        environment: { CODEX_HOME: `/private/${provider.id}` },
+      }),
+    },
+    allocatePort: async () => 19888,
+    createClient: (cfg) => {
+      triedPorts.push(cfg.codexAppServerPort);
+      const isOccupied = cfg.codexAppServerPort === 8899;
+      return {
+        async start() {
+          if (isOccupied) throw new Error("codex_provider_port_in_use");
+        },
+        async stop(options?: unknown) {
+          if (!isOccupied) stopOptions.push(options);
+        },
+        async request() {
+          return { ok: true, port: cfg.codexAppServerPort };
+        },
+        onConnectionReady() { return () => {}; },
+        onNotification() { return () => {}; },
+        onServerRequest() { return () => {}; },
+        getRequestDiagnostics() { return { connected: true, pendingCount: 0, requests: [] }; },
+      } as unknown as CodexAppServerClient;
+    },
+  });
+
+  const res = await router.request<{ ok: boolean; port: number }>("model/list", { providerConfigId: official.id });
+  assert.deepEqual(triedPorts, [8899, 19888]);
+  assert.equal(res.port, 19888);
+
+  await router.stop({ forceKillOnTimeout: true });
+  assert.deepEqual(stopOptions, [{ forceKillOnTimeout: true }]);
+});

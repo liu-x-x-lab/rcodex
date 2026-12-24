@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { AccountUserAvatar } from "@/components/account-user-avatar"
 import { HealthQuotaPopover } from "@/components/health-quota-popover"
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { AppStatusBar } from "@/components/quota-status-bar"
 import {
   SidebarFooterPluginTriggers,
@@ -560,7 +561,14 @@ export function AppShell({
           </DiskStatusProvider>
         </SidebarInset>
       </div>
-      <AppStatusBar enabled={isQuotaBarVisible} />
+      <ConsoleErrorBoundary
+        scope="chrome"
+        variant="compact"
+        resetKeys={[activeView]}
+        className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 bg-muted/60 px-3 py-1 text-xs text-muted-foreground"
+      >
+        <AppStatusBar enabled={isQuotaBarVisible} />
+      </ConsoleErrorBoundary>
     </SidebarProvider>
   )
 }

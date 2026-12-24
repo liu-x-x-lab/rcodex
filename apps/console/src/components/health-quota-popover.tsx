@@ -186,7 +186,7 @@ export function HealthQuotaPopover({ gatewayVersion }: { gatewayVersion?: string
                 <div className="flex items-center gap-1.5 text-xs font-medium">
                   <CircleArrowUpIcon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
                   <span className="truncate">{t(reminder.title)}</span>
-                  <a href="#system/runtime" onClick={() => setOpen(false)}
+                  <a href="#system/about" onClick={() => setOpen(false)}
                     className="ml-auto shrink-0 rounded-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
                     {t(reminder.link)}
                   </a>

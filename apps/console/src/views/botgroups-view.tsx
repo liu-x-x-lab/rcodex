@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { EditMessageContext, useMessageReedit } from "@/components/message-reedit"
 import { QuickMentionContext } from "@/components/quick-mention-avatar"
 import { BotGroupMentionComposerInput, type MentionEditor } from "@/components/botgroup-mention-composer-input"
@@ -342,6 +343,11 @@ export function BotGroupsView({
   const [liveActivities, setLiveActivities] = React.useState<BotGroupLiveActivity[]>([])
   const [loadingFeed, setLoadingFeed] = React.useState(false)
   const [draft, setDraft] = React.useState("")
+  const draftRef = React.useRef(draft)
+  React.useLayoutEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+  const getDraftText = React.useCallback(() => draftRef.current, [])
   const [pendingFiles, setPendingFiles] = React.useState<File[]>([])
   type PendingAskReplyTarget = {
     seq: number
@@ -4074,6 +4080,11 @@ export function BotGroupsView({
                                   ref={getMessageMeasureRef(String(msg.seq))}
                                   className="min-w-0 shrink-0"
                                 >
+                                  <ConsoleErrorBoundary
+                                    scope="item"
+                                    variant="compact"
+                                    resetKeys={[activeGroup.id, msg.seq, msg.id ?? "", msg.kind]}
+                                  >
                                   <BotGroupMessageRow
                                     callbackTask={callbackTasks.get(msg.seq)}
                                     msg={msg}
@@ -4120,6 +4131,7 @@ export function BotGroupsView({
                                     onOpenGitSheet={openGitSheetForRow}
                                     onRememberConclusion={handleRememberConclusionForRow}
                                   />
+                                  </ConsoleErrorBoundary>
                                 </div>
                               )
                             }
@@ -4493,6 +4505,12 @@ export function BotGroupsView({
                     </Button>
                   </div>
                 )}
+                <ConsoleErrorBoundary
+                  scope="composer"
+                  variant="inline"
+                  resetKeys={[activeGroup.id]}
+                  getDraftText={getDraftText}
+                >
                 <InputGroup
                   onDragOver={(e) => {
                     if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return
@@ -4653,6 +4671,7 @@ export function BotGroupsView({
                     )}
                   </InputGroupAddon>
                 </InputGroup>
+                </ConsoleErrorBoundary>
               </div>
             </div>
           </>

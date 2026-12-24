@@ -39,6 +39,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { toast } from "@/components/ui/toast"
 import { PluginAuditDialog } from "@/components/plugins/plugin-audit-dialog"
 import { PluginRollbackAlertDialog } from "@/components/plugins/plugin-confirm-dialogs"
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { PluginFloatingPetHost } from "@/components/plugins/plugin-floating-pet-host"
 import { PluginLogsDialog } from "@/components/plugins/plugin-logs-dialog"
 import { PluginPanelSandbox } from "@/components/plugins/plugin-panel-sandbox"
@@ -715,14 +716,16 @@ export function PluginHostProvider({
     <PluginHostContext.Provider value={contextValue}>
       {children}
 
-      <PluginFloatingPetHost
-        plugins={plugins}
-        signals={petSignals}
-        activeView={activeView}
-        drawerOpen={drawerOpen}
-        drawerWidth={drawerWidth}
-        onNavigateView={onNavigateView}
-      />
+      <ConsoleErrorBoundary scope="chrome" variant="silent" resetKeys={[activeView]}>
+        <PluginFloatingPetHost
+          plugins={plugins}
+          signals={petSignals}
+          activeView={activeView}
+          drawerOpen={drawerOpen}
+          drawerWidth={drawerWidth}
+          onNavigateView={onNavigateView}
+        />
+      </ConsoleErrorBoundary>
 
       {/* 工作区右侧保活抽屉（最多 3 个活跃 iframe，支持 420~680px 拖宽、窄屏全屏） */}
       {aliveDrawerKeys.length > 0 && (

@@ -263,9 +263,13 @@ test("gatewayApi 封装全部 6 个只读 BotGroup Git 路由且 WorkspaceGitShe
   assert.match(sheetSource, /!readOnly && api\.gitSwitchBranch/)
   assert.match(sessionsViewSource, /<WorkspaceGitSheet[\s\S]*workspacePath=\{activeSession\.workspacePath\}/)
 
-  // BotGroupsView 仅在绑定 workspacePath 时渲染顶栏入口与只读抽屉，并在消息附带胶囊
+  // BotGroupsView 仅在绑定 workspacePath 时渲染顶栏入口与只读抽屉；消息行组件渲染 Git 变更胶囊
+  const messageRowSource = fs.readFileSync(
+    path.join(CONSOLE_ROOT, "src/components/botgroup-message-row.tsx"),
+    "utf8"
+  )
   assert.match(viewSource, /activeGroup\.workspacePath\?\.trim\(\)\s*&&[\s\S]*Git 变更/)
-  assert.match(viewSource, /<BotGroupGitChangesCapsule/)
+  assert.match(messageRowSource, /<BotGroupGitChangesCapsule/)
   assert.match(viewSource, /<WorkspaceGitSheet[\s\S]*gitApi=\{botGroupGitApi\}[\s\S]*readOnly/)
 
   // BotGroupGitChangesCapsule 在未提交/部分提交态渲染 warning 橙色徽标

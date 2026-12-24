@@ -39,7 +39,7 @@ test("Console 群聊发送支持 0ms 乐观消息、路由唤醒胶囊、13s 防
   // 3. 视图状态机串接 0ms 入列、即时合入落盘消息、13s 超时兜底止转及 liveActivities 无缝交棒
   assert.match(viewSrc, /setPendingOutbound\(\(prev\) => \[\.\.\.prev, outboundItem\]\)/)
   assert.match(viewSrc, /item\.handles\.length > 0 \? item\.handles : undefined/)
-  assert.match(viewSrc, /applyAskReceipt\(item\.groupId, resp\)/)
+  assert.match(viewSrc, /applyAskReceipt\(item\.groupId, resp, item\.replyTarget\?\.seq\)/)
   assert.match(viewSrc, /const reply = resp\.userMessage/)
   assert.match(viewSrc, /mergeBotGroupMessages\(settleBotGroupAskCards\(prev, reply, targetSeq\), \[reply\]\)/)
   assert.match(viewSrc, /13_000/)

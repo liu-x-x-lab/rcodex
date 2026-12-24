@@ -519,7 +519,7 @@ export const ModelGroupDeckCard = React.memo(function ModelGroupDeckCard({
                       >
                         {bot.name}
                       </span>
-                      <span className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                      <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                         <span
                           className={cn(
                             "size-1.5 rounded-full",

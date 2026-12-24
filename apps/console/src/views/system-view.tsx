@@ -11,6 +11,7 @@ import {
   CopyIcon,
   DatabaseIcon,
   HardDriveIcon,
+  InfoIcon,
   DownloadIcon,
   Link2Icon,
   Maximize2Icon,
@@ -31,10 +32,8 @@ import {
   type ModelPickerValue,
 } from "@/components/model-picker-popover"
 import { SystemComponentsPanel } from "@/components/system-components-panel"
-import {
-  GatewayUpdateCard,
-  SystemBoardsPanel,
-} from "@/components/system-extras-panels"
+import { SystemAboutPanel } from "@/components/system-about-panel"
+import { SystemBoardsPanel } from "@/components/system-extras-panels"
 import { StorageManagementCard } from "@/components/storage-management-card"
 import { SystemSecurityPanel } from "@/components/system-security-panel"
 import { Badge } from "@/components/ui/badge"
@@ -77,7 +76,7 @@ import {
 } from "@/lib/platform-api"
 import { fetchProviderList, useProviderList } from "@/lib/provider-catalog-store"
 
-type SystemSection = "resources" | "storage" | "overview" | "runtime" | "security" | "components" | "connection" | "nodes" | "proxy"
+type SystemSection = "resources" | "storage" | "overview" | "runtime" | "about" | "security" | "components" | "connection" | "nodes" | "proxy"
 
 const ACP_CONCURRENCY_PRESETS = [8, 16, 24, 32] as const
 const BOTGROUP_DEFAULT_PER_BOT_CONCURRENCY = 3
@@ -139,6 +138,7 @@ export function SystemView({
         : window.location.hash === "#system/components"
           ? "components"
           : window.location.hash === "#system/runtime" ? "runtime"
+          : window.location.hash === "#system/about" ? "about"
           : window.location.hash === "#system/resources" ? "resources"
           : window.location.hash === "#system/security" ? "security"
           : window.location.hash === "#system/proxy" ? "proxy"
@@ -157,6 +157,8 @@ export function SystemView({
     const onHash = () => {
       if (window.location.hash === "#system/runtime") {
         setSectionSelection({ section: "runtime", nodesRequest: openNodesRequest, accountRequest: openAccountRequest })
+      } else if (window.location.hash === "#system/about") {
+        setSectionSelection({ section: "about", nodesRequest: openNodesRequest, accountRequest: openAccountRequest })
       } else if (window.location.hash === "#system/security") {
         setSectionSelection({ section: "security", nodesRequest: openNodesRequest, accountRequest: openAccountRequest })
       } else if (window.location.hash === "#system/resources") {
@@ -166,7 +168,7 @@ export function SystemView({
       } else if (window.location.hash === "#system/storage") {
         setSectionSelection({ section: "storage", nodesRequest: openNodesRequest, accountRequest: openAccountRequest })
       } else if (window.location.hash === "#system") {
-        setSectionSelection((prev) => (prev.section === "proxy" || prev.section === "runtime" || prev.section === "security" || prev.section === "storage" || prev.section === "resources") ? { ...prev, section: "overview" } : prev)
+        setSectionSelection((prev) => (prev.section === "proxy" || prev.section === "runtime" || prev.section === "about" || prev.section === "security" || prev.section === "storage" || prev.section === "resources") ? { ...prev, section: "overview" } : prev)
       }
     }
     window.addEventListener("hashchange", onHash)
@@ -477,7 +479,7 @@ export function SystemView({
         { id: "overview", label: "运行概览", icon: ActivityIcon },
         { id: "resources", label: "智能体资源监控", icon: ServerIcon },
         { id: "storage", label: "存储管理", icon: HardDriveIcon },
-        { id: "runtime", label: "运行与更新", icon: SlidersHorizontalIcon },
+        { id: "runtime", label: "运行参数", icon: SlidersHorizontalIcon },
       ],
     },
     {
@@ -531,7 +533,7 @@ export function SystemView({
                           nodesRequest: openNodesRequest,
                           accountRequest: openAccountRequest,
                         })
-                        const linked = ["runtime", "security", "resources", "nodes", "storage", "proxy"]
+                        const linked = ["runtime", "about", "security", "resources", "nodes", "storage", "proxy"]
                         if (linked.includes(item.id) || linked.includes(section)) {
                           window.history.replaceState(null, "", linked.includes(item.id) ? `#system/${item.id}` : "#system")
                         }
@@ -545,17 +547,39 @@ export function SystemView({
                     >
                       <Icon className="size-4 text-muted-foreground" />
                       <span className="flex-1 text-left">{item.label}</span>
-                      {item.id === "runtime" && hasGatewayUpdate && (
-                        <span
-                          aria-label="有可用更新"
-                          className="size-1.5 shrink-0 rounded-full bg-warning"
-                        />
-                      )}
                     </button>
                   )
                 })}
               </div>
             ))}
+            <div className="flex flex-col gap-0.5 border-t border-border/50 pt-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSectionSelection({
+                    section: "about",
+                    nodesRequest: openNodesRequest,
+                    accountRequest: openAccountRequest,
+                  })
+                  window.history.replaceState(null, "", "#system/about")
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                  section === "about"
+                    ? "bg-accent font-medium text-accent-foreground"
+                    : "text-foreground/85 hover:bg-accent/55"
+                )}
+              >
+                <InfoIcon className="size-4 text-muted-foreground" />
+                <span className="flex-1 text-left">关于</span>
+                {hasGatewayUpdate && (
+                  <span
+                    aria-label="有可用更新"
+                    className="size-1.5 shrink-0 rounded-full bg-warning"
+                  />
+                )}
+              </button>
+            </div>
           </div>
         </ScrollArea>
       </aside>
@@ -563,7 +587,9 @@ export function SystemView({
       {/* 右侧内容区 */}
       <section className="tonal-form flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <ScrollArea key={section} className="min-h-0 flex-1 px-3 py-6 sm:px-6">
-          {section === "proxy" ? <NetworkProxyPanel /> : section === "nodes" ? (
+          {section === "about" ? (
+            <SystemAboutPanel fallbackVersion={connection?.gateway?.version} />
+          ) : section === "proxy" ? <NetworkProxyPanel /> : section === "nodes" ? (
             <RemoteNodesPanel />
           ) : section === "resources" ? (
             <AgentResourceMonitorCard />
@@ -985,13 +1011,12 @@ export function SystemView({
           ) : (
             <div className="mx-auto flex max-w-4xl flex-col gap-6 pb-8">
               <div className="flex flex-col gap-2">
-                <h2 className="px-1 text-xs font-semibold text-muted-foreground"><span id="system/runtime">运行与更新</span></h2>
+                <h2 className="px-1 text-xs font-semibold text-muted-foreground">
+                  <span id="system/runtime">运行参数</span>
+                </h2>
 
-                <GatewayUpdateCard fallbackVersion={connection?.gateway?.version} />
-              </div>
-
-              {/* CLI 并发上限（热生效，作用于 Antigravity / DevEco Code） */}
-              <div className="flex flex-col gap-3 rounded-xl tonal-surface p-4">
+                {/* CLI 并发上限（热生效，作用于 Antigravity / DevEco Code） */}
+                <div className="flex flex-col gap-3 rounded-xl tonal-surface p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
                     <span className="text-sm font-semibold">CLI 并发上限</span>
@@ -1074,6 +1099,7 @@ export function SystemView({
                     路）；单路 CLI 进程约占 150~350 MB 内存，请结合宿主机内存按需设置。
                   </p>
                 )}
+              </div>
               </div>
 
               {supportsHops && (

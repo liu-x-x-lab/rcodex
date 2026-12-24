@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { hasRunningAutomation, taskBotSubtitle } from "@/lib/taskbot-subtitle"
 import { DispatchPolicyEditor, policyDraft } from "@/components/taskbot-dispatch-policy"
 import {
@@ -466,6 +467,11 @@ export function TaskBotsView({
   }, [workspaceModeRequest, onConsumeWorkspaceModeRequest])
   const [subTab, setSubTab] = React.useState<SubTab>("chat")
   const [draft, setDraft] = React.useState("")
+  const draftRef = React.useRef(draft)
+  React.useLayoutEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+  const getDraftText = React.useCallback(() => draftRef.current, [])
   const [pendingFiles, setPendingFiles] = React.useState<File[]>([])
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const [previewImage, setPreviewImage] = React.useState<{
@@ -3581,6 +3587,12 @@ export function TaskBotsView({
                       e.target.value = ""
                     }}
                   />
+                  <ConsoleErrorBoundary
+                    scope="composer"
+                    variant="inline"
+                    resetKeys={[activeBot.id]}
+                    getDraftText={getDraftText}
+                  >
                   <InputGroup
                     ref={composerAnchorRef}
                     onDragOver={(e) => {
@@ -3743,6 +3755,7 @@ export function TaskBotsView({
                       )}
                     </InputGroupAddon>
                   </InputGroup>
+                  </ConsoleErrorBoundary>
                 </div>
               </>
             )}

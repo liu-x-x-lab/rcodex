@@ -555,3 +555,64 @@ test("线程发现重复游标明确失败，不无限请求", async () => {
   await assert.rejects(client.listThreads(), /codex_thread_list_cursor_repeated/);
   assert.equal(calls, 2);
 });
+
+test("stop(forceKillOnTimeout) 在 SIGTERM 超时后升级 SIGKILL 并清理进程归属", async () => {
+  const signals: Array<NodeJS.Signals | number | undefined> = [];
+  const child = Object.assign(new EventEmitter(), {
+    pid: undefined,
+    killed: false,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill(signal?: NodeJS.Signals | number) {
+      signals.push(signal);
+      this.killed = true;
+      if (signal === "SIGKILL") {
+        setTimeout(() => {
+          this.exitCode = 137;
+          this.signalCode = "SIGKILL";
+          this.emit("exit", 137);
+        }, 2);
+      }
+      return true;
+    },
+  });
+  const client = new CodexAppServerClient(createConfig(1), {}, { isolated: true, stopTimeoutMs: 10 });
+  const state = client as unknown as { process?: ChildProcess };
+  state.process = child as unknown as ChildProcess;
+
+  await client.stop({ forceKillOnTimeout: true, forceKillGraceMs: 200 });
+  assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+  assert.equal(state.process, undefined);
+});
+
+test("普通 stop 超时进行中若收到 forceKillOnTimeout，会等待后继续强杀退出", async () => {
+  const signals: Array<NodeJS.Signals | number | undefined> = [];
+  const child = Object.assign(new EventEmitter(), {
+    pid: undefined,
+    killed: false,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill(signal?: NodeJS.Signals | number) {
+      signals.push(signal);
+      this.killed = true;
+      if (signal === "SIGKILL") {
+        setTimeout(() => {
+          this.exitCode = 137;
+          this.signalCode = "SIGKILL";
+          this.emit("exit", 137);
+        }, 2);
+      }
+      return true;
+    },
+  });
+  const client = new CodexAppServerClient(createConfig(1), {}, { isolated: true, stopTimeoutMs: 15 });
+  const state = client as unknown as { process?: ChildProcess };
+  state.process = child as unknown as ChildProcess;
+
+  const softStop = client.stop().catch(() => undefined);
+  const hardStop = client.stop({ forceKillOnTimeout: true, forceKillGraceMs: 200 });
+  await Promise.all([softStop, hardStop]);
+  assert.equal(signals.includes("SIGTERM"), true);
+  assert.equal(signals.includes("SIGKILL"), true);
+  assert.equal(state.process, undefined);
+});

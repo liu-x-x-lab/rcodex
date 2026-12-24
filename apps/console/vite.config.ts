@@ -42,6 +42,8 @@ export default defineConfig({
   base: "./",
   define: { __CONSOLE_BUILD_ID__: JSON.stringify(consoleBuildId) },
   build: {
+    // 默认关闭 Source Map；仅按需显式设置 RCODEX_CONSOLE_SOURCEMAP=hidden 时产出隐藏映射供构建后立即移出归档。
+    sourcemap: process.env.RCODEX_CONSOLE_SOURCEMAP === "hidden" ? "hidden" : false,
     modulePreload: {
       resolveDependencies(_file, deps, { hostType }) {
         // 只限制 HTML 的提示，保留动态视图自己的样式与依赖。

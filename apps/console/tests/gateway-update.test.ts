@@ -6,6 +6,8 @@ import test from "node:test"
 import { fileURLToPath } from "node:url"
 import {
   applyRuntimeUpdateStatus,
+  compareSemverTriplet,
+  DEFAULT_RELEASE_NOTES_URL,
   gatewayUpdateDelay,
   GATEWAY_UPDATE_INTERVAL_MS,
   refreshGatewayUpdateState,
@@ -161,15 +163,18 @@ test("Console 一级与二级导航同步挂载更新小黄点且登录后轻量
   const appSource = fs.readFileSync(path.join(SRC_ROOT, "App.tsx"), "utf8")
   const shellSource = fs.readFileSync(path.join(SRC_ROOT, "components/app-shell.tsx"), "utf8")
   const systemViewSource = fs.readFileSync(path.join(SRC_ROOT, "views/system-view.tsx"), "utf8")
-  const cardSource = fs.readFileSync(path.join(SRC_ROOT, "components/system-extras-panels.tsx"), "utf8")
+  const aboutPanelSource = fs.readFileSync(path.join(SRC_ROOT, "components/system-about-panel.tsx"), "utf8")
 
   assert.match(appSource, /refreshGatewayUpdateState\(\{\s*silent:\s*true\s*\}\)/)
   assert.match(appSource, /hasGatewayUpdate=\{gatewayUpdatePresentation\.hasUpdateIndicator\}/)
   assert.match(shellSource, /id:\s*"system"[\s\S]*dot:\s*Boolean\(hasGatewayUpdate\)/)
   assert.match(shellSource, /bg-warning/)
-  assert.match(systemViewSource, /item\.id === "runtime" && hasGatewayUpdate[\s\S]*bg-warning/)
-  assert.match(cardSource, /refreshGatewayUpdateState\(\{\s*silent:\s*false\s*\}\)/)
-  assert.match(cardSource, /shouldPollGatewayUpdate/)
+  assert.match(systemViewSource, /section === "about"[\s\S]*SystemAboutPanel/)
+  assert.match(systemViewSource, /关于[\s\S]*hasGatewayUpdate[\s\S]*bg-warning/)
+  assert.match(aboutPanelSource, /refreshGatewayUpdateState\(\{\s*silent:\s*false\s*\}\)/)
+  assert.match(aboutPanelSource, /shouldPollGatewayUpdate/)
+  assert.match(aboutPanelSource, /buildSanitizedEnvInfo/)
+  assert.match(aboutPanelSource, /bg-white p-3/)
 })
 
 test("静默复检按发起时间节流一小时，切节点时丢弃旧响应", async (t) => {
@@ -207,17 +212,90 @@ test("侧栏仅在有更新时显示摘要，最多三条，按阶段切换入�
   assert.equal(summary("restarting")?.link, "查看进度")
 })
 
-test("状态浮层双提示与运行页深链、可见态清理均已接入", () => {
+test("状态浮层双提示与关于页深链、可见态清理均已接入", () => {
   const read = (file: string) => fs.readFileSync(path.join(SRC_ROOT, file), "utf8")
   const popover = read("components/health-quota-popover.tsx")
   assert.match(popover, /tooltip=\{label\}\s+aria-label=\{label\}/)
   assert.match(popover, /top-0.*bg-sidebar[\s\S]*CircleArrowUpIcon[\s\S]*bg-warning.*bottom-1/)
-  assert.match(popover, /href="#system\/runtime" onClick=\{\(\) => setOpen\(false\)\}/)
+  assert.match(popover, /href="#system\/about" onClick=\{\(\) => setOpen\(false\)\}/)
   assert.match(popover, /void refreshHealth\(\)\s+void refreshGatewayUpdateState/)
   const app = read("App.tsx")
+  assert.ok(app.includes('"#system/about"'))
   assert.ok(app.includes('"#system/runtime"'))
   assert.match(app, /visibilityState !== "visible"[\s\S]*removeEventListener\("visibilitychange", schedule\)/)
   const system = read("views/system-view.tsx")
   assert.equal(system.split('"#system/runtime"').length, 3)
-  assert.match(system, /const linked = \["runtime"/)
+  assert.equal(system.split('"#system/about"').length, 4)
+  assert.match(system, /const linked = \["runtime", "about"/)
+  assert.match(system, /运行参数/)
+  assert.ok(!system.includes("GatewayUpdateCard"))
+})
+
+test("compareSemverTriplet 与 up-to-date / ahead-of-manifest / manifestError 摘要保留语义", () => {
+  assert.equal(compareSemverTriplet("v2.3.0-dev", "2.2.4"), 1)
+  assert.equal(compareSemverTriplet("2.2.4", "v2.2.4"), 0)
+  assert.equal(compareSemverTriplet("2.2.3", "2.2.4"), -1)
+  assert.equal(compareSemverTriplet("dev", "2.2.4"), null)
+
+  // 已是最新态不再清空 releaseHighlights / releaseNotesUrl / publishedAt / latestVersion
+  const upToDate = deriveGatewayUpdatePresentation({
+    diagnostics: {
+      gatewayVersion: "2.2.4",
+      gatewayUpdate: {
+        latestVersion: "2.2.4",
+        hasUpdate: false,
+        releaseHighlights: ["模型分组快切", "图文首条消息"],
+        releaseNotesUrl: "https://dl.rcodex.org/rcodex/releases/2.2.4.html",
+        publishedAt: "2026-12-23T08:00:00Z",
+      },
+    },
+    runtimeStatus: { phase: "idle", currentVersion: "2.2.4", supported: true },
+  })
+  assert.equal(upToDate.versionRelation, "up-to-date")
+  assert.equal(upToDate.hasUpdateIndicator, false)
+  assert.equal(upToDate.latestVersion, "2.2.4")
+  assert.equal(upToDate.publishedAt, "2026-12-23T08:00:00Z")
+  assert.equal(upToDate.releaseNotesUrl, "https://dl.rcodex.org/rcodex/releases/2.2.4.html")
+  assert.deepEqual(upToDate.releaseHighlights, ["模型分组快切", "图文首条消息"])
+
+  // 开发版高于线上时不误报红点，仍保留线上最新摘要
+  const ahead = deriveGatewayUpdatePresentation({
+    diagnostics: {
+      gatewayVersion: "2.3.0-dev",
+      gatewayUpdate: {
+        latestVersion: "2.2.4",
+        hasUpdate: true,
+        releaseHighlights: ["线上修复"],
+        releaseNotesUrl: "javascript:alert(1)",
+        publishedAt: "2026-12-23",
+      },
+    },
+    runtimeStatus: { phase: "idle", currentVersion: "2.3.0-dev", supported: true },
+  })
+  assert.equal(ahead.versionRelation, "ahead-of-manifest")
+  assert.equal(ahead.hasUpdateIndicator, false)
+  assert.equal(ahead.latestVersion, "2.2.4")
+  assert.equal(ahead.releaseNotesUrl, DEFAULT_RELEASE_NOTES_URL)
+  assert.deepEqual(ahead.releaseHighlights, ["线上修复"])
+
+  // manifestError 时清空摘要但保留默认 Releases 兜底链接
+  const offline = deriveGatewayUpdatePresentation({
+    diagnostics: {
+      gatewayVersion: "2.2.4",
+      gatewayUpdate: {
+        latestVersion: "2.2.4",
+        hasUpdate: false,
+        releaseHighlights: ["不应展示"],
+        publishedAt: "2026-12-23",
+        errorMessage: "ENOTFOUND dl.rcodex.org",
+      },
+    },
+    runtimeStatus: { phase: "idle", currentVersion: "2.2.4", supported: true },
+  })
+  assert.equal(offline.versionRelation, "unknown")
+  assert.equal(offline.isError, true)
+  assert.deepEqual(offline.releaseHighlights, [])
+  assert.equal(offline.publishedAt, "")
+  assert.equal(offline.latestVersion, "")
+  assert.equal(offline.releaseNotesUrl, DEFAULT_RELEASE_NOTES_URL)
 })

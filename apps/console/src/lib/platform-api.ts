@@ -901,6 +901,8 @@ export interface DiagnosticsGatewayUpdate {
   hasUpdate: boolean
   image?: string
   upgradeDocUrl?: string
+  releaseNotesUrl?: string
+  publishedAt?: string
   releaseHighlights?: string[]
   lastCheckedAt?: string
   errorMessage?: string

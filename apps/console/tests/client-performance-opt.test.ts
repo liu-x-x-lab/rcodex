@@ -661,5 +661,23 @@ test("晚挂载 callback ref 绑定与超高视口首屏未满自动补历史（
   assert.match(sessionsSrc, /canAutoFillViewportHistory/)
 })
 
+test("P0-1/P0-2: MessageScrollerViewport 内置防锚点与热点组件 RO 安全守卫", () => {
+  const scrollerSrc = readSrc("components/ui/message-scroller.tsx")
+  const pluginSlotsSrc = readSrc("components/plugins/plugin-placement-slots.tsx")
+  const approvalSrc = readSrc("components/chat-approval-bar.tsx")
+  const dispatchSrc = readSrc("components/dispatch-body.tsx")
+  const composerSrc = readSrc("components/botgroup-mention-composer-input.tsx")
+
+  assert.match(scrollerSrc, /\[overflow-anchor:none\]/)
+  assert.match(pluginSlotsSrc, /widths\.pop\(\) \?\? 0/)
+  assert.match(pluginSlotsSrc, /typeof ResizeObserver !== "function"/)
+  assert.match(pluginSlotsSrc, /new ResizeObserver\(scheduleMeasure\)/)
+  assert.match(approvalSrc, /typeof ResizeObserver !== "function"/)
+  assert.match(approvalSrc, /new ResizeObserver\(scheduleMeasure\)/)
+  assert.doesNotMatch(dispatchSrc, /body\.current!/)
+  assert.match(dispatchSrc, /height > 316 : height > 324/)
+  assert.match(composerSrc, /const el = root\.current\s+if \(!el \|\| composing\.current\) return/)
+})
+
 
 

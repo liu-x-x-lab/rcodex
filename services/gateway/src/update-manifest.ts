@@ -12,6 +12,7 @@ export interface UpdateManifest {
     latestVersion?: string;
     image?: string;
     upgradeDocUrl?: string;
+    releaseNotesUrl?: string;
     releaseHighlights?: string[];
   };
   app?: {
@@ -32,6 +33,8 @@ export interface GatewayUpdateStatus {
   image: string;
   upgradeDocUrl: string;
   releaseHighlights: string[];
+  publishedAt?: string;
+  releaseNotesUrl?: string;
   lastCheckedAt: string;
   errorMessage?: string;
   errorCode?: string;
@@ -72,6 +75,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function hasString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+// 仅允许 http/https 协议的外链，防止恶意清单通过 javascript:/data: 等协议注入。
+function normalizeHttpUrl(value: unknown): string | undefined {
+  if (!hasString(value)) {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return trimmed;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseReleaseHighlights(value: unknown): string[] {
@@ -119,7 +140,7 @@ export function parseUpdateManifest(payload: unknown): UpdateManifest | null {
 
   return {
     channel: hasString(payload.channel) ? payload.channel : undefined,
-    publishedAt: hasString(payload.publishedAt) ? payload.publishedAt : undefined,
+    publishedAt: hasString(payload.publishedAt) ? payload.publishedAt.trim() : undefined,
     gateway: isRecord(payload.gateway)
       ? {
           latestVersion: hasString(payload.gateway.latestVersion)
@@ -129,6 +150,7 @@ export function parseUpdateManifest(payload: unknown): UpdateManifest | null {
           upgradeDocUrl: hasString(payload.gateway.upgradeDocUrl)
             ? payload.gateway.upgradeDocUrl
             : undefined,
+          releaseNotesUrl: normalizeHttpUrl(payload.gateway.releaseNotesUrl),
           releaseHighlights: parseReleaseHighlights(payload.gateway.releaseHighlights),
         }
       : undefined,
@@ -164,6 +186,8 @@ export function buildUpdateSnapshot(
   checkedAt = new Date().toISOString(),
 ): UpdateSnapshot {
   const gatewayLatestVersion = manifest.gateway?.latestVersion ?? "";
+  const publishedAt = hasString(manifest.publishedAt) ? manifest.publishedAt.trim() : undefined;
+  const releaseNotesUrl = normalizeHttpUrl(manifest.gateway?.releaseNotesUrl);
   const appLatestVersion = manifest.app?.latestVersion ?? "";
   const minGatewayVersion = manifest.compatibility?.minGatewayVersion ?? "";
   const minAppVersion = manifest.compatibility?.minAppVersion ?? "";
@@ -177,6 +201,8 @@ export function buildUpdateSnapshot(
           image: manifest.gateway?.image ?? "",
           upgradeDocUrl: manifest.gateway?.upgradeDocUrl ?? "",
           releaseHighlights: manifest.gateway?.releaseHighlights ?? [],
+          ...(publishedAt ? { publishedAt } : {}),
+          ...(releaseNotesUrl ? { releaseNotesUrl } : {}),
           lastCheckedAt: checkedAt,
         }
       : null,

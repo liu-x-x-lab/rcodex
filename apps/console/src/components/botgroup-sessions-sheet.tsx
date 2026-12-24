@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { copyTextToClipboard } from "@/lib/clipboard-files"
 import { MetaText, StatusDot } from "@/components/ui/tag-meta"
 import * as React from "react"
@@ -822,6 +823,13 @@ export function BotGroupSessionsSheet({
           </SheetDescription>
         </SheetHeader>
 
+        <ConsoleErrorBoundary
+          scope="panel"
+          variant="panel"
+          resetKeys={[open, groupId, initialSessionId ?? ""]}
+          fallbackActionLabel="关闭"
+          onFallbackAction={() => onOpenChange(false)}
+        >
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* 左侧会话列表 */}
           <aside
@@ -1183,6 +1191,7 @@ export function BotGroupSessionsSheet({
             )}
           </div>
         </div>
+        </ConsoleErrorBoundary>
       </SheetContent>
     </Sheet>
   )

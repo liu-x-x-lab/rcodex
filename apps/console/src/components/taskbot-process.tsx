@@ -37,6 +37,50 @@ import {
   type TaskBotProcessBook,
 } from "@/lib/taskbot-process"
 
+// 执行步骤行共享单例 ResizeObserver，消除百条步骤行 O(N) 观察器与挂载期同步强制回流。
+const processRowResizeCallbacks = new WeakMap<Element, () => void>()
+const pendingProcessRowElements = new Set<Element>()
+let sharedProcessRowObserver: ResizeObserver | null = null
+let sharedProcessRowRafId: number | null = null
+
+function flushProcessRowMeasurements() {
+  sharedProcessRowRafId = null
+  const targets = Array.from(pendingProcessRowElements)
+  pendingProcessRowElements.clear()
+  for (const el of targets) {
+    processRowResizeCallbacks.get(el)?.()
+  }
+}
+
+function scheduleProcessRowMeasure(el: Element) {
+  pendingProcessRowElements.add(el)
+  if (sharedProcessRowRafId !== null) return
+  sharedProcessRowRafId = window.requestAnimationFrame(flushProcessRowMeasurements)
+}
+
+function getSharedProcessRowObserver(): ResizeObserver | null {
+  if (typeof ResizeObserver !== "function") return null
+  if (!sharedProcessRowObserver) {
+    sharedProcessRowObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        scheduleProcessRowMeasure(entry.target)
+      }
+    })
+  }
+  return sharedProcessRowObserver
+}
+
+function observeProcessRowElement(el: Element, callback: () => void) {
+  processRowResizeCallbacks.set(el, callback)
+  getSharedProcessRowObserver()?.observe(el)
+  scheduleProcessRowMeasure(el)
+  return () => {
+    processRowResizeCallbacks.delete(el)
+    pendingProcessRowElements.delete(el)
+    sharedProcessRowObserver?.unobserve(el)
+  }
+}
+
 function ProcessTextCopyButton({ value }: { value: string }) {
   const { isEnglish } = useI18n()
   const [copied, setCopied] = React.useState(false)
@@ -103,12 +147,12 @@ const ProcessRow = React.memo(function ProcessRow({
         (toolEl ? toolEl.scrollWidth > toolEl.clientWidth + 1 : false)
       setIsTruncated((prev) => (prev === next ? prev : next))
     }
-    measure()
-    if (typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(measure)
-    if (summaryRef.current) observer.observe(summaryRef.current)
-    if (toolRef.current) observer.observe(toolRef.current)
-    return () => observer.disconnect()
+    const cleanups: Array<() => void> = []
+    if (summaryRef.current) cleanups.push(observeProcessRowElement(summaryRef.current, measure))
+    if (toolRef.current) cleanups.push(observeProcessRowElement(toolRef.current, measure))
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+    }
   }, [parsed.summary, parsed.toolName, clockTime])
 
   const canExpand = intrinsicOverflow || isTruncated || expanded
@@ -325,6 +369,7 @@ function ProcessList({
     }
     // 实时区移到终答上方时已有相同正文，不能把整段高度当作新增量。
     previous.current = el.getBoundingClientRect().height
+    if (typeof ResizeObserver !== "function") return
     const observer = new ResizeObserver(adjust)
     observer.observe(el)
     return () => observer.disconnect()

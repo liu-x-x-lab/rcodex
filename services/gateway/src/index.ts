@@ -1499,8 +1499,13 @@ const gracefulShutdown = {
       runtimes.antigravityAccountService.shutdown();
       runtimes.devecoAccountService.shutdown();
       runtimes.claudeAccountService.shutdown();
-      await runtimes.antigravityClient.shutdown();
-      await runtimes.devecoCodeClient.shutdown();
+      // 退出时立即并行通知各 runtime 停机，并为 Codex app-server 启用超时 SIGKILL 兜底防遗留孤儿进程。
+      const appServerStopPromise = runtimes.appServerClient.stop({ forceKillOnTimeout: true });
+      await Promise.allSettled([
+        runtimes.antigravityClient.shutdown(),
+        runtimes.devecoCodeClient.shutdown(),
+        appServerStopPromise,
+      ]);
       await sessionManager.stopSessionReconciliation();
       await Promise.all([
         runtimes.computerUse.shutdown(),
@@ -1509,7 +1514,6 @@ const gracefulShutdown = {
         stores.persistence.flushUsageSnapshots(),
         sessionManager.flushAgentPersistence(),
         stores.sessionInsightService.flush(),
-        runtimes.appServerClient.stop(),
       ]);
       await storageGovernance.stop();
       taskBotService.close();

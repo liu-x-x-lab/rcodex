@@ -1,10 +1,26 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { createElement } from "react"
+import { fileURLToPath } from "node:url"
+import { createElement, type ComponentType } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { ServerHealthRiskList } from "../src/components/server-health-risk-list.tsx"
+import { createServer } from "vite"
 
-test("health risk list shows each risk's label, detail and tone", () => {
+async function loadServerHealthRiskList(t: test.TestContext) {
+  const server = await createServer({
+    configFile: false,
+    resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => server.close())
+  const mod = await server.ssrLoadModule("/src/components/server-health-risk-list.tsx")
+  return mod.ServerHealthRiskList as ComponentType<{
+    risks?: Array<Record<string, unknown>>
+  }>
+}
+
+test("health risk list shows each risk's label, detail and tone", async (t) => {
+  const ServerHealthRiskList = await loadServerHealthRiskList(t)
   const markup = renderToStaticMarkup(createElement(ServerHealthRiskList, {
     risks: [
       { id: "disk-critical", label: "磁盘空间不足", detail: "剩余 4%。", tone: "risk", message: "历史文案" },
@@ -17,7 +33,8 @@ test("health risk list shows each risk's label, detail and tone", () => {
   assert.doesNotMatch(markup, /历史文案/)
 })
 
-test("health risk list retains partial and legacy text without rendering blank rows", () => {
+test("health risk list retains partial and legacy text without rendering blank rows", async (t) => {
+  const ServerHealthRiskList = await loadServerHealthRiskList(t)
   const markup = renderToStaticMarkup(createElement(ServerHealthRiskList, {
     risks: [
       { label: " 磁盘探针不可用 " },
@@ -33,7 +50,8 @@ test("health risk list retains partial and legacy text without rendering blank r
   assert.equal([...markup.matchAll(/<li /g)].length, 3)
 })
 
-test("health risk list does not render an empty warning container", () => {
+test("health risk list does not render an empty warning container", async (t) => {
+  const ServerHealthRiskList = await loadServerHealthRiskList(t)
   for (const risks of [undefined, [], [{ id: "missing-text" }]]) {
     assert.equal(renderToStaticMarkup(createElement(ServerHealthRiskList, { risks })), "")
   }

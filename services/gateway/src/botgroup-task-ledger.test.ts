@@ -1,7 +1,7 @@
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { BotGroupTaskLedger } from "./botgroup/botgroup-task-ledger.js";
+import { beginDelivery, BotGroupTaskLedger } from "./botgroup/botgroup-task-ledger.js";
 import type { BotGroupTaskIdentity } from "./botgroup/botgroup-types.js";
 async function setup(t:TestContext) {
   const root = await fs.mkdtemp(".test-ledger-");
@@ -74,4 +74,50 @@ test("手动独立领取不继承自动回传的保护标识，重启仅核对",
   assert.ok(c?.manual);
   assert.deepEqual(await l.recoverGroup(),["group:1"]);
   assert.equal((await l.getTask("group:1")).callback?.status,"tracking");
+});
+
+test("recordSteeredMessage 仅记录在途 dispatched 意图锚点，不改状态且支持 beginDelivery 汇总纳入与正常结算", async (t) => {
+  const l = await setup(t);
+  const task = await l.createTask(identity(1), ["a", "b"], "root", "a");
+  const intentA = task.intents.find((i) => i.targetBotId === "a")!;
+  const intentB = task.intents.find((i) => i.targetBotId === "b")!;
+  // prepared 状态不可记录 steeredMessageSeqs
+  assert.equal(await l.recordSteeredMessage("group:1", intentA.intentId, 2), false);
+
+  await beginDelivery(l, "group:1", intentA.waveKey, "a", intentA.intentId, false, 1);
+  // 写入并去重，同时超过 24 条时只保留最近 24 条
+  assert.equal(await l.recordSteeredMessage("group:1", intentA.intentId, 2), true);
+  assert.equal(await l.recordSteeredMessage("group:1", intentA.intentId, 2), false);
+  for (let seq = 10; seq < 40; seq += 1) {
+    assert.equal(await l.recordSteeredMessage("group:1", intentA.intentId, seq), true);
+  }
+
+  const afterSteer = await l.getTask("group:1");
+  assert.ok(afterSteer);
+  assert.equal(Object.keys(afterSteer.waves).length, 1);
+  assert.equal(afterSteer.intents.length, 2);
+  const updatedA = afterSteer.intents.find((i) => i.intentId === intentA.intentId)!;
+  assert.equal(updatedA.status, "dispatched");
+  assert.equal(updatedA.steeredMessageSeqs?.length, 24);
+  assert.equal(updatedA.steeredMessageSeqs?.[0], 16);
+  assert.equal(updatedA.steeredMessageSeqs?.at(-1), 39);
+
+  // 同任务后续波次 beginDelivery 返回的 anchors 须纳入 steeredMessageSeqs
+  const dB = await beginDelivery(l, "group:1", intentB.waveKey, "b", intentB.intentId, false, 1);
+  assert.ok(dB.anchors.includes(1));
+  assert.ok(dB.anchors.includes(16));
+  assert.ok(dB.anchors.includes(39));
+
+  // 完成两个分支与汇总后正常进入 completed，重启恢复不误标 interrupted_by_restart
+  await l.recordOutcome("group:1", undefined, { botId: "a", intentId: intentA.intentId, status: "completed", resultSeq: 50 });
+  await l.recordOutcome("group:1", undefined, { botId: "b", intentId: intentB.intentId, status: "completed", resultSeq: 51 });
+  const syn = await beginDelivery(l, "group:1", intentA.waveKey, "a", undefined, true, 2);
+  assert.ok(syn.anchors.includes(39));
+  await l.recordOutcome("group:1", undefined, { botId: "a", intentId: syn.intentId, status: "completed", resultSeq: 52 });
+  assert.equal((await l.getTask("group:1"))?.status, "completed");
+  assert.equal((await l.recordSteeredMessage("group:1", intentA.intentId, 60)), false);
+
+  const recovery = await l.recoverWithSummary();
+  assert.deepEqual(recovery.interrupted, []);
+  assert.equal((await l.getTask("group:1"))?.status, "completed");
 });

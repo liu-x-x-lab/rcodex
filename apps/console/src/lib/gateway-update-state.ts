@@ -10,6 +10,13 @@ import { subscribeRemoteNodeSelection } from "./remote-node-selection.ts"
 
 const MAX_RELEASE_HIGHLIGHTS = 5
 const MAX_RELEASE_HIGHLIGHT_LENGTH = 160
+export const DEFAULT_RELEASE_NOTES_URL = "https://github.com/liu-x-x-lab/rcodex/releases"
+
+export type GatewayVersionRelation =
+  | "update-available"
+  | "up-to-date"
+  | "ahead-of-manifest"
+  | "unknown"
 
 export interface GatewayUpdateStoreSnapshot {
   diagnostics: DiagnosticsSnapshot | null
@@ -28,12 +35,16 @@ export interface GatewayUpdatePresentation {
   stage: string
   currentVersion: string
   targetVersion: string
+  latestVersion: string
   installedVersion: string
   supported: boolean
   unsupportedReason: string
   errorMessage: string
   isError: boolean
   releaseHighlights: string[]
+  releaseNotesUrl: string
+  publishedAt: string
+  versionRelation: GatewayVersionRelation
   upgradeDocUrl: string
   lastCheckedAt: string
   statusText: string
@@ -99,7 +110,7 @@ export function normalizeReleaseHighlights(value: unknown): string[] {
     .slice(0, MAX_RELEASE_HIGHLIGHTS)
 }
 
-/** 仅放行 http/https 协议的升级文档链接，防止异常协议注入。 */
+/** 仅放行 http/https 协议的外链，防止异常协议注入。 */
 export function safeUpgradeDocUrl(value?: string | null): string {
   const raw = cleanText(value)
   if (!raw) return ""
@@ -109,6 +120,42 @@ export function safeUpgradeDocUrl(value?: string | null): string {
   } catch {
     return ""
   }
+}
+
+function parseSemverTriplet(value?: string | null): [number, number, number] | null {
+  const raw = cleanText(value)
+  if (!raw) return null
+  const match = raw.match(/^v?(\d+)\.(\d+)\.(\d+)(?:[+-].*)?$/i)
+  if (!match) return null
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+/** 对比三段语义版本（忽略 -dev 等预发布后缀与前导 v）。 */
+export function compareSemverTriplet(a?: string | null, b?: string | null): -1 | 0 | 1 | null {
+  const left = parseSemverTriplet(a)
+  const right = parseSemverTriplet(b)
+  if (!left || !right) return null
+  for (let i = 0; i < 3; i += 1) {
+    if (left[i]! > right[i]!) return 1
+    if (left[i]! < right[i]!) return -1
+  }
+  return 0
+}
+
+function resolveVersionRelation(
+  currentVersion: string,
+  latestVersion: string,
+  manifestHasUpdate: boolean,
+  hasManifestError: boolean
+): GatewayVersionRelation {
+  const cmp = compareSemverTriplet(currentVersion, latestVersion)
+  if (manifestHasUpdate) {
+    return cmp !== null && cmp > 0 ? "ahead-of-manifest" : "update-available"
+  }
+  if (hasManifestError || cmp === null) return "unknown"
+  if (cmp > 0) return "ahead-of-manifest"
+  if (cmp === 0) return "up-to-date"
+  return "unknown"
 }
 
 export function shouldPollGatewayUpdate(status?: GatewayUpdateStatus | null): boolean {
@@ -129,8 +176,8 @@ export function deriveGatewayUpdatePresentation(input: {
     cleanText(runtimeStatus?.currentVersion) ||
     cleanText(input.diagnostics?.gatewayVersion) ||
     cleanText(input.fallbackVersion)
-  const targetVersion =
-    cleanText(runtimeStatus?.targetVersion) || cleanText(manifestUpdate?.latestVersion)
+  const manifestLatestVersion = cleanText(manifestUpdate?.latestVersion)
+  const targetVersion = cleanText(runtimeStatus?.targetVersion) || manifestLatestVersion
   const installedVersion = cleanText(runtimeStatus?.installedVersion)
   const supported = runtimeStatus?.supported !== false
   const unsupportedReason =
@@ -140,8 +187,19 @@ export function deriveGatewayUpdatePresentation(input: {
   const manifestError = updateMessage(input.checkError || manifestUpdate?.errorMessage)
   const releaseHighlights = normalizeReleaseHighlights(manifestUpdate?.releaseHighlights)
   const upgradeDocUrl = safeUpgradeDocUrl(manifestUpdate?.upgradeDocUrl)
+  const releaseNotesUrl =
+    safeUpgradeDocUrl(manifestUpdate?.releaseNotesUrl) || DEFAULT_RELEASE_NOTES_URL
+  const publishedAt = cleanText(manifestUpdate?.publishedAt)
   const lastCheckedAt = cleanText(manifestUpdate?.lastCheckedAt)
-  const manifestHasUpdate = Boolean(manifestUpdate?.hasUpdate && cleanText(manifestUpdate.latestVersion))
+  const versionRelation = resolveVersionRelation(
+    currentVersion,
+    manifestLatestVersion,
+    Boolean(manifestUpdate?.hasUpdate && manifestLatestVersion),
+    Boolean(manifestError)
+  )
+  const manifestHasUpdate =
+    Boolean(manifestUpdate?.hasUpdate && manifestLatestVersion) &&
+    versionRelation !== "ahead-of-manifest"
 
   if (phase === "installing") {
     const statusText =
@@ -167,12 +225,16 @@ export function deriveGatewayUpdatePresentation(input: {
       stage,
       currentVersion,
       targetVersion,
+      latestVersion: manifestLatestVersion,
       installedVersion,
       supported,
       unsupportedReason,
       errorMessage: "",
       isError: false,
       releaseHighlights,
+      releaseNotesUrl,
+      publishedAt,
+      versionRelation: "update-available",
       upgradeDocUrl,
       lastCheckedAt,
       statusText,
@@ -190,12 +252,16 @@ export function deriveGatewayUpdatePresentation(input: {
       stage,
       currentVersion,
       targetVersion: readyVersion,
+      latestVersion: manifestLatestVersion,
       installedVersion,
       supported,
       unsupportedReason,
       errorMessage: "",
       isError: false,
       releaseHighlights,
+      releaseNotesUrl,
+      publishedAt,
+      versionRelation: "update-available",
       upgradeDocUrl,
       lastCheckedAt,
       statusText: readyVersion
@@ -215,12 +281,16 @@ export function deriveGatewayUpdatePresentation(input: {
       stage,
       currentVersion,
       targetVersion: restartingVersion,
+      latestVersion: manifestLatestVersion,
       installedVersion,
       supported,
       unsupportedReason,
       errorMessage: "",
       isError: false,
       releaseHighlights,
+      releaseNotesUrl,
+      publishedAt,
+      versionRelation: "update-available",
       upgradeDocUrl,
       lastCheckedAt,
       statusText: restartingVersion
@@ -240,12 +310,16 @@ export function deriveGatewayUpdatePresentation(input: {
       stage,
       currentVersion,
       targetVersion,
+      latestVersion: manifestLatestVersion,
       installedVersion,
       supported,
       unsupportedReason,
       errorMessage: runtimeError || "更新失败，请稍后重试。",
       isError: true,
       releaseHighlights,
+      releaseNotesUrl,
+      publishedAt,
+      versionRelation: canRetryRestart ? "update-available" : versionRelation,
       upgradeDocUrl,
       lastCheckedAt,
       statusText: runtimeError || "更新失败，请稍后重试。",
@@ -263,12 +337,16 @@ export function deriveGatewayUpdatePresentation(input: {
         stage,
         currentVersion,
         targetVersion,
+        latestVersion: manifestLatestVersion,
         installedVersion,
         supported,
         unsupportedReason,
         errorMessage: "",
         isError: false,
         releaseHighlights,
+        releaseNotesUrl,
+        publishedAt,
+        versionRelation: "update-available",
         upgradeDocUrl,
         lastCheckedAt,
         statusText: unsupportedReason,
@@ -283,12 +361,16 @@ export function deriveGatewayUpdatePresentation(input: {
       stage,
       currentVersion,
       targetVersion,
+      latestVersion: manifestLatestVersion,
       installedVersion,
       supported,
       unsupportedReason,
       errorMessage: "",
       isError: false,
       releaseHighlights,
+      releaseNotesUrl,
+      publishedAt,
+      versionRelation: "update-available",
       upgradeDocUrl,
       lastCheckedAt,
       statusText: currentVersion
@@ -307,12 +389,16 @@ export function deriveGatewayUpdatePresentation(input: {
       stage,
       currentVersion,
       targetVersion: "",
+      latestVersion: "",
       installedVersion,
       supported,
       unsupportedReason,
       errorMessage: manifestError,
       isError: true,
       releaseHighlights: [],
+      releaseNotesUrl: DEFAULT_RELEASE_NOTES_URL,
+      publishedAt: "",
+      versionRelation: "unknown",
       upgradeDocUrl: "",
       lastCheckedAt,
       statusText: manifestError,
@@ -328,13 +414,17 @@ export function deriveGatewayUpdatePresentation(input: {
     stage,
     currentVersion,
     targetVersion: "",
+    latestVersion: manifestLatestVersion,
     installedVersion,
     supported,
     unsupportedReason,
     errorMessage: "",
     isError: false,
-    releaseHighlights: [],
-    upgradeDocUrl: "",
+    releaseHighlights,
+    releaseNotesUrl,
+    publishedAt,
+    versionRelation,
+    upgradeDocUrl,
     lastCheckedAt,
     statusText: currentVersion ? `当前 v${currentVersion} 已是最新版本` : "当前已是最新版本",
   }

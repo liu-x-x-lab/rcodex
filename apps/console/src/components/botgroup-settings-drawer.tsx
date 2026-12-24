@@ -1,3 +1,4 @@
+import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { ItemGroup, ItemSeparator } from "@/components/ui/item"
 import * as React from "react"
@@ -1105,6 +1106,13 @@ export function BotGroupSettingsDrawer({
       }
       onRequestClose={handleShellRequestClose}
     >
+      <ConsoleErrorBoundary
+        scope="panel"
+        variant="panel"
+        resetKeys={[open, mode, activeGroup?.id ?? ""]}
+        fallbackActionLabel="关闭"
+        onFallbackAction={handleShellRequestClose}
+      >
           {/* Form wrapping scrollable content + sticky footer */}
           <form onSubmit={handleFormSubmit} className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 tonal-form overflow-y-auto bg-background px-4 py-4">
@@ -2763,6 +2771,7 @@ export function BotGroupSettingsDrawer({
               )}
             </footer>
           </form>
+      </ConsoleErrorBoundary>
     </RightSideDrawerShell>
   )
 }

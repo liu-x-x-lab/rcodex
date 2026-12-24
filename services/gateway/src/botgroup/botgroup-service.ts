@@ -1,6 +1,6 @@
 import { prepareSynthesis, synthesisProgress } from "./botgroup-synthesis.js";
 import { BotGroupTodoService } from "./botgroup-todo-service.js";
-import { BotGroupTaskLedger, canContinue, summarizeTask, addWave, beginDelivery, cancelRecord, deliveryScope, settle, inFlight } from "./botgroup-task-ledger.js";
+import { BotGroupTaskLedger, canContinue, summarizeTask, addWave, beginDelivery, cancelRecord, deliveryScope, settle, inFlight, type PersistedTaskRecord } from "./botgroup-task-ledger.js";
 import {
   BotGroupActionArbiter,
   computeAllowedDelegateTargetBotIds,
@@ -467,6 +467,13 @@ interface ResolvedGroupBot {
   knowledgeFiles: TaskBotKnowledgeFileMeta[];
 }
 
+interface ActiveTurnTaskScope {
+  taskId: BotGroupTaskId;
+  rootSeq: number;
+  waveKey: string;
+  intentId: string;
+}
+
 interface RunBotTurnInput {
   synthesisProgressLabel?: string;
   actionContext?: BotGroupActionContext;
@@ -492,6 +499,7 @@ interface RunBotTurnInput {
   isCancelled?: () => boolean;
   abortSignal?: AbortSignal;
   sourceMessageSeqs?: number[];
+  taskScope?: ActiveTurnTaskScope;
   memoryToolsEnabled?: boolean;
   memoryContext?: MemoryScopeContext;
   onSessionAccepted?: (info: {
@@ -546,6 +554,7 @@ interface ActiveSessionBinding {
   botModel?: string;
   botReasoningEffort?: string;
   sourceMessageSeqs?: number[];
+  taskScope?: ActiveTurnTaskScope;
   isCancelled?: () => boolean;
   activityKey: string;
   steeredSeqs?: number[];
@@ -3092,65 +3101,7 @@ export class BotGroupService {
         const current=await this.store.inspectAskMessage(group.id,{seq:targetAskItem.seq});
         if (current.status!=="pending") throw new BotGroupValidationError("拍板状态已变化","botgroup_busy",409);
       }
-      const senderName =
-        input.senderName?.trim()
-        || this.resolveDefaultSenderName?.()?.trim()
-        || "管理员";
-      const steerPromptText = `[群内 ${senderName} 中途追加要求]\n${content || "请查看本条消息附带的附件并一并处理。"}`;
-
-      const steeredBotIds: string[] = [];
-      const steeredTargets: Array<{ botId: string; sessionId: string }> = [];
-      const queuedBusyBotIds: string[] = [];
-      const steerFallbackBotIds: string[] = [];
-      const queueTargetBotIds: string[] = [];
-
-      if (forceInterrupt) {
-        queueTargetBotIds.push(...decision.targetBotIds);
-      } else {
-        for (const targetBotId of decision.targetBotIds) {
-          if (!busyBotIds.has(targetBotId)) {
-            queueTargetBotIds.push(targetBotId);
-            continue;
-          }
-          const intent = deliveryMode === "queue"
-            ? "queue"
-            : (decision.deliveryIntents?.[targetBotId]
-              ?? (decision.reason === "mention" ? "steer" : "queue"));
-          if (ledger || intent !== "steer") {
-            queuedBusyBotIds.push(targetBotId);
-            queueTargetBotIds.push(targetBotId);
-            continue;
-          }
-
-          const steerRes = await this.trySteerActiveBot({
-            groupId: group.id,
-            targetBotId,
-            bot: memberBotsById.get(targetBotId),
-            prompt: steerPromptText,
-            attachments,
-          });
-          if (steerRes.status === "steered") {
-            steeredBotIds.push(targetBotId);
-            steeredTargets.push({ botId: targetBotId, sessionId: steerRes.sessionId });
-          } else if (steerRes.status === "unsupported") {
-            queuedBusyBotIds.push(targetBotId);
-            queueTargetBotIds.push(targetBotId);
-          } else {
-            // 恰逢任务刚结束、处于审批/队列或底层不可插话时，无感降级排队下一轮，绝不丢失指令。
-            queuedBusyBotIds.push(targetBotId);
-            steerFallbackBotIds.push(targetBotId);
-            queueTargetBotIds.push(targetBotId);
-          }
-        }
-      }
-
-      if (forceInterrupt) {
-        const cleared = await this.store.clearPendingAsks(group.id, "forced_interrupt", this.nowIso());
-        if (cleared.changes.length > 0) {
-          this.broadcastAskUpdated(group.id, cleared.changes, cleared.pendingAsks);
-        }
-      }
-
+      // 先完成台账读取、跨群重复幂等、待拍板核销复核与任务归属解析，再判定是否允许同任务热注入，避免先 steer 后冲突。
       const records = ledger ? Object.values((await ledger.read()).tasks) : [];
       const duplicate = input.sourceMeta && records.find(t=>t.identity.dispatchId===input.sourceMeta!.dispatchId);
       if (duplicate) {
@@ -3194,6 +3145,108 @@ export class BotGroupService {
         matchedPendingItem = undefined;
       }
       const parent = resolvedTargetSeq !== undefined ? matchedParent : undefined;
+      // 明确的续跑指令不依赖路由模型或近期看板窗口，单成员群也能恢复。
+      const explicitRoot = /^(?:@\S+\s+)?继续推进\s*#([1-9]\d*)[。！!]?$/u.exec(content.trim());
+      const root = explicitRoot ? Number(explicitRoot[1]) : decision.continueTaskRootSeq;
+      const continued = ledger && !forceInterrupt && !input.sourceMeta && !hasExplicitAskTarget && !parent
+        ? records.find(t => t.identity.rootSeq === root && canContinue(t)) : undefined;
+
+      const senderName =
+        input.senderName?.trim()
+        || this.resolveDefaultSenderName?.()?.trim()
+        || "管理员";
+      const steerPromptText = `[群内 ${senderName} 中途追加要求]\n${content || "请查看本条消息附带的附件并一并处理。"}`;
+
+      const steeredBotIds: string[] = [];
+      const steeredTargets: Array<{ botId: string; sessionId: string; taskScope?: ActiveTurnTaskScope }> = [];
+      const steeredActiveTasks: PersistedTaskRecord[] = [];
+      const queuedBusyBotIds: string[] = [];
+      const steerFallbackBotIds: string[] = [];
+      const queueTargetBotIds: string[] = [];
+
+      if (forceInterrupt) {
+        queueTargetBotIds.push(...decision.targetBotIds);
+      } else {
+        for (const targetBotId of decision.targetBotIds) {
+          if (!busyBotIds.has(targetBotId)) {
+            queueTargetBotIds.push(targetBotId);
+            continue;
+          }
+          const intent = deliveryMode === "queue"
+            ? "queue"
+            : (decision.deliveryIntents?.[targetBotId]
+              ?? (decision.reason === "mention" ? "steer" : "queue"));
+          if (intent !== "steer") {
+            queuedBusyBotIds.push(targetBotId);
+            queueTargetBotIds.push(targetBotId);
+            continue;
+          }
+
+          let activeTaskScope: ActiveTurnTaskScope | undefined;
+          let activeTask: PersistedTaskRecord | undefined;
+          if (ledger) {
+            // 定向拍板、隐式拍板核销与跨群投放属于策略性隔离，必须走队列（不计为竞态降级）。
+            if (input.sourceMeta || hasExplicitAskTarget || resolvedTargetSeq !== undefined) {
+              queuedBusyBotIds.push(targetBotId);
+              queueTargetBotIds.push(targetBotId);
+              continue;
+            }
+            const activeBinding = this.findActiveSessionBinding(group.id, targetBotId);
+            activeTaskScope = activeBinding?.taskScope;
+            if (!activeTaskScope) {
+              queuedBusyBotIds.push(targetBotId);
+              queueTargetBotIds.push(targetBotId);
+              continue;
+            }
+            activeTask = records.find((t) => t.identity.taskId === activeTaskScope!.taskId);
+            if (!activeTask || (root !== undefined && root !== activeTask.identity.rootSeq)) {
+              queuedBusyBotIds.push(targetBotId);
+              queueTargetBotIds.push(targetBotId);
+              continue;
+            }
+            const activeIntent = activeTask.intents.find((i) => i.intentId === activeTaskScope!.intentId);
+            if (activeTask.status !== "running" || activeIntent?.status !== "dispatched") {
+              // 满足同任务条件但原回合恰逢校验瞬间结算/结束，归为竞态降级排队。
+              queuedBusyBotIds.push(targetBotId);
+              steerFallbackBotIds.push(targetBotId);
+              queueTargetBotIds.push(targetBotId);
+              continue;
+            }
+          }
+
+          const steerRes = await this.trySteerActiveBot({
+            groupId: group.id,
+            targetBotId,
+            bot: memberBotsById.get(targetBotId),
+            prompt: steerPromptText,
+            attachments,
+          });
+          if (steerRes.status === "steered") {
+            steeredBotIds.push(targetBotId);
+            steeredTargets.push({
+              botId: targetBotId,
+              sessionId: steerRes.sessionId,
+              ...(activeTaskScope ? { taskScope: activeTaskScope } : {}),
+            });
+            if (activeTask) steeredActiveTasks.push(activeTask);
+          } else if (steerRes.status === "unsupported") {
+            queuedBusyBotIds.push(targetBotId);
+            queueTargetBotIds.push(targetBotId);
+          } else {
+            // 恰逢任务刚结束、处于审批/队列或底层不可插话时，无感降级排队下一轮，绝不丢失指令。
+            queuedBusyBotIds.push(targetBotId);
+            steerFallbackBotIds.push(targetBotId);
+            queueTargetBotIds.push(targetBotId);
+          }
+        }
+      }
+
+      if (forceInterrupt) {
+        const cleared = await this.store.clearPendingAsks(group.id, "forced_interrupt", this.nowIso());
+        if (cleared.changes.length > 0) {
+          this.broadcastAskUpdated(group.id, cleared.changes, cleared.pendingAsks);
+        }
+      }
 
       const userMeta: Record<string, unknown> = {
         routeReason: decision.reason,
@@ -3217,15 +3270,17 @@ export class BotGroupService {
           : (targetAskItem ? { replyToAskSeq: targetAskItem.seq, replyToAskId: targetAskItem.messageId } : {})),
         ...(resolvedTargetSeq !== undefined ? { resolvedAskSeqs: [resolvedTargetSeq] } : {}),
       };
-      // 明确的续跑指令不依赖路由模型或近期看板窗口，单成员群也能恢复。
-      const explicitRoot = /^(?:@\S+\s+)?继续推进\s*#([1-9]\d*)[。！!]?$/u.exec(content.trim());
-      const root = explicitRoot ? Number(explicitRoot[1]) : decision.continueTaskRootSeq;
-      const continued = ledger && !forceInterrupt && !input.sourceMeta && !hasExplicitAskTarget && !parent
-        ? records.find(t => t.identity.rootSeq === root && canContinue(t)) : undefined;
       if (ledger) {
         if (continued) userMeta.continueTaskRootSeq = continued.identity.rootSeq;
         // 升级前的看板记录没有台账，仍保留看板关联，已有终态则断开关联。
         else if (records.some(t => t.identity.rootSeq === root)) delete userMeta.continueTaskRootSeq;
+        // 同任务热注入命中单一活跃任务且无冲突 continued 时，回填任务根序号便于看板归组。
+        const uniqueSteeredTaskRootSeqs = [
+          ...new Set(steeredActiveTasks.map((t) => t.identity.rootSeq)),
+        ];
+        if (!forceInterrupt && !input.sourceMeta && !continued && uniqueSteeredTaskRootSeqs.length === 1) {
+          userMeta.continueTaskRootSeq = uniqueSteeredTaskRootSeqs[0];
+        }
       }
       const userMessage = await this.appendAndBroadcastMessage(group.id, {
         senderType: "user",
@@ -3342,6 +3397,17 @@ export class BotGroupService {
       // 记录已被本轮实时引导消化的消息 seq，避免下轮续聊 delta 重复喂入同一条指令。
       if (steeredTargets.length > 0) {
         await this.recordSteeredSeq(group.id, steeredTargets, userMessage.seq);
+        if (ledger) {
+          for (const target of steeredTargets) {
+            if (!target.taskScope) continue;
+            // 原回合可能刚在消息落盘前完成结算；best-effort 回填锚点不阻断返回。
+            await ledger
+              .recordSteeredMessage(target.taskScope.taskId, target.taskScope.intentId, userMessage.seq)
+              .catch((error) => {
+                console.warn("[botgroup-steer] 写入账本热注入锚点失败:", error);
+              });
+          }
+        }
       }
 
       const leadMember = availableMembers.find((m) => m.role === "lead") ?? availableMembers[0];
@@ -4164,6 +4230,16 @@ export class BotGroupService {
           isCancelled: isTurnCancelled,
           abortSignal,
           sourceMessageSeqs,
+          ...(scope && delivery
+            ? {
+                taskScope: {
+                  taskId: scope.taskId,
+                  rootSeq: Number(scope.taskId.slice(scope.taskId.lastIndexOf(":") + 1)),
+                  waveKey: delivery.w.waveKey,
+                  intentId: delivery.intentId,
+                },
+              }
+            : {}),
           turnCountHint: canContinue && prevBinding ? prevBinding.turnCount + 1 : 1,
           ...(plannedRebuildReason ? { rebuildReason: plannedRebuildReason } : {}),
           ...(plannedRebuildDetail ? { rebuildDetail: plannedRebuildDetail } : {}),
@@ -4653,6 +4729,16 @@ export class BotGroupService {
               isCancelled: isTurnCancelled,
               abortSignal,
               sourceMessageSeqs,
+              ...(scope && delivery
+                ? {
+                    taskScope: {
+                      taskId: scope.taskId,
+                      rootSeq: Number(scope.taskId.slice(scope.taskId.lastIndexOf(":") + 1)),
+                      waveKey: delivery.w.waveKey,
+                      intentId: delivery.intentId,
+                    },
+                  }
+                : {}),
               turnCountHint: turnCountCurrent + 1,
               ...(turn.sessionId ? { reuseSessionId: turn.sessionId } : {}),
             });
@@ -6079,6 +6165,7 @@ export class BotGroupService {
         botModel: resolved.bot.model || resolved.bot.provider,
         ...(initialEffectiveEffort ? { botReasoningEffort: initialEffectiveEffort } : {}),
         ...(input.sourceMessageSeqs ? { sourceMessageSeqs: input.sourceMessageSeqs } : {}),
+        ...(input.taskScope ? { taskScope: input.taskScope } : {}),
         isCancelled,
         activityKey,
       };

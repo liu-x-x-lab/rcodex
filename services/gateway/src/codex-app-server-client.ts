@@ -557,10 +557,44 @@ export function buildCodexInput(
   return input;
 }
 
+export interface CodexAppServerStopOptions {
+  /** 退出超时后是否升级为 SIGKILL 强杀进程组/进程（默认 false，保留自有进程跟踪供配置热切换核对）。 */
+  forceKillOnTimeout?: boolean;
+  /** 发送 SIGKILL 后等待 exit 确认的宽限毫秒数（默认 1000ms）。 */
+  forceKillGraceMs?: number;
+}
+
+function signalProcessTree(
+  child: ChildProcess,
+  detached: boolean,
+  signal: NodeJS.Signals,
+): boolean {
+  const pid = child.pid;
+  if (
+    detached
+    && typeof pid === "number"
+    && pid > 1
+    && pid !== process.pid
+    && process.platform !== "win32"
+  ) {
+    try {
+      process.kill(-pid, signal);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+        return child.kill(signal);
+      }
+      return false;
+    }
+  }
+  return child.kill(signal);
+}
+
 export class CodexAppServerClient {
   private readonly eventEmitter = new EventEmitter();
   private readonly pendingRequests = new Map<string, PendingRequest>();
   private process?: ChildProcess;
+  private processDetached = false;
   private processStartedAt?: number;
   private socket?: WebSocket;
   private initializedSocket?: WebSocket;
@@ -645,14 +679,20 @@ export class CodexAppServerClient {
     await this.start();
   }
 
-  async stop(): Promise<void> {
-    if (this.stopTask) return this.stopTask;
-    const task = this.stopOwnedProcess();
+  async stop(options?: CodexAppServerStopOptions): Promise<void> {
+    if (this.stopTask) {
+      if (!options?.forceKillOnTimeout) return this.stopTask;
+      await this.stopTask.catch(() => undefined);
+      if (!this.process || this.process.exitCode !== null || this.process.signalCode !== null) {
+        return;
+      }
+    }
+    const task = this.stopOwnedProcess(options);
     this.stopTask = task;
     try { await task; } finally { if (this.stopTask === task) this.stopTask = undefined; }
   }
 
-  private async stopOwnedProcess(): Promise<void> {
+  private async stopOwnedProcess(options?: CodexAppServerStopOptions): Promise<void> {
     await this.startTask?.catch(() => undefined);
     this.socket?.close();
     this.socket = undefined;
@@ -664,22 +704,50 @@ export class CodexAppServerClient {
     this.pendingRequests.clear();
 
     const processToStop = this.process;
-    if (processToStop && processToStop.exitCode === null && processToStop.signalCode === null) {
-      this.stoppingProcess = true;
-      await new Promise<void>((resolve, reject) => {
+    const detached = this.processDetached;
+    const waitForExit = (timeoutMs: number, sendSignal: () => boolean) =>
+      new Promise<void>((resolve, reject) => {
         const finish = (error?: Error) => {
           clearTimeout(timer);
-          processToStop.removeListener("exit", exited);
+          processToStop!.removeListener("exit", exited);
           if (error) reject(error); else resolve();
         };
         const exited = () => finish();
-        const timer = setTimeout(() => finish(new Error("codex_provider_process_stop_timeout")), this.processOptions.stopTimeoutMs ?? 2_000);
-        processToStop.once("exit", exited);
-        // 只发正常退出信号；超时不强杀，也不把尚存活的自有进程忘掉。
-        if (!processToStop.killed && !processToStop.kill()) finish(new Error("codex_provider_process_stop_failed"));
+        const timer = setTimeout(() => finish(new Error("codex_provider_process_stop_timeout")), timeoutMs);
+        processToStop!.once("exit", exited);
+        if (!sendSignal()) finish(new Error("codex_provider_process_stop_failed"));
       });
+    if (processToStop && processToStop.exitCode === null && processToStop.signalCode === null) {
+      this.stoppingProcess = true;
+      try {
+        await waitForExit(
+          this.processOptions.stopTimeoutMs ?? 2_000,
+          () => (processToStop.killed ? true : signalProcessTree(processToStop, detached, "SIGTERM")),
+        );
+      } catch (error) {
+        const shouldForceKill = Boolean(
+          options?.forceKillOnTimeout
+          && error instanceof Error
+          && error.message === "codex_provider_process_stop_timeout"
+          && processToStop.exitCode === null
+          && processToStop.signalCode === null,
+        );
+        if (!shouldForceKill) {
+          throw error;
+        }
+        console.warn(
+          `[codex-app-server] 子进程正常退出超时，升级发送 SIGKILL（pid=${processToStop.pid ?? "unknown"}）`,
+        );
+        await waitForExit(
+          options?.forceKillGraceMs ?? 1_000,
+          () => signalProcessTree(processToStop, detached, "SIGKILL"),
+        );
+      }
     }
-    if (this.process === processToStop) this.process = undefined;
+    if (this.process === processToStop) {
+      this.process = undefined;
+      this.processDetached = false;
+    }
     this.stoppingProcess = false;
   }
 
@@ -1210,6 +1278,7 @@ export class CodexAppServerClient {
       "--listen",
       createWsUrl(this.config),
     ]);
+    const detached = process.platform !== "win32";
     this.process = spawnPlatformCommand(
       invocation.executable,
       invocation.args,
@@ -1219,8 +1288,10 @@ export class CodexAppServerClient {
           ...this.extraEnv,
         },
         stdio: ["ignore", "pipe", "pipe"],
+        ...(detached ? { detached: true } : {}),
       },
     );
+    this.processDetached = detached;
     this.processStartedAt = Date.now();
     const appServerProcess = this.process;
 
@@ -1260,6 +1331,7 @@ export class CodexAppServerClient {
       this.initializedSocket = undefined;
       if (this.process === appServerProcess) {
         this.process = undefined;
+        this.processDetached = false;
       }
 
       for (const pending of this.pendingRequests.values()) {
@@ -1277,6 +1349,7 @@ export class CodexAppServerClient {
       this.initializedSocket = undefined;
       if (this.process === appServerProcess) {
         this.process = undefined;
+        this.processDetached = false;
       }
 
       const message = `Codex app-server 启动失败：${error.message}`;

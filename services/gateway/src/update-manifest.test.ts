@@ -51,6 +51,7 @@ test("parseUpdateManifest 只提取首版需要字段", () => {
       latestVersion: "1.0.1",
       image: "rcodexlab/rcodex-gateway:1.0.1",
       upgradeDocUrl: undefined,
+      releaseNotesUrl: undefined,
       releaseHighlights: [
         "第一条更新",
         "第二条更新",
@@ -143,6 +144,9 @@ test("UpdateManifestService 在版本清单失败时返回降级结果", async (
   const snapshot = await service.getSnapshot();
   assert.equal(snapshot.gatewayUpdate?.hasUpdate, false);
   assert.equal(snapshot.gatewayUpdate?.errorMessage, "版本清单请求失败: HTTP 502");
+  assert.deepEqual(snapshot.gatewayUpdate?.releaseHighlights, []);
+  assert.equal(snapshot.gatewayUpdate?.publishedAt, undefined);
+  assert.equal(snapshot.gatewayUpdate?.releaseNotesUrl, undefined);
   assert.equal(snapshot.appCompatibility, null);
 });
 
@@ -224,4 +228,119 @@ test("PATROL-31-续：无代理直连遇 IPv6 ECONNRESET 自动降级 IPv4 重�
   const tlsRes = await tlsService.getSnapshot();
   assert.equal(tlsCalls, 1);
   assert.equal(tlsRes.gatewayUpdate?.errorCode, "update_tls");
+});
+
+test("透传 publishedAt 与 gateway.releaseNotesUrl（含首尾空白 trim）", () => {
+  const manifest = parseUpdateManifest({
+    publishedAt: " 2026-12-23T14:04:00Z ",
+    gateway: {
+      latestVersion: "2.2.4",
+      releaseNotesUrl: " https://dl.rcodex.org/rcodex/releases/2.2.4.html ",
+      releaseHighlights: ["关于页展示更新信息"],
+    },
+  });
+  assert.ok(manifest);
+  assert.equal(manifest.publishedAt, "2026-12-23T14:04:00Z");
+  assert.equal(
+    manifest.gateway?.releaseNotesUrl,
+    "https://dl.rcodex.org/rcodex/releases/2.2.4.html",
+  );
+
+  const snapshot = buildUpdateSnapshot(manifest, "2.2.3", "https://dl.rcodex.org/rcodex/version.json");
+  assert.equal(snapshot.gatewayUpdate?.publishedAt, "2026-12-23T14:04:00Z");
+  assert.equal(
+    snapshot.gatewayUpdate?.releaseNotesUrl,
+    "https://dl.rcodex.org/rcodex/releases/2.2.4.html",
+  );
+
+  const httpManifest = parseUpdateManifest({
+    gateway: {
+      latestVersion: "2.2.4",
+      releaseNotesUrl: "http://127.0.0.1:8080/releases/2.2.4.html",
+    },
+  });
+  assert.equal(
+    httpManifest?.gateway?.releaseNotesUrl,
+    "http://127.0.0.1:8080/releases/2.2.4.html",
+  );
+});
+
+test("hasUpdate 为 false 时仍保留 latestVersion、releaseHighlights、publishedAt 与 releaseNotesUrl", () => {
+  const manifest = parseUpdateManifest({
+    publishedAt: "2026-12-23T14:04:00Z",
+    gateway: {
+      latestVersion: "2.2.4",
+      releaseNotesUrl: "https://dl.rcodex.org/rcodex/releases/2.2.4.html",
+      releaseHighlights: ["版本摘要一", "版本摘要二"],
+    },
+  });
+  assert.ok(manifest);
+
+  for (const currentVersion of ["2.2.4", "2.3.0-dev"]) {
+    const snapshot = buildUpdateSnapshot(
+      manifest,
+      currentVersion,
+      "https://dl.rcodex.org/rcodex/version.json",
+    );
+    assert.equal(snapshot.gatewayUpdate?.hasUpdate, false);
+    assert.equal(snapshot.gatewayUpdate?.latestVersion, "2.2.4");
+    assert.deepEqual(snapshot.gatewayUpdate?.releaseHighlights, ["版本摘要一", "版本摘要二"]);
+    assert.equal(snapshot.gatewayUpdate?.publishedAt, "2026-12-23T14:04:00Z");
+    assert.equal(
+      snapshot.gatewayUpdate?.releaseNotesUrl,
+      "https://dl.rcodex.org/rcodex/releases/2.2.4.html",
+    );
+  }
+});
+
+test("非法协议 releaseNotesUrl 在解析与快照构建时均被过滤", () => {
+  for (const badUrl of [
+    "javascript:alert(1)",
+    "JAVASCRIPT:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "ftp://example.com/notes.html",
+    "/relative/notes.html",
+    "not-a-valid-url",
+    "   ",
+  ]) {
+    const parsed = parseUpdateManifest({
+      gateway: { latestVersion: "2.2.4", releaseNotesUrl: badUrl },
+    });
+    assert.equal(parsed?.gateway?.releaseNotesUrl, undefined, `parse should reject: ${badUrl}`);
+
+    const directSnapshot = buildUpdateSnapshot(
+      { gateway: { latestVersion: "2.2.4", releaseNotesUrl: badUrl } },
+      "2.2.3",
+      "https://dl.rcodex.org/rcodex/version.json",
+    );
+    assert.equal(
+      directSnapshot.gatewayUpdate?.releaseNotesUrl,
+      undefined,
+      `snapshot should reject: ${badUrl}`,
+    );
+    assert.equal("releaseNotesUrl" in (directSnapshot.gatewayUpdate ?? {}), false);
+  }
+});
+
+test("旧版清单缺省 publishedAt 与 gateway.releaseNotesUrl 时向后兼容", () => {
+  const legacy = parseUpdateManifest({
+    gateway: { latestVersion: "2.2.4", releaseHighlights: ["旧版清单"] },
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.publishedAt, undefined);
+  assert.equal(legacy.gateway?.releaseNotesUrl, undefined);
+
+  const snapshot = buildUpdateSnapshot(
+    {
+      publishedAt: "   ",
+      gateway: { latestVersion: "2.2.4", releaseHighlights: ["旧版清单"] },
+    },
+    "2.2.4",
+    "https://dl.rcodex.org/rcodex/version.json",
+  );
+  assert.equal(snapshot.gatewayUpdate?.hasUpdate, false);
+  assert.equal(snapshot.gatewayUpdate?.publishedAt, undefined);
+  assert.equal(snapshot.gatewayUpdate?.releaseNotesUrl, undefined);
+  assert.equal("publishedAt" in (snapshot.gatewayUpdate ?? {}), false);
+  assert.equal("releaseNotesUrl" in (snapshot.gatewayUpdate ?? {}), false);
 });

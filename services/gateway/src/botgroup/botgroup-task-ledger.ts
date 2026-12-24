@@ -39,6 +39,8 @@ export interface PersistedDispatchIntent {
   delivery: "initial" | "queue" | "steer" | "synthesis";
   /** 关联触发本委派的群消息 seq（正式消息落盘后回填） */
   sourceMessageSeq?: number;
+  /** 已热注入到本条在途派单意图的人类追加消息 seq 列表（最多保留最近 24 条）。 */
+  steeredMessageSeqs?: number[];
   status: "prepared" | "uncertain" | "passed" | "steered" | "dispatched" | "completed" | "failed" | "cancelled" | "interrupted_by_restart";
   resultMessageSeq?: number;
   createdAt: string;
@@ -156,6 +158,13 @@ function validate(file: BotGroupTaskLedgerFile, group: string) {
       check(i.intentId && i.sourceTurnId && i.targetBotId && i.waveKey.startsWith(id.taskId + ":w:") &&
         t.waves[i.waveKey]?.waveKey === i.waveKey && ["prepared","uncertain","passed","steered","dispatched",
           "completed","failed","cancelled","interrupted_by_restart"].includes(i.status));
+      if (i.steeredMessageSeqs !== undefined) {
+        check(
+          Array.isArray(i.steeredMessageSeqs)
+          && i.steeredMessageSeqs.length <= 24
+          && i.steeredMessageSeqs.every((seq) => Number.isSafeInteger(seq) && seq > 0),
+        );
+      }
     }
     for (const w of Object.values(t.waves)) {
       check(w.waveKey.startsWith(id.taskId + ":w:") && w.participantBotIds.length <= 12 &&
@@ -423,6 +432,27 @@ export class BotGroupTaskLedger {
 
   settleTask(id: BotGroupTaskId, rev: number) { return this.update(id,rev,settle); }
 
+  /** 记录已热注入到当前在途 dispatched 意图的人类追加消息 seq（不改状态、不建波次）。 */
+  recordSteeredMessage(id: BotGroupTaskId, intentId: string, seq: number): Promise<boolean> {
+    check(Number.isSafeInteger(seq) && seq > 0);
+    return this.write((f) => {
+      const t = f.tasks[id];
+      if (!t || t.status !== "running") return false;
+      const i = t.intents.find((item) => item.intentId === intentId);
+      if (!i || i.status !== "dispatched") return false;
+      const prev = i.steeredMessageSeqs ?? [];
+      const merged = [...new Set([...prev, seq])].slice(-24);
+      if (merged.length === prev.length && merged.every((v, idx) => v === prev[idx])) {
+        return false;
+      }
+      i.steeredMessageSeqs = merged;
+      i.updatedAt = now();
+      t.revision++;
+      t.updatedAt = now();
+      return true;
+    });
+  }
+
   async recoverGroup() {
     return (await this.recoverWithSummary()).pendingCallbacks;
   }
@@ -511,8 +541,13 @@ export async function beginDelivery(l: BotGroupTaskLedger, id: BotGroupTaskId, k
     const i=t.intents.find(i=>i.intentId===intentId && i.waveKey===key && i.targetBotId===bot);
     check(i && i.status==="prepared");
     i.status="dispatched";
-    const anchors = [...new Set([t.identity.rootSeq, ...t.intents.flatMap(intent =>
-      !intent.fromBotId && intent.sourceMessageSeq ? [intent.sourceMessageSeq] : [])])].sort((a,b)=>a-b);
+    const anchors = [...new Set([
+      t.identity.rootSeq,
+      ...t.intents.flatMap((intent) => [
+        ...(!intent.fromBotId && intent.sourceMessageSeq ? [intent.sourceMessageSeq] : []),
+        ...(intent.steeredMessageSeqs ?? []),
+      ]),
+    ])].sort((a,b)=>a-b);
     return {intentId:i.intentId,w,anchors};
   },true);
 }
