@@ -366,17 +366,18 @@ test("远程 Harness 保留 Markdown 空白并用完整消息收敛同一步骤�
     assistantEvents.map((event) => event.chunk),
     ["### 标题", "\n\n", " ", "### 标题\n\n- 列表项"],
   );
+  const expectedItemId = `dsh-assistant-${started.activeTurnId}-7-3`;
   assert.deepEqual(
     assistantEvents.map((event) => (event.jsonPayload as Record<string, any>)?.itemId
       ?? (event.jsonPayload as Record<string, any>)?.item?.id),
-    Array(4).fill("dsh-assistant-7-3"),
+    Array(4).fill(expectedItemId),
   );
   assert.deepEqual(assistantEvents[3]?.jsonPayload, {
     sourceProvider: "deepseek-harness",
     turnId: started.activeTurnId,
-    itemId: "dsh-assistant-7-3",
+    itemId: expectedItemId,
     item: {
-      id: "dsh-assistant-7-3",
+      id: expectedItemId,
       type: "agentMessage",
       phase: "final_answer",
       text: "### 标题\n\n- 列表项",
@@ -1132,6 +1133,15 @@ test("远程 Harness 规范化 Bash 和 Read 调用并隐藏 Read 正文", async
         toolName: "Bash",
         summary: "确认当前工作目录",
         command: "pwd",
+        item: {
+          id: "call-bash",
+          type: "commandExecution",
+          status: "in_progress",
+          title: "确认当前工作目录",
+          toolName: "Bash",
+          turnId: started.activeTurnId,
+          command: "pwd",
+        },
       },
       {
         sourceProvider: "deepseek-harness",
@@ -1141,6 +1151,15 @@ test("远程 Harness 规范化 Bash 和 Read 调用并隐藏 Read 正文", async
         toolName: "Read",
         summary: "AGENTS.md",
         path: "AGENTS.md",
+        item: {
+          id: "call-read",
+          type: "dynamicToolCall",
+          status: "in_progress",
+          title: "AGENTS.md",
+          toolName: "Read",
+          turnId: started.activeTurnId,
+          path: "AGENTS.md",
+        },
       },
     ],
   );
@@ -1444,4 +1463,65 @@ test("远程 Harness 权限命令失败后不提交正式 Prompt", async () => {
     events.some((event) => event.type === "finished" && event.exitStatus === "error"),
     true,
   );
+});
+
+test("远程 Harness 按是否含工具调用区分 assistant/message 的 commentary 与 final_answer phase", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const { factory, sockets } = createSocketFactory();
+  const client = new DeepSeekHarnessRemoteRuntimeClient(gatewayConfig, {
+    fetch: createFetch(calls),
+    webSocketFactory: factory,
+  });
+  const events: Array<Record<string, unknown>> = [];
+  client.onEvent((event) => events.push(event as unknown as Record<string, unknown>));
+
+  const started = await client.startTurn({
+    sessionId: "rcodex-phase-check",
+    workspacePath: "/workspace/project",
+    prompt: "检查 phase 区分",
+    providerConfig: harnessProvider(),
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  emitHarnessSessionEvent(sockets[0], started.providerSessionId, {
+    type: "assistant/message",
+    seq: 1,
+    data: {
+      turn: 1,
+      step: 1,
+      message: {
+        id: "msg-tool-preamble",
+        role: "assistant",
+        finishReason: "tool-calls",
+        content: [
+          { type: "text", text: "我先读取配置文件看看。" },
+          { type: "tool-call", toolCallId: "call-1", toolName: "Read" },
+        ],
+      },
+    },
+  });
+  emitHarnessSessionEvent(sockets[0], started.providerSessionId, {
+    type: "assistant/message",
+    seq: 2,
+    data: {
+      turn: 1,
+      step: 2,
+      message: {
+        id: "msg-final",
+        role: "assistant",
+        finishReason: "stop",
+        content: [{ type: "text", text: "配置核对完成，一切正常。" }],
+      },
+    },
+  });
+
+  const completedItems = events
+    .filter((event) => event.type === "output" && event.eventType === "item/completed")
+    .map((event) => (event.jsonPayload as { item?: Record<string, unknown> })?.item);
+
+  assert.equal(completedItems.length, 2);
+  assert.equal(completedItems[0]?.phase, "commentary");
+  assert.equal(completedItems[0]?.text, "我先读取配置文件看看。");
+  assert.equal(completedItems[1]?.phase, "final_answer");
+  assert.equal(completedItems[1]?.text, "配置核对完成，一切正常。");
 });

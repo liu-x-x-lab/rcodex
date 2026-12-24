@@ -138,7 +138,7 @@ internal class SessionOverlayController(context: Context) {
     ) {
         cancelAutoHide()
         session.resultMarker?.takeIf(String::isNotBlank)?.let { marker ->
-            preferences.markSeen(namespaceId, session.id, marker)
+            preferences.markSeen(namespaceId, session.id, marker, kind = session.kind)
         }
         openSession(namespaceId, session)
         switchWindowMode(WindowMode.HANDLE, animated = false)
@@ -425,15 +425,16 @@ internal class SessionOverlayController(context: Context) {
     }
 
     private fun openSession(namespaceId: String, session: WidgetOverlaySessionSummary) {
-        val intent = MainActivity.openSessionIntent(
+        val intent = MainActivity.openTargetIntent(
             context = appContext,
             namespaceId = namespaceId,
-            sessionId = session.id,
+            targetKind = session.kind,
+            targetId = session.id,
             resultMarker = session.resultMarker,
         )
         val pendingIntent = PendingIntent.getActivity(
             appContext,
-            "$namespaceId\u0000${session.id}".hashCode(),
+            "$namespaceId\u0000${session.kind}\u0000${session.id}".hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or immutablePendingIntentFlag(),
         )

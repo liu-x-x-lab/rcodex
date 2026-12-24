@@ -180,7 +180,7 @@ test("官方 Codex 诊断不要求兼容地址密钥或人工模型且不猜测�
 });
 
 test("诊断路由只返回统一 Provider 项且不执行旧字段探测", () => {
-  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./routes/console-api-routes.ts", import.meta.url), "utf8");
   const route = /if \(method === "GET" && url === "\/diagnostics"\) \{[\s\S]*?\n  \}\n\n  if \(method === "GET" && pathname === "\/console-api\/summary"\)/
     .exec(source)?.[0] || "";
 

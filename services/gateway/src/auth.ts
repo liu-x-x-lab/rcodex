@@ -53,6 +53,20 @@ export function extractTokenFromRequest(req: http.IncomingMessage): string | und
   return queryToken?.trim() || undefined;
 }
 
+export const MIN_RECOMMENDED_AUTH_TOKEN_LENGTH = 16;
+
+/**
+ * 检测启动配置的访问令牌是否过短/弱口令：
+ * 仅输出长度数值，严禁拼接任何明文 Token 或前后缀字符，防止日志泄漏。
+ */
+export function getWeakAuthTokenWarning(token: string): string | undefined {
+  const length = token.trim().length;
+  if (length >= MIN_RECOMMENDED_AUTH_TOKEN_LENGTH) {
+    return undefined;
+  }
+  return `[security] 高危安全告警：当前 GATEWAY_AUTH_TOKEN 长度仅 ${length} 位（低于最低建议 ${MIN_RECOMMENDED_AUTH_TOKEN_LENGTH} 位），存在被暴力破解风险，请尽快更换为 ≥ 32 位高熵随机令牌。`;
+}
+
 export function isAuthorizedRequest(req: http.IncomingMessage, config: GatewayConfig): boolean {
   const token = extractTokenFromRequest(req);
   return safeCredentialEqual(token, config.authToken);

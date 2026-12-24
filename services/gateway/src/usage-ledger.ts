@@ -5,6 +5,46 @@ import type {
   SessionTokenUsageStoreSnapshot,
 } from "./session-token-usage.js";
 
+export type LightweightLlmChannel = "botgroup-router" | "botgroup-handoff" | "memory-distill" | "ai-draft";
+
+export interface UsageLedgerSessionMeta {
+  kind: "lightweight";
+  usageSource: "botgroup" | "memory";
+  channel: LightweightLlmChannel;
+  provider?: string;
+  providerConfigId?: string;
+  providerDisplayName?: string;
+  model?: string;
+  title?: string;
+}
+
+/**
+ * 判断账本条目是否属于无状态单轮 HTTP 轻量调用（群聊路由、自动接棒、记忆蒸馏、AI 草稿）：
+ * 这类请求基本无法命中前缀缓存，需保留其 Token 总量与费用统计，但应剔除出缓存命中率统计。
+ */
+export function isLightweightLedgerSession(
+  sessionId: string,
+  meta?: UsageLedgerSessionMeta,
+): boolean {
+  return meta?.kind === "lightweight" || sessionId.startsWith("lw:");
+}
+
+export interface LightweightLlmUsageRecord {
+  channel: LightweightLlmChannel;
+  providerId?: string;
+  providerName?: string;
+  providerType?: string;
+  model: string;
+  usage: {
+    inputTokens: number;
+    cachedInputTokens?: number;
+    outputTokens: number;
+    reasoningOutputTokens?: number;
+    totalTokens?: number;
+  };
+  timestamp?: string;
+}
+
 export interface UsageLedgerSession {
   sessionId: string;
   totalTokens: number;
@@ -12,6 +52,12 @@ export interface UsageLedgerSession {
   rawTotalTokens?: number;
   rawLastTokens?: number;
   updatedAt: string;
+  meta?: UsageLedgerSessionMeta;
+}
+
+export interface UsageLedgerCacheBucket {
+  inputTokens: number;
+  cachedInputTokens: number;
 }
 
 export interface UsageLedgerSnapshot {
@@ -19,8 +65,14 @@ export interface UsageLedgerSnapshot {
   sessions: Record<string, UsageLedgerSession>;
   hourlyBuckets: Record<string, number>;
   rawHourlyBuckets?: Record<string, number>;
-  detailedHourlyBuckets?: Record<string, Record<string, UsageLedgerTokenBreakdown>>;
+  detailedHourlyBuckets?: Record<string, Record<string, UsageLedgerHourlyBreakdown>>;
+  hourlyCacheBuckets?: Record<string, UsageLedgerCacheBucket>;
   updatedAt?: string;
+}
+
+export interface UsageLedgerHourlyBreakdown extends UsageLedgerTokenBreakdown {
+  /** 老账本没有轮次，仅可按非空会话小时桶保守估计。 */
+  turnCount?: number;
 }
 
 export interface UsageLedgerTokenBreakdown {
@@ -64,7 +116,8 @@ export class UsageLedgerStore {
   private sessions = new Map<string, UsageLedgerSession>();
   private hourlyBuckets = new Map<string, number>();
   private rawHourlyBuckets = new Map<string, number>();
-  private detailedHourlyBuckets = new Map<string, Map<string, UsageLedgerTokenBreakdown>>();
+  private detailedHourlyBuckets = new Map<string, Map<string, UsageLedgerHourlyBreakdown>>();
+  private hourlyCacheBuckets = new Map<string, UsageLedgerCacheBucket>();
   private updatedAt: string | undefined;
 
   constructor(seed?: UsageLedgerSnapshot) {
@@ -73,6 +126,7 @@ export class UsageLedgerStore {
     }
     for (const session of Object.values(seed.sessions ?? {})) {
       if (session.sessionId) {
+        const meta = sanitizeLedgerSessionMeta(session.meta);
         this.sessions.set(session.sessionId, {
           sessionId: session.sessionId,
           totalTokens: Math.max(0, Math.trunc(session.totalTokens || 0)),
@@ -80,6 +134,7 @@ export class UsageLedgerStore {
           rawTotalTokens: Math.max(0, Math.trunc(session.rawTotalTokens || 0)),
           rawLastTokens: Math.max(0, Math.trunc(session.rawLastTokens || 0)),
           updatedAt: session.updatedAt,
+          ...(meta ? { meta } : {}),
         });
       }
     }
@@ -99,6 +154,12 @@ export class UsageLedgerStore {
           ]),
         ),
       );
+    }
+    for (const [hour, bucket] of Object.entries(seed.hourlyCacheBuckets ?? {})) {
+      const normalized = normalizeCacheBucket(bucket);
+      if (normalized.inputTokens > 0) {
+        this.hourlyCacheBuckets.set(hour, normalized);
+      }
     }
     this.updatedAt = seed.updatedAt;
     this.compactOldBuckets();
@@ -125,17 +186,102 @@ export class UsageLedgerStore {
     if (!usage) {
       return false;
     }
+    return this.applyParsedUsage(usage);
+  }
 
+  /**
+   * 将非会话流轻量模型调用（群聊调度、自动交棒、记忆蒸馏）按「通道 + Provider + 模型」聚合记入账本：
+   * - 控制账本键数量有界（不按每次请求生成新 key）；
+   * - 不写入 SessionStore，绝不污染普通会话列表。
+   */
+  recordLightweightUsage(record: LightweightLlmUsageRecord): boolean {
+    const inputTokens = Math.max(0, Math.trunc(record.usage.inputTokens || 0));
+    const cachedInputTokens = Math.min(
+      inputTokens,
+      Math.max(0, Math.trunc(record.usage.cachedInputTokens || 0)),
+    );
+    const outputTokens = Math.max(0, Math.trunc(record.usage.outputTokens || 0));
+    const reasoningOutputTokens = Math.max(0, Math.trunc(record.usage.reasoningOutputTokens || 0));
+    const explicitTotal = Math.max(0, Math.trunc(record.usage.totalTokens || 0));
+    const rawLastTokens = explicitTotal > 0 ? explicitTotal : inputTokens + outputTokens;
+    const effectiveLastTokens =
+      inputTokens === 0 && outputTokens === 0
+        ? rawLastTokens
+        : Math.max(0, inputTokens - cachedInputTokens) + outputTokens;
+    if (rawLastTokens <= 0 && effectiveLastTokens <= 0) {
+      return false;
+    }
+
+    const providerKey = (record.providerId || record.providerType || "unknown").trim().slice(0, 64);
+    const modelKey = (record.model || "unknown").trim().slice(0, 80);
+    const sessionId = `lw:${record.channel}:${providerKey}:${modelKey}`;
+    const channelLabel =
+      record.channel === "botgroup-router"
+        ? "群聊智能调度"
+        : record.channel === "botgroup-handoff"
+          ? "群聊自动接棒"
+          : record.channel === "ai-draft"
+            ? "AI 创建草稿"
+            : "记忆聚批蒸馏";
+    const meta: UsageLedgerSessionMeta = {
+      kind: "lightweight",
+      usageSource: record.channel === "memory-distill" ? "memory" : "botgroup",
+      channel: record.channel,
+      ...(record.providerType ? { provider: record.providerType } : {}),
+      ...(record.providerId ? { providerConfigId: record.providerId } : {}),
+      ...(record.providerName ? { providerDisplayName: record.providerName } : {}),
+      ...(record.model ? { model: record.model } : {}),
+      title: `${channelLabel} · ${record.model || "轻量模型"}`,
+    };
+    const updatedAt = record.timestamp ?? new Date().toISOString();
+    return this.applyParsedUsage(
+      {
+        sessionId,
+        totalTokens: effectiveLastTokens,
+        lastTokens: effectiveLastTokens,
+        rawTotalTokens: rawLastTokens,
+        rawLastTokens,
+        lastBreakdown: {
+          totalTokens: rawLastTokens,
+          inputTokens,
+          cachedInputTokens,
+          outputTokens,
+          reasoningOutputTokens,
+        },
+        updatedAt,
+        mode: "delta",
+      },
+      meta,
+    );
+  }
+
+  private applyParsedUsage(
+    usage: ParsedTokenUsage,
+    meta?: UsageLedgerSessionMeta,
+  ): boolean {
     const existing = this.sessions.get(usage.sessionId);
-    const nextSession =
-      usage.mode === "delta"
+    const existingRawTotal = existing
+      ? Math.max(0, Math.trunc(existing.rawTotalTokens ?? existing.totalTokens ?? 0))
+      : 0;
+    const existingEffectiveTotal = existing
+      ? Math.max(0, Math.trunc(existing.totalTokens ?? 0))
+      : 0;
+    // Codex 等运行时在续聊重开 thread 或上下文压缩后，上报的 absolute total 可能从 0 重新计数。
+    // 当新 total 小于既有累计值时，改为按本步增量单调累加，避免覆盖并丢失历史用量。
+    const absoluteReset = usage.mode !== "delta"
+      && Boolean(existing)
+      && (usage.rawTotalTokens < existingRawTotal || usage.totalTokens < existingEffectiveTotal);
+    const resolvedMeta = meta ?? existing?.meta;
+    const nextSession: UsageLedgerSession =
+      usage.mode === "delta" || absoluteReset
         ? {
             sessionId: usage.sessionId,
-            totalTokens: (existing?.totalTokens ?? 0) + usage.lastTokens,
+            totalTokens: existingEffectiveTotal + usage.lastTokens,
             lastTokens: usage.lastTokens,
-            rawTotalTokens: (existing?.rawTotalTokens ?? 0) + usage.rawLastTokens,
+            rawTotalTokens: existingRawTotal + usage.rawLastTokens,
             rawLastTokens: usage.rawLastTokens,
             updatedAt: usage.updatedAt,
+            ...(resolvedMeta ? { meta: resolvedMeta } : {}),
           }
         : {
             sessionId: usage.sessionId,
@@ -144,6 +290,7 @@ export class UsageLedgerStore {
             rawTotalTokens: usage.rawTotalTokens,
             rawLastTokens: usage.rawLastTokens,
             updatedAt: usage.updatedAt,
+            ...(resolvedMeta ? { meta: resolvedMeta } : {}),
           };
 
     this.sessions.set(usage.sessionId, nextSession);
@@ -156,6 +303,15 @@ export class UsageLedgerStore {
       addBreakdowns(sessionBuckets.get(usage.sessionId), usage.lastBreakdown),
     );
     this.detailedHourlyBuckets.set(hour, sessionBuckets);
+    if (
+      usage.lastBreakdown.inputTokens > 0
+      && !isLightweightLedgerSession(usage.sessionId, resolvedMeta)
+    ) {
+      this.hourlyCacheBuckets.set(
+        hour,
+        addCacheBucket(this.hourlyCacheBuckets.get(hour), usage.lastBreakdown),
+      );
+    }
     this.updatedAt = usage.updatedAt;
     // 热路径直接用本条事件时间作基准，避免每次扫描全部桶。
     const eventTime = new Date(usage.updatedAt);
@@ -194,11 +350,22 @@ export class UsageLedgerStore {
         continue;
       }
       this.detailedHourlyBuckets.delete(hour);
-      const merged = this.detailedHourlyBuckets.get(target) ?? new Map<string, UsageLedgerTokenBreakdown>();
+      const merged = this.detailedHourlyBuckets.get(target) ?? new Map<string, UsageLedgerHourlyBreakdown>();
       for (const [sessionId, breakdown] of sessions) {
         merged.set(sessionId, addBreakdowns(merged.get(sessionId), breakdown));
       }
       this.detailedHourlyBuckets.set(target, merged);
+    }
+    for (const [hour, bucket] of [...this.hourlyCacheBuckets.entries()]) {
+      const target = compactedBucketKey(hour, cutoffMs);
+      if (!target || target === hour) {
+        continue;
+      }
+      this.hourlyCacheBuckets.delete(hour);
+      this.hourlyCacheBuckets.set(
+        target,
+        addCacheBucket(this.hourlyCacheBuckets.get(target), bucket),
+      );
     }
   }
 
@@ -251,11 +418,32 @@ export class UsageLedgerStore {
           .sort(([left], [right]) => left.localeCompare(right))
           .map(([hour, sessions]) => [hour, Object.fromEntries(sessions.entries())]),
       ),
+      ...(this.hourlyCacheBuckets.size > 0
+        ? {
+            hourlyCacheBuckets: Object.fromEntries(
+              [...this.hourlyCacheBuckets.entries()].sort(([left], [right]) => left.localeCompare(right)),
+            ),
+          }
+        : {}),
       updatedAt: this.updatedAt,
     };
   }
 
-  detailedBuckets(): ReadonlyMap<string, ReadonlyMap<string, UsageLedgerTokenBreakdown>> {
+  // 遥测只复制最近两天的桶，避免每次定时任务复制并排序所有历史明细。
+  telemetrySnapshot(since: number): UsageLedgerSnapshot {
+    const snapshot = this.toSnapshot(true);
+    const details: NonNullable<UsageLedgerSnapshot["detailedHourlyBuckets"]> = {};
+    for (const [hour, rows] of this.detailedHourlyBuckets) {
+      if (Date.parse(hour) >= since) details[hour] = Object.fromEntries(rows);
+    }
+    snapshot.detailedHourlyBuckets = details;
+    for (const [hour, tokens] of this.rawHourlyBuckets.size ? this.rawHourlyBuckets : this.hourlyBuckets) {
+      if (Date.parse(hour) >= since) snapshot.rawHourlyBuckets![hour] = tokens;
+    }
+    return snapshot;
+  }
+
+  detailedBuckets(): ReadonlyMap<string, ReadonlyMap<string, UsageLedgerHourlyBreakdown>> {
     return this.detailedHourlyBuckets;
   }
 
@@ -296,12 +484,14 @@ export class UsageLedgerStore {
         continue;
       }
       // 事件文件可能因删除会话或历史裁剪而消失，账本仍保留这部分长期用量。
+      const meta = sanitizeLedgerSessionMeta(session.meta);
       this.sessions.set(session.sessionId, {
         ...session,
         totalTokens: Math.max(0, Math.trunc(session.totalTokens || 0)),
         lastTokens: Math.max(0, Math.trunc(session.lastTokens || 0)),
         rawTotalTokens: Math.max(0, Math.trunc(session.rawTotalTokens || 0)),
         rawLastTokens: Math.max(0, Math.trunc(session.rawLastTokens || 0)),
+        ...(meta ? { meta } : {}),
       });
     }
 
@@ -332,10 +522,19 @@ export class UsageLedgerStore {
         ),
       );
     }
+    for (const [hour, bucket] of Object.entries(existing.hourlyCacheBuckets ?? {})) {
+      if (this.hourlyCacheBuckets.has(hour)) {
+        continue;
+      }
+      const normalized = normalizeCacheBucket(bucket);
+      if (normalized.inputTokens > 0) {
+        this.hourlyCacheBuckets.set(hour, normalized);
+      }
+    }
   }
 }
 
-function parseTokenUsage(message: ServerMessage): ParsedTokenUsage | undefined {
+export function parseTokenUsage(message: ServerMessage): ParsedTokenUsage | undefined {
   if (message.type !== "session-output" || !message.sessionId) {
     return undefined;
   }
@@ -369,7 +568,7 @@ function parseTokenUsage(message: ServerMessage): ParsedTokenUsage | undefined {
   };
 }
 
-function tokenBreakdown(usage: Record<string, unknown>): UsageLedgerTokenBreakdown {
+export function tokenBreakdown(usage: Record<string, unknown>): UsageLedgerTokenBreakdown {
   return {
     totalTokens: rawTokens(usage),
     inputTokens: Math.max(0, readInt(usage.inputTokens)),
@@ -379,8 +578,9 @@ function tokenBreakdown(usage: Record<string, unknown>): UsageLedgerTokenBreakdo
   };
 }
 
-function normalizeBreakdown(value: Partial<UsageLedgerTokenBreakdown> | undefined): UsageLedgerTokenBreakdown {
+function normalizeBreakdown(value: Partial<UsageLedgerHourlyBreakdown> | undefined): UsageLedgerHourlyBreakdown {
   return {
+    turnCount: Math.max(0, Math.trunc(value?.turnCount ?? (value?.totalTokens ? 1 : 0))),
     totalTokens: Math.max(0, Math.trunc(value?.totalTokens ?? 0)),
     inputTokens: Math.max(0, Math.trunc(value?.inputTokens ?? 0)),
     cachedInputTokens: Math.max(0, Math.trunc(value?.cachedInputTokens ?? 0)),
@@ -389,12 +589,36 @@ function normalizeBreakdown(value: Partial<UsageLedgerTokenBreakdown> | undefine
   };
 }
 
+function normalizeCacheBucket(
+  value: Partial<UsageLedgerCacheBucket> | undefined,
+): UsageLedgerCacheBucket {
+  const inputTokens = Math.max(0, Math.trunc(value?.inputTokens ?? 0));
+  const cachedInputTokens = Math.min(
+    inputTokens,
+    Math.max(0, Math.trunc(value?.cachedInputTokens ?? 0)),
+  );
+  return { inputTokens, cachedInputTokens };
+}
+
+function addCacheBucket(
+  left: UsageLedgerCacheBucket | undefined,
+  right: Partial<UsageLedgerCacheBucket>,
+): UsageLedgerCacheBucket {
+  const base = normalizeCacheBucket(left);
+  const delta = normalizeCacheBucket(right);
+  return {
+    inputTokens: base.inputTokens + delta.inputTokens,
+    cachedInputTokens: base.cachedInputTokens + delta.cachedInputTokens,
+  };
+}
+
 function addBreakdowns(
-  left: UsageLedgerTokenBreakdown | undefined,
-  right: UsageLedgerTokenBreakdown,
-): UsageLedgerTokenBreakdown {
+  left: UsageLedgerHourlyBreakdown | undefined,
+  right: UsageLedgerHourlyBreakdown,
+): UsageLedgerHourlyBreakdown {
   const base = normalizeBreakdown(left);
   return {
+    turnCount: (base.turnCount ?? 0) + (right.turnCount ?? (right.totalTokens > 0 ? 1 : 0)),
     totalTokens: base.totalTokens + right.totalTokens,
     inputTokens: base.inputTokens + right.inputTokens,
     cachedInputTokens: base.cachedInputTokens + right.cachedInputTokens,
@@ -466,6 +690,34 @@ function rawTokens(usage: Record<string, unknown>): number {
   }
 
   return Math.max(0, readInt(usage.inputTokens)) + Math.max(0, readInt(usage.outputTokens));
+}
+
+function sanitizeLedgerSessionMeta(
+  raw: unknown,
+): UsageLedgerSessionMeta | undefined {
+  if (!isRecord(raw) || raw.kind !== "lightweight") return undefined;
+  const channel =
+    raw.channel === "botgroup-router"
+    || raw.channel === "botgroup-handoff"
+    || raw.channel === "memory-distill"
+    || raw.channel === "ai-draft"
+      ? raw.channel
+      : undefined;
+  if (!channel) return undefined;
+  return {
+    kind: "lightweight",
+    usageSource: raw.usageSource === "memory" ? "memory" : "botgroup",
+    channel,
+    ...(typeof raw.provider === "string" && raw.provider ? { provider: raw.provider } : {}),
+    ...(typeof raw.providerConfigId === "string" && raw.providerConfigId
+      ? { providerConfigId: raw.providerConfigId }
+      : {}),
+    ...(typeof raw.providerDisplayName === "string" && raw.providerDisplayName
+      ? { providerDisplayName: raw.providerDisplayName }
+      : {}),
+    ...(typeof raw.model === "string" && raw.model ? { model: raw.model } : {}),
+    ...(typeof raw.title === "string" && raw.title ? { title: raw.title } : {}),
+  };
 }
 
 function sessionFromTokenUsageSnapshot(

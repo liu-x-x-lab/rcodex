@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.liuwei.remote_vibecoding_mobile.notifications.AndroidLiveActivityManager
 import com.liuwei.remote_vibecoding_mobile.MainActivity
 import com.liuwei.remote_vibecoding_mobile.R
 import com.liuwei.remote_vibecoding_mobile.notifications.XiaomiFocusNotifier
@@ -25,17 +26,27 @@ import com.liuwei.remote_vibecoding_mobile.overlay.SessionOverlayPolicy
 import com.liuwei.remote_vibecoding_mobile.overlay.SessionOverlayPreferences
 import com.liuwei.remote_vibecoding_mobile.widget.ConsecutiveFailurePolicy
 import com.liuwei.remote_vibecoding_mobile.widget.RcodexWidgetProvider
+import com.liuwei.remote_vibecoding_mobile.widget.WidgetAuthConfig
 import com.liuwei.remote_vibecoding_mobile.widget.WidgetSummary
 import com.liuwei.remote_vibecoding_mobile.widget.WidgetSummaryClient
 import com.liuwei.remote_vibecoding_mobile.widget.WidgetSummaryException
 import com.liuwei.remote_vibecoding_mobile.widget.widgetConfigIdentity
 import com.liuwei.remote_vibecoding_mobile.widget.widgetNamespaceId
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class BackgroundGuardService : Service() {
     private val active = AtomicBoolean(false)
+    private val wakeQueue = LinkedBlockingQueue<Unit>(1)
+    private val immediateSyncDebouncer = ImmediateSyncDebouncer(IMMEDIATE_SYNC_DEBOUNCE_MS)
+    private val stateLock = Any()
     private var worker: Thread? = null
+    @Volatile
     private var previousSnapshot: GuardSnapshot? = null
+    @Volatile
+    private var activeNamespaceId: String? = null
+    @Volatile
     private var activeConfigIdentity: String? = null
     private val failurePolicy = ConsecutiveFailurePolicy()
     private val alertedKeys = linkedSetOf<String>()
@@ -44,6 +55,7 @@ class BackgroundGuardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         ensureChannels()
         sessionOverlayController = SessionOverlayController(applicationContext)
         sessionOverlayPreferences = SessionOverlayPreferences(applicationContext)
@@ -65,6 +77,9 @@ class BackgroundGuardService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         stopWorker()
         sessionOverlayController.destroy()
         isRunning = false
@@ -91,18 +106,68 @@ class BackgroundGuardService : Service() {
 
     private fun startRuntime(backgroundGuardEnabled: Boolean, overlayEnabled: Boolean) {
         isRunning = true
-        startAsForeground(
-            buildOngoingNotification(
-                title = initialRuntimeTitle(backgroundGuardEnabled, overlayEnabled),
-                text = "正在读取 Gateway 状态",
-                subText = initialRuntimeDetail(backgroundGuardEnabled, overlayEnabled),
-            ),
-        )
+        val client = WidgetSummaryClient(applicationContext)
+        val config = client.loadAuthConfig()
+        val currentIdentity = config?.let(::widgetConfigIdentity)
+        val cachedSummary = if (
+            config != null &&
+            (previousSnapshot == null || activeConfigIdentity != currentIdentity)
+        ) {
+            client.loadCachedSummary(config)
+        } else {
+            null
+        }
+
+        val initialNotification = synchronized(stateLock) {
+            when (
+                val plan = resolveInitialNotificationPlan(
+                    previousSnapshot = previousSnapshot,
+                    activeConfigIdentity = activeConfigIdentity,
+                    currentConfigIdentity = currentIdentity,
+                    cachedSummary = cachedSummary,
+                )
+            ) {
+                is InitialNotificationPlan.UseSnapshot -> {
+                    val namespaceId = activeNamespaceId ?: config?.let(::widgetNamespaceId) ?: ""
+                    buildRuntimeNotification(plan.snapshot, namespaceId)
+                }
+                is InitialNotificationPlan.HydrateCached -> {
+                    val hydrated = GuardSnapshot.fromSummary(plan.cached.summary)
+                    val namespaceId = config?.let(::widgetNamespaceId) ?: ""
+                    previousSnapshot = hydrated
+                    activeNamespaceId = namespaceId
+                    activeConfigIdentity = currentIdentity
+                    sessionOverlayController.update(
+                        namespaceId = namespaceId,
+                        sessions = plan.cached.summary.overlaySessions,
+                    )
+                    RcodexWidgetProvider.renderCached(applicationContext)
+                    buildRuntimeNotification(hydrated, namespaceId)
+                }
+                InitialNotificationPlan.PlaceholderLoading -> {
+                    if (activeConfigIdentity != currentIdentity) {
+                        previousSnapshot = null
+                        activeNamespaceId = config?.let(::widgetNamespaceId)
+                        activeConfigIdentity = currentIdentity
+                    }
+                    buildOngoingNotification(
+                        title = initialRuntimeTitle(backgroundGuardEnabled, overlayEnabled),
+                        text = "正在读取 Gateway 状态",
+                        subText = initialRuntimeDetail(backgroundGuardEnabled, overlayEnabled),
+                    )
+                }
+            }
+        }
+        startAsForeground(initialNotification)
+
         if (active.compareAndSet(false, true)) {
+            wakeQueue.clear()
             worker = Thread({ runLoop() }, "rcodex-background-guard").apply {
                 isDaemon = true
                 start()
             }
+        } else {
+            requestImmediateSync(force = false)
         }
     }
 
@@ -121,8 +186,16 @@ class BackgroundGuardService : Service() {
 
     private fun stopWorker() {
         active.set(false)
+        wakeQueue.offer(Unit)
         worker?.interrupt()
         worker = null
+    }
+
+    private fun requestImmediateSync(force: Boolean) {
+        if (!active.get()) return
+        if (immediateSyncDebouncer.shouldTrigger(System.currentTimeMillis(), force = force)) {
+            wakeQueue.offer(Unit)
+        }
     }
 
     private fun runLoop() {
@@ -133,12 +206,16 @@ class BackgroundGuardService : Service() {
             } catch (_: InterruptedException) {
                 return
             } catch (_: Exception) {
-                if (failurePolicy.recordFailure()) {
+                // 尚无历史快照时首轮失败立即给出可见重试状态，避免长时间死锁在「正在读取 Gateway 状态」。
+                val shouldUpdate = synchronized(stateLock) {
+                    failurePolicy.recordFailure() || previousSnapshot == null
+                }
+                if (shouldUpdate) {
                     updateUnstableNotification()
                 }
                 IDLE_DELAY_MS
             }
-            sleepInterruptibly(delayMs)
+            waitForNextSync(delayMs)
         }
     }
 
@@ -146,53 +223,129 @@ class BackgroundGuardService : Service() {
         val config = client.loadAuthConfig()
         if (config == null) {
             sessionOverlayController.clear()
+            runCatching { AndroidLiveActivityManager.endAll(applicationContext) }
             if (!isBackgroundGuardEnabled(applicationContext)) {
                 active.set(false)
                 stopSelf()
                 return IDLE_DELAY_MS
             }
             updateOngoingNotification("rCodex 需要登录", "打开 App 连接你的 Gateway", "后台守候等待登录态")
-            previousSnapshot = null
-            activeConfigIdentity = null
-            failurePolicy.reset()
+            synchronized(stateLock) {
+                previousSnapshot = null
+                activeNamespaceId = null
+                activeConfigIdentity = null
+                failurePolicy.reset()
+            }
             return IDLE_DELAY_MS
         }
         val configIdentity = widgetConfigIdentity(config)
-        if (activeConfigIdentity != configIdentity) {
-            // namespace 切换后不能沿用旧空间的通知快照或失败次数。
-            activeConfigIdentity = configIdentity
-            previousSnapshot = null
+        val namespaceId = widgetNamespaceId(config)
+        var switchedConfig = false
+        synchronized(stateLock) {
+            activeNamespaceId = namespaceId
+            if (activeConfigIdentity != configIdentity) {
+                // namespace 切换后不能沿用旧空间的通知快照或失败次数。
+                activeConfigIdentity = configIdentity
+                previousSnapshot = null
+                failurePolicy.reset()
+                switchedConfig = true
+            }
+        }
+        if (switchedConfig) {
             sessionOverlayController.clear()
-            failurePolicy.reset()
+            runCatching { AndroidLiveActivityManager.endAll(applicationContext) }
+        }
+
+        // App 前台活跃期若刚通过主连接通道直推过同空间快照（20s 保鲜期），跳过原生 HTTP 轮询防双倍耗电。
+        if (shouldSkipPollingForExternalPush(
+                appInForeground = appInForeground,
+                currentIdentity = configIdentity,
+                lastPushIdentity = lastExternalPushIdentity,
+                lastPushAtMs = lastExternalPushAtMs,
+                nowMs = System.currentTimeMillis(),
+            )
+        ) {
+            val cachedSnapshot = synchronized(stateLock) {
+                if (previousSnapshot == null) {
+                    client.loadCachedSummary(config)?.let { cached ->
+                        GuardSnapshot.fromSummary(cached.summary).also {
+                            previousSnapshot = it
+                        }
+                    }
+                } else {
+                    previousSnapshot
+                }
+            }
+            return if (cachedSnapshot?.hasActiveWork == true) ACTIVE_DELAY_MS else IDLE_DELAY_MS
         }
 
         val summary = try {
             client.fetchSummary(config)
         } catch (error: WidgetSummaryException) {
-            if (error.message == "unauthorized") {
-                updateOngoingNotification("rCodex 登录已失效", "打开 App 重新连接 Gateway", "后台守候暂停提醒")
-                previousSnapshot = null
-                sessionOverlayController.clear()
-                failurePolicy.reset()
-                return IDLE_DELAY_MS
+            when (error.message) {
+                "unauthorized" -> {
+                    updateOngoingNotification("rCodex 登录已失效", "打开 App 重新连接 Gateway", "后台守候暂停提醒")
+                    synchronized(stateLock) {
+                        previousSnapshot = null
+                        activeNamespaceId = null
+                        failurePolicy.reset()
+                    }
+                    sessionOverlayController.clear()
+                    runCatching { AndroidLiveActivityManager.endAll(applicationContext) }
+                    return IDLE_DELAY_MS
+                }
+                "e2ee_pin_required", "e2ee_key_mismatch", "e2ee_signature_invalid" -> {
+                    if (previousSnapshot == null) {
+                        updateOngoingNotification(
+                            title = "rCodex 需要安全验证",
+                            text = "打开 App 完成端到端安全核验",
+                            subText = "验证通过后恢复后台同步",
+                        )
+                    }
+                    return IDLE_DELAY_MS
+                }
+                else -> throw error
             }
-            throw error
         }
 
+        return applySummarySnapshot(configIdentity, namespaceId, summary)
+    }
+
+    private fun applySummarySnapshot(
+        configIdentity: String,
+        namespaceId: String,
+        summary: WidgetSummary,
+    ): Long {
         val snapshot = GuardSnapshot.fromSummary(summary)
-        failurePolicy.recordSuccess()
+        val prevSnapshot: GuardSnapshot?
+        synchronized(stateLock) {
+            prevSnapshot = if (activeConfigIdentity == configIdentity) previousSnapshot else null
+            activeConfigIdentity = configIdentity
+            activeNamespaceId = namespaceId
+            failurePolicy.recordSuccess()
+            previousSnapshot = snapshot
+        }
         // 摘要已经由 WidgetSummaryClient 写入缓存，只重绘桌面，避免重复请求同一接口。
         RcodexWidgetProvider.renderCached(applicationContext)
         sessionOverlayController.update(
-            namespaceId = widgetNamespaceId(config),
+            namespaceId = namespaceId,
             sessions = summary.overlaySessions,
         )
-        updateRuntimeNotification(snapshot)
+        updateRuntimeNotification(snapshot, namespaceId)
         if (isBackgroundGuardEnabled(applicationContext)) {
-            maybeAlert(previousSnapshot, snapshot)
+            // 实时通知异常不能打断守候轮询与原有提醒。
+            runCatching {
+                AndroidLiveActivityManager.syncFromBackgroundSnapshot(applicationContext, namespaceId, summary)
+            }
+            maybeAlert(prevSnapshot, snapshot, namespaceId)
         }
-        previousSnapshot = snapshot
         return if (snapshot.hasActiveWork) ACTIVE_DELAY_MS else IDLE_DELAY_MS
+    }
+
+    private fun handleExternalSummary(config: WidgetAuthConfig, summary: WidgetSummary) {
+        val configIdentity = widgetConfigIdentity(config)
+        val namespaceId = widgetNamespaceId(config)
+        applySummarySnapshot(configIdentity, namespaceId, summary)
     }
 
     private fun updateUnstableNotification() {
@@ -214,7 +367,11 @@ class BackgroundGuardService : Service() {
         )
     }
 
-    private fun maybeAlert(previous: GuardSnapshot?, current: GuardSnapshot) {
+    private fun maybeAlert(
+        previous: GuardSnapshot?,
+        current: GuardSnapshot,
+        namespaceId: String,
+    ) {
         if (previous == null) {
             return
         }
@@ -225,40 +382,56 @@ class BackgroundGuardService : Service() {
         }
 
         if (previous.pendingTotal <= 0 && current.pendingTotal > 0) {
+            val alertTargetKey = current.focusKey.ifBlank { "global" }
             notifyAlert(
-                key = "pending:${current.primarySessionId}:${current.pendingTotal}",
+                key = "pending:$alertTargetKey:${current.pendingTotal}",
                 cueType = "approvalRequested",
                 title = "rCodex 需要你确认",
                 body = current.pendingSummary.ifBlank { "有新的授权或输入请求等待处理" },
+                snapshot = current,
+                namespaceId = namespaceId,
             )
         }
 
-        if (previous.primarySessionId == current.primarySessionId &&
+        if (previous.focusKey.isNotEmpty() &&
+            previous.focusKey == current.focusKey &&
             previous.isRunningLike &&
-            current.statusLabel == "已完成"
+            (current.statusLabel == "已完成" || current.focusStatus == "completed")
         ) {
             notifyAlert(
-                key = "completed:${current.primarySessionId}:${current.timestamp}",
+                key = "completed:${current.focusKey}:${current.timestamp}",
                 cueType = "sessionCompleted",
                 title = "rCodex 已完成",
-                body = current.primaryTitle.ifBlank { "当前任务已经处理完成" },
+                body = current.displayTitle.ifBlank { "当前任务已经处理完成" },
+                snapshot = current,
+                namespaceId = namespaceId,
             )
         }
 
-        if (previous.primarySessionId == current.primarySessionId &&
+        if (previous.focusKey.isNotEmpty() &&
+            previous.focusKey == current.focusKey &&
             previous.isRunningLike &&
-            current.statusLabel == "执行失败"
+            (current.statusLabel == "执行失败" || current.focusStatus == "failed")
         ) {
             notifyAlert(
-                key = "failed:${current.primarySessionId}:${current.timestamp}",
+                key = "failed:${current.focusKey}:${current.timestamp}",
                 cueType = "sessionFailed",
                 title = "rCodex 执行失败",
-                body = current.primaryTitle.ifBlank { "当前任务执行失败，请打开 App 查看" },
+                body = current.displayTitle.ifBlank { "当前任务执行失败，请打开 App 查看" },
+                snapshot = current,
+                namespaceId = namespaceId,
             )
         }
     }
 
-    private fun notifyAlert(key: String, cueType: String, title: String, body: String) {
+    private fun notifyAlert(
+        key: String,
+        cueType: String,
+        title: String,
+        body: String,
+        snapshot: GuardSnapshot? = previousSnapshot,
+        namespaceId: String? = activeNamespaceId,
+    ) {
         if (!alertedKeys.add(key)) {
             return
         }
@@ -267,7 +440,7 @@ class BackgroundGuardService : Service() {
         }
 
         playDefaultNotificationCue(cueType)
-        val notification = buildAlertNotification(cueType, title, body)
+        val notification = buildAlertNotification(cueType, title, body, snapshot, namespaceId)
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(alertNotificationId(cueType), notification)
     }
@@ -288,19 +461,29 @@ class BackgroundGuardService : Service() {
         }
     }
 
-    private fun updateOngoingNotification(title: String, text: String, subText: String) {
+    private fun updateOngoingNotification(
+        title: String,
+        text: String,
+        subText: String,
+        contentIntent: PendingIntent = targetPendingIntent(previousSnapshot, activeNamespaceId),
+    ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(title, text, subText))
+        manager.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(title, text, subText, contentIntent))
     }
 
-    private fun buildOngoingNotification(title: String, text: String, subText: String): Notification {
+    private fun buildOngoingNotification(
+        title: String,
+        text: String,
+        subText: String,
+        contentIntent: PendingIntent = targetPendingIntent(previousSnapshot, activeNamespaceId),
+    ): Notification {
         val builder = notificationBuilder(ONGOING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_rcodex)
             .setColor(Color.rgb(37, 99, 235))
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText("$text\n$subText"))
-            .setContentIntent(openAppIntent())
+            .setContentIntent(contentIntent)
             .setOngoing(true)
             .setShowWhen(true)
 
@@ -309,14 +492,20 @@ class BackgroundGuardService : Service() {
         return builder.build()
     }
 
-    private fun buildAlertNotification(cueType: String, title: String, body: String): Notification {
+    private fun buildAlertNotification(
+        cueType: String,
+        title: String,
+        body: String,
+        snapshot: GuardSnapshot?,
+        namespaceId: String?,
+    ): Notification {
         val builder = notificationBuilder(ALERT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_rcodex)
             .setColor(Color.rgb(37, 99, 235))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
-            .setContentIntent(openAppIntent())
+            .setContentIntent(targetPendingIntent(snapshot, namespaceId))
             .setAutoCancel(true)
             .setShowWhen(true)
 
@@ -332,6 +521,27 @@ class BackgroundGuardService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
         }
+    }
+
+    private fun targetPendingIntent(snapshot: GuardSnapshot?, namespaceId: String?): PendingIntent {
+        val kind = snapshot?.focusKind?.trim().orEmpty()
+        val id = snapshot?.focusId?.trim().orEmpty()
+        val nsId = namespaceId?.trim().orEmpty()
+        if (kind.isNotEmpty() && id.isNotEmpty() && nsId.isNotEmpty()) {
+            val intent = MainActivity.openTargetIntent(
+                context = this,
+                namespaceId = nsId,
+                targetKind = kind,
+                targetId = id,
+            )
+            return PendingIntent.getActivity(
+                this,
+                "$nsId\u0000$kind\u0000$id".hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or immutablePendingIntentFlag(),
+            )
+        }
+        return openAppIntent()
     }
 
     private fun openAppIntent(): PendingIntent {
@@ -383,25 +593,31 @@ class BackgroundGuardService : Service() {
         }
     }
 
-    private fun updateRuntimeNotification(snapshot: GuardSnapshot) {
+    private fun buildRuntimeNotification(snapshot: GuardSnapshot, namespaceId: String): Notification {
         val backgroundGuardEnabled = isBackgroundGuardEnabled(applicationContext)
         val overlayEnabled = sessionOverlayPreferences.isEnabled() &&
             SessionOverlayController.hasOverlayPermission(applicationContext)
-        updateOngoingNotification(
+        return buildOngoingNotification(
             title = if (backgroundGuardEnabled) {
                 ongoingTitle(snapshot)
             } else {
                 "rCodex 会话悬浮运行中"
             },
-            text = snapshot.primaryTitle.ifBlank { "暂无近期会话" },
+            text = snapshot.displayTitle.ifBlank { "暂无近期任务" },
             subText = if (backgroundGuardEnabled) {
                 notificationDetail(snapshot).let { detail ->
                     if (overlayEnabled) "$detail\n会话悬浮已开启" else detail
                 }
             } else {
-                "离开 rCodex 后可快速打开近期会话"
+                snapshot.activitySummary.ifBlank { "离开 rCodex 后可快速打开近期任务" }
             },
+            contentIntent = targetPendingIntent(snapshot, namespaceId),
         )
+    }
+
+    private fun updateRuntimeNotification(snapshot: GuardSnapshot, namespaceId: String) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(ONGOING_NOTIFICATION_ID, buildRuntimeNotification(snapshot, namespaceId))
     }
 
     private fun initialRuntimeTitle(
@@ -433,9 +649,9 @@ class BackgroundGuardService : Service() {
             .let { "$it\n$statusLine" }
     }
 
-    private fun sleepInterruptibly(delayMs: Long) {
+    private fun waitForNextSync(delayMs: Long) {
         try {
-            Thread.sleep(delayMs)
+            wakeQueue.poll(delayMs, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -500,6 +716,16 @@ class BackgroundGuardService : Service() {
         private const val FAILED_ALERT_NOTIFICATION_ID = 42143
         private const val ACTIVE_DELAY_MS = 15_000L
         private const val IDLE_DELAY_MS = 60_000L
+        private const val IMMEDIATE_SYNC_DEBOUNCE_MS = 3_000L
+
+        @Volatile
+        private var activeInstance: BackgroundGuardService? = null
+
+        @Volatile
+        private var lastExternalPushAtMs: Long = 0L
+
+        @Volatile
+        private var lastExternalPushIdentity: String? = null
 
         @Volatile
         private var isRunning = false
@@ -518,6 +744,21 @@ class BackgroundGuardService : Service() {
 
         fun refreshRuntime(context: Context) {
             reconcileRuntime(context)
+        }
+
+        fun applyExternalSummary(
+            context: Context,
+            config: WidgetAuthConfig,
+            summary: WidgetSummary,
+        ) {
+            lastExternalPushIdentity = widgetConfigIdentity(config)
+            lastExternalPushAtMs = System.currentTimeMillis()
+            val instance = activeInstance
+            if (instance != null && isRunning) {
+                instance.handleExternalSummary(config, summary)
+            } else if (isRunning) {
+                reconcileRuntime(context.applicationContext)
+            }
         }
 
         fun setAppInForeground(context: Context, inForeground: Boolean) {
@@ -620,39 +861,6 @@ class BackgroundGuardService : Service() {
                 .edit()
                 .putBoolean("flutter.background_guard_enabled", enabled)
                 .apply()
-        }
-    }
-}
-
-private data class GuardSnapshot(
-    val primarySessionId: String,
-    val primaryTitle: String,
-    val statusLabel: String,
-    val activitySummary: String,
-    val pendingSummary: String,
-    val pendingTotal: Int,
-    val runningCount: Int,
-    val timestamp: String,
-) {
-    val hasActiveWork: Boolean
-        get() = pendingTotal > 0 || runningCount > 0
-
-    val isRunningLike: Boolean
-        get() = statusLabel == "准备执行" || statusLabel == "执行中" || statusLabel == "等待授权"
-
-    companion object {
-        fun fromSummary(summary: WidgetSummary): GuardSnapshot {
-            val session = summary.primarySession
-            return GuardSnapshot(
-                primarySessionId = session?.id.orEmpty(),
-                primaryTitle = session?.title.orEmpty(),
-                statusLabel = session?.statusLabel.orEmpty(),
-                activitySummary = session?.activitySummary.orEmpty(),
-                pendingSummary = session?.pendingSummary.orEmpty(),
-                pendingTotal = summary.counts.waitingApproval + summary.counts.pendingInput,
-                runningCount = summary.counts.running,
-                timestamp = summary.timestamp,
-            )
         }
     }
 }

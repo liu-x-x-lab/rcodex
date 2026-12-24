@@ -1,4 +1,11 @@
+// VM 数据仅供独立的已鉴权 E2EE stream 使用，禁止塞入注册控制帧。
+export type { VmStreamFrame } from "./vm/vm-stream-protocol.js";
+export const GATEWAY_RELAY_STREAM_COMPUTER_USE = "computer-use-v1" as const;
 export const GATEWAY_RELAY_PROTOCOL_VERSION = 1 as const;
+export const GATEWAY_RELAY_CAPABILITY_HTTP_CHUNKED = "http-chunked-v1" as const;
+export const GATEWAY_RELAY_CAPABILITY_HTTP_INLINE_SMALL = "http-inline-small-v1" as const;
+export const GATEWAY_RELAY_HTTP_CHUNK_BYTES = 256 * 1024;
+export const GATEWAY_RELAY_HTTP_INLINE_MAX_BYTES = 64 * 1024;
 
 export type GatewayRelayHeaders = Record<string, string>;
 

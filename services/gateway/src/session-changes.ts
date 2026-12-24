@@ -1,3 +1,4 @@
+import { isAcpSessionProvider } from "./acp/acp-provider-catalog.js";
 import { claudeCompletedTool } from "./claude-code-session-projection.js";
 import { piCompletedTool } from "./pi-agent-session-projection.js";
 import type { ServerMessage } from "./protocol.js";
@@ -226,7 +227,12 @@ export function extractSessionChangeUpdates(
   const piItem = claudeCompletedTool(message) ?? piCompletedTool(message);
   const item = piItem ?? (eventType === 'item/completed' && isRecord(jsonPayload.item) ? jsonPayload.item : undefined);
   if (item) {
-    if ((item.type === "fileChange" || jsonPayload.sourceProvider === "antigravity" || jsonPayload.sourceProvider === "deveco-code") && Array.isArray(item.changes)) {
+    const isAcpSource =
+      jsonPayload.sourceProtocol === "acp"
+      || isAcpSessionProvider(
+        typeof jsonPayload.sourceProvider === "string" ? jsonPayload.sourceProvider : undefined,
+      );
+    if ((item.type === "fileChange" || isAcpSource) && Array.isArray(item.changes)) {
       for (const change of item.changes) {
         if (!isRecord(change)) {
           continue;

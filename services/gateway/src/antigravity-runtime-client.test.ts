@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { AcpProcess } from "./acp/acp-process.js";
+import { runAcpTurn } from "./acp/acp-turn-executor.js";
 import { AntigravityRuntimeClient, type AntigravityRuntimeEvent } from "./antigravity-runtime-client.js";
 import type { PlatformSpawn } from "./platform-command.js";
 
@@ -172,6 +175,28 @@ test("断线只报告未确认；进程空闲回收和容量限制不丢绑定",
   assert.equal(failed.providerSessionId, interrupted.providerSessionId);
 });
 
+test("ACP 等待审批超过空闲时限也不回收，回合完成后才关闭进程", { timeout: 5000 }, async (t) => {
+  const h = await harness(t);
+  let exit: Promise<unknown> | undefined;
+  const idleMs = 50;
+  const runtime = h.runtime("resume", { idleMs, spawn: (...args) => {
+    const child = fakeSpawn("resume")(...args);
+    exit = once(child, "exit");
+    return child;
+  } });
+  const observer = observe(runtime);
+  const approval = observer.next("approval");
+  const finished = observer.next("finished");
+  await runtime.startTurn(input(h.cwd, "approval"));
+  const pending = await approval;
+  await delay(3 * idleMs);
+  assert.equal(observer.events.some((event) => event.type === "finished"), false);
+  assert.equal(runtime.resolvePermission(pending.sessionId, pending.turnId, pending.requestId, "approved"), true);
+  assert.equal((await finished).status, "completed");
+  assert.ok(exit);
+  await exit;
+});
+
 test("ACP 限制单条消息大小和单轮更新数量", { timeout: 5000 }, async (t) => {
   const h = await harness(t);
   for (const prompt of ["oversize", "too-many-updates"]) {
@@ -250,6 +275,38 @@ test("CLI 配置通知刷新实际模型且跟随对应会话", { timeout: 5000 
   assert.equal((await changed).model, "model-b"); await done;
 });
 
+test("agy 1.5.30 自动推进兼容 accept-edits，切换与恢复不重复创建", { timeout: 10000 }, async (t) => {
+  const h = await harness(t);
+  let runtime = h.runtime("permissions-1.5.30");
+  let id: string | undefined;
+  for (const permissionMode of ["auto", "auto", "ask", "auto", "full", "auto"]) {
+    const done = observe(runtime).next("finished");
+    await runtime.startTurn(input(h.cwd, "hello", id, { permissionMode }));
+    const result = await done;
+    assert.equal(result.status, "completed");
+    id ??= result.providerSessionId;
+    assert.equal(result.providerSessionId, id);
+  }
+  await runtime.shutdown();
+  runtime = h.runtime("permissions-both");
+  const done = observe(runtime).next("finished");
+  await runtime.startTurn(input(h.cwd, "resume", id, { permissionMode: "auto" }));
+  assert.equal((await done).providerSessionId, id);
+  const trace = await h.trace();
+  assert.equal(trace.filter(e => e.method === "session/new").length, 1);
+  assert.deepEqual(trace.filter(e => e.method === "session/prompt").map(e => e.full),
+    [false, false, false, false, true, false, false]);
+  assert.deepEqual(trace.filter(e => e.params.configId === "mode").map(e => e.params.value),
+    ["accept-edits", "default", "accept-edits", "accept-edits", "auto"]);
+});
+
+test("权限没有安全候选时禁止自动选择 plan 或 full", async (t) => {
+  const h = await harness(t);
+  const runtime = h.runtime("permissions-unsupported");
+  await assert.rejects(runtime.startTurn(input(h.cwd, "hello", undefined, { permissionMode: "auto" })), { code: "failed" });
+  assert.deepEqual((await h.trace()).map(e => e.method), ["session/new"]);
+});
+
 test("权限模式、原生思考档位和附件在同一 ACP 轮次生效", { timeout: 5000 }, async (t) => {
   const h = await harness(t);
   const imagePath = path.join(h.cwd, "upload.png");
@@ -271,6 +328,41 @@ test("权限模式、原生思考档位和附件在同一 ACP 轮次生效", { t
     && entry.params.configId === "thought_level" && entry.params.value === "medium"));
   assert.ok((await h.trace()).some((entry) => entry.method === "session/set_config_option"
     && entry.params.configId === "mode" && entry.params.value === "auto"));
+});
+
+test("ACP 图片附件 mimeType 为 application/octet-stream 时按魔数归一化，HEIF 伪装图与非法格式回退为 resource_link", { timeout: 5000 }, async (t) => {
+  const h = await harness(t);
+  const jpegPath = path.join(h.cwd, "shot.jpg");
+  const heifPath = path.join(h.cwd, "fake.png");
+  const unknownPath = path.join(h.cwd, "raw.bin");
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  const heifBytes = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+    0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  const unknownBytes = Buffer.from("not-an-image");
+  await writeFile(jpegPath, jpegBytes);
+  await writeFile(heifPath, heifBytes);
+  await writeFile(unknownPath, unknownBytes);
+
+  const runtime = h.runtime("permissions");
+  const o = observe(runtime);
+  const done = o.next("finished");
+  await runtime.startTurn(input(h.cwd, "check-images", undefined, {
+    attachments: [
+      { id: "img1", originalName: "shot.jpg", mimeType: "application/octet-stream", size: jpegBytes.length, kind: "image", relativePath: "shot.jpg", absolutePath: jpegPath },
+      { id: "img2", originalName: "fake.png", mimeType: "application/octet-stream", size: heifBytes.length, kind: "image", relativePath: "fake.png", absolutePath: heifPath },
+      { id: "img3", originalName: "raw.bin", mimeType: "application/octet-stream", size: unknownBytes.length, kind: "image", relativePath: "raw.bin", absolutePath: unknownPath },
+    ],
+  }));
+  await done;
+
+  const prompt = (await h.trace()).find((entry) => entry.method === "session/prompt");
+  assert.equal(prompt?.params.prompt[1]?.type, "image");
+  assert.equal(prompt?.params.prompt[1]?.mimeType, "image/jpeg");
+  assert.equal(prompt?.params.prompt[2]?.type, "resource_link");
+  assert.equal(prompt?.params.prompt[2]?.mimeType, "image/heif");
+  assert.equal(prompt?.params.prompt[3]?.type, "resource_link");
 });
 
 test("full 权限启动参数和明确 stopReason 错误", { timeout: 5000 }, async (t) => {
@@ -374,6 +466,100 @@ test("normalizeAntigravityTurnTokenUsage 正确归一化单轮增量与缓存命
   assert.equal(session.rawTotalTokens, 20707);
 });
 
+test("空闲槽位超过 maxIdleSlots 自动淘汰，且探测可淘汰空闲/热待机让出容量", { timeout: 5000 }, async (t) => {
+  const h = await harness(t);
+  const exits: Array<Promise<unknown>> = [];
+  const runtime = h.runtime("models", {
+    cwd: h.cwd,
+    maxProcesses: 2,
+    maxIdleSlots: 1,
+    idleMs: 60_000,
+    spawn: (...args) => {
+      const child = fakeSpawn("models")(...args);
+      exits.push(once(child, "exit"));
+      return child;
+    },
+  });
+  const o = observe(runtime);
+
+  let done = o.next("finished");
+  await runtime.startTurn({ ...input(h.cwd, "first"), sessionId: "s-1" });
+  await done;
+
+  // 第二个会话结束后，maxIdleSlots=1 应立即淘汰较早空闲的 s-1 进程，而非一直占用到 idleMs。
+  done = o.next("finished");
+  await runtime.startTurn({ ...input(h.cwd, "second"), sessionId: "s-2" });
+  await done;
+  await exits[0];
+
+  // 单进程上限下，如果仅由空闲会话占满槽位，probeAuthStatus 与 discoverModels 也应淘汰空闲槽位成功执行。
+  const tight = h.runtime("models", { cwd: h.cwd, maxProcesses: 1, idleMs: 60_000 });
+  const oTight = observe(tight);
+  const tightDone = oTight.next("finished");
+  await tight.startTurn({ ...input(h.cwd, "idle"), sessionId: "s-tight" });
+  await tightDone;
+  const auth = await tight.probeAuthStatus();
+  assert.equal(auth.loggedIn, true);
+  const models = await tight.discoverModels(new AbortController().signal);
+  assert.deepEqual(models.map((m) => m.id), ["model-a", "model-b"]);
+
+  // 默认策略不人为截断 3 个以上空闲会话缓存：4 个会话在 maxProcesses=16 内均直接复用同进程不重连。
+  const warmRuntime = h.runtime("models", { cwd: h.cwd, idleMs: 60_000 });
+  const oWarm = observe(warmRuntime);
+  let w1ProviderSessionId: string | undefined;
+  for (const sid of ["w-1", "w-2", "w-3", "w-4"]) {
+    const wDone = oWarm.next("finished");
+    await warmRuntime.startTurn({ ...input(h.cwd, "first"), sessionId: sid });
+    const finished = await wDone;
+    if (sid === "w-1") w1ProviderSessionId = finished.providerSessionId;
+  }
+  const replay = oWarm.next("finished");
+  await warmRuntime.startTurn({ ...input(h.cwd, "second", w1ProviderSessionId), sessionId: "w-1" });
+  await replay;
+  const traceMethods = (await h.trace()).map((e) => e.method);
+  assert.equal(traceMethods.filter((m) => m === "session/resume" || m === "session/load").length, 0);
+});
+
+test("ACP 默认并发上限为 16，支持热调高/调低不中断运行中会话并在满载提示当前上限", { timeout: 5000 }, async (t) => {
+  const h = await harness(t);
+  const defaultRuntime = h.runtime("models");
+  assert.equal(defaultRuntime.getMaxProcesses(), 16);
+
+  const runtime = h.runtime("resume", { cwd: h.cwd, maxProcesses: 1, idleMs: 60_000 });
+  const o = observe(runtime);
+  await runtime.startTurn({ ...input(h.cwd, "hang"), sessionId: "s-active" });
+
+  // 1 路满载时应携带当前上限值与系统设置引导。
+  await assert.rejects(
+    runtime.startTurn({ ...input(h.cwd, "hang"), sessionId: "s-blocked" }),
+    (err: unknown) =>
+      err instanceof Error
+      && (err as { code?: string }).code === "busy"
+      && err.message.includes("1 路")
+      && err.message.includes("CLI 并发上限"),
+  );
+
+  // 热调高至 2 路后无需重启即可发起第 2 路并发。
+  runtime.setMaxProcesses(2);
+  assert.equal(runtime.getMaxProcesses(), 2);
+  await runtime.startTurn({ ...input(h.cwd, "hang"), sessionId: "s-second" });
+
+  // 热调低回 1 路时不能强杀正在执行的 2 个会话。
+  runtime.setMaxProcesses(1);
+  assert.equal(runtime.getMaxProcesses(), 1);
+  await assert.rejects(
+    runtime.startTurn({ ...input(h.cwd, "hang"), sessionId: "s-third" }),
+    { code: "busy" },
+  );
+
+  const done1 = o.next("finished");
+  await runtime.interruptSession("s-active");
+  await done1;
+  const done2 = o.next("finished");
+  await runtime.interruptSession("s-second");
+  await done2;
+});
+
 test("ACP 轮次结束的 3M 整轮累计不会覆盖 usage_update 记录的当前上下文占用", { timeout: 5000 }, async (t) => {
   const h = await harness(t);
   const runtime = h.runtime();
@@ -392,4 +578,76 @@ test("ACP 轮次结束的 3M 整轮累计不会覆盖 usage_update 记录的当�
   assert.equal(tokenUsage.last.totalTokens, 180_000);
   assert.equal(tokenUsage.turnUsage.totalTokens, 3_000_000);
   assert.equal(tokenUsage.total.totalTokens, 3_000_000);
+});
+
+test("ACP session/prompt 放开 60 分钟硬超时（timeout=0 不误杀）；普通控制调用仍保留超时保护", { timeout: 5000 }, async (t) => {
+  const timeouts: Array<number | undefined> = [];
+  let settled = false;
+  const fakeSlot = {
+    providerSessionId: "p-1",
+    active: undefined as unknown,
+    process: {
+      call: async (_fn: (agent: unknown) => Promise<unknown>, timeout?: number) => {
+        timeouts.push(timeout);
+        await delay(20);
+        return { stopReason: "end_turn" };
+      },
+    },
+  };
+  const fakeActive = {
+    ready: { sessionId: "s-1", turnId: "t-1", providerSessionId: "p-1" },
+    cancelled: false,
+    steered: false,
+    approvals: new Map(),
+    elicitations: new Map(),
+    output: { finish: () => {} },
+    settle: () => { settled = true; },
+  };
+  fakeSlot.active = fakeActive;
+  const events: Array<{ type: string; status?: string }> = [];
+  await runAcpTurn(
+    {
+      profile: {
+        provider: "antigravity",
+        displayName: "Antigravity",
+        buildSpawnArgs: () => [],
+      } as never,
+      idleMs: 1000,
+      emit: (event) => events.push({ type: event.type, status: "status" in event ? event.status : undefined }),
+      isCurrentSlot: () => true,
+      onTurnSettled: () => {},
+    },
+    fakeSlot as never,
+    fakeActive as never,
+    [{ type: "text", text: "hi" }],
+  );
+  assert.deepEqual(timeouts, [0]);
+  assert.equal(settled, true);
+  assert.equal(events.at(-1)?.status, "completed");
+
+  // 直接验证真实 AcpProcess.call(..., 0) 不启动 0ms 定时强杀。
+  const proc = new AcpProcess(
+    {
+      provider: "antigravity",
+      label: "Antigravity",
+      buildSpawnArgs: () => [],
+    } as never,
+    "node",
+    os.tmpdir(),
+    { update: () => {}, permission: async () => ({ outcome: { outcome: "cancelled" } }), close: () => {} },
+    (_cmd, _args, options) => spawn(process.execPath, ["-e", "setTimeout(()=>{}, 2000)"], options),
+  );
+  t.after(() => proc.close());
+  const unboundedResult = await proc.call(async () => {
+    await delay(25);
+    return "ok";
+  }, 0);
+  assert.equal(unboundedResult, "ok");
+  assert.equal(proc.alive, true);
+  // 验证控制调用仍保留超时保护：真实 RPC 超时后 reject 并关闭子进程。
+  await assert.rejects(
+    proc.call((agent) => agent.request("ping", {}), 20),
+    (err: unknown) => Boolean(err && typeof err === "object" && "code" in err && (err as { code?: string }).code === "timeout"),
+  );
+  assert.equal(proc.alive, false);
 });

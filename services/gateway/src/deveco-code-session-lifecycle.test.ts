@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ApprovalStore } from "./approval-store.js";
 import type { ApprovalDecision, ApprovalRequest } from "./approval.js";
-import { assertDevecoCodeTurnConfig, DevecoCodeSessionLifecycle } from "./deveco-code-session-lifecycle.js";
+import { AcpSessionLifecycle } from "./acp/acp-session-lifecycle.js";
+import {
+  assertDevecoCodeTurnConfig,
+  DEVECO_CODE_ACP_PROFILE,
+} from "./acp/profiles/deveco-code-profile.js";
 import type { DevecoCodeRuntimeClient, DevecoCodeRuntimeEvent } from "./deveco-code-runtime-client.js";
 import type { RemoteSession } from "./session.js";
 import { SessionStore } from "./session-store.js";
@@ -71,7 +75,7 @@ test("DevEco Code 仅返回 allow_once 时也开放以后允许，并由 Gateway
 
   const emittedApprovals: ApprovalRequest[] = [];
   const emittedResolved: Array<{ approval: ApprovalRequest; decision: ApprovalDecision }> = [];
-  const lifecycle = new DevecoCodeSessionLifecycle(
+  const lifecycle = new AcpSessionLifecycle(DEVECO_CODE_ACP_PROFILE, 
     fake.runtime,
     sessions,
     approvals,
@@ -165,7 +169,7 @@ test("DevEco Code 拒绝类安全请求不开放 always，且原生支持 allow_
   const session = seedSession(sessions, workspacePath);
 
   const emittedApprovals: ApprovalRequest[] = [];
-  const lifecycle = new DevecoCodeSessionLifecycle(
+  const lifecycle = new AcpSessionLifecycle(DEVECO_CODE_ACP_PROFILE, 
     fake.runtime,
     sessions,
     approvals,
@@ -239,7 +243,7 @@ test("DevEco Code 重启恢复时过期未决审批并把运行中会话收敛�
 
   const emittedResolved: Array<{ approval: ApprovalRequest; decision: ApprovalDecision }> = [];
   const finishedSessions: RemoteSession[] = [];
-  const lifecycle = new DevecoCodeSessionLifecycle(
+  const lifecycle = new AcpSessionLifecycle(DEVECO_CODE_ACP_PROFILE, 
     fake.runtime,
     sessions,
     approvals,
@@ -271,4 +275,21 @@ test("assertDevecoCodeTurnConfig 显式拒绝 Skill 与速度档，权限模式�
   assertDevecoCodeTurnConfig({ runtimeConfig: { permissionMode: "full" } });
   assert.throws(() => assertDevecoCodeTurnConfig({ skillName: "review" }), /不支持/);
   assert.throws(() => assertDevecoCodeTurnConfig({ runtimeConfig: { serviceTier: "priority" } }), /不支持/);
+});
+
+test("ACP continue 在 onReady 前失败仍通知唯一终态并保留上轮标识", async () => {
+  const { runtime } = createFakeRuntime();
+  runtime.startTurn = async () => { throw new Error("start failed"); };
+  const sessions = new SessionStore([]);
+  const session = sessions.saveSession({...seedSession(sessions,process.cwd()),status:"starting",
+    activeTurnId:undefined,lastCompletedTurnId:"old"});
+  const finished: RemoteSession[] = [];
+  const lifecycle = new AcpSessionLifecycle(DEVECO_CODE_ACP_PROFILE,runtime,sessions,new ApprovalStore(),{
+    started(){},status(){},finished(s){finished.push(s);},input(){},output(){},plan(){},approval(){},resolved(){},
+  },[process.cwd()]);
+  await assert.rejects(lifecycle.continue(session,{sessionId:session.id,prompt:"next"},()=>{}),/start failed/);
+  assert.equal(finished.length,1);
+  assert.equal(finished[0].status,"failed");
+  assert.equal(finished[0].lastCompletedTurnId,"old");
+  assert.ok(finished[0].finishedAt);
 });

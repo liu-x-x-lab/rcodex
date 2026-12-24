@@ -1,3 +1,4 @@
+import { assistantFileText } from "./assistant-api-attachment.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -144,13 +145,20 @@ export class AssistantApiSessionService {
     while (selected[0]?.role === "assistant") selected.shift();
     let imageBytes = 0;
     const result: Record<string, unknown>[] = [];
-    for (const message of selected) {
+    // 本次请求共用正文预算，先分配给最新一轮，再按原顺序发给模型。
+    let remaining = 120_000;
+    for (const message of selected.reverse()) {
       if (message.role === "assistant") {
         result.push({ role: "assistant", content: [{ type: "output_text", text: message.text }] }); continue;
       }
       const content: Record<string, unknown>[] = [{ type: "input_text", text: message.text }];
       for (const attachment of message.attachments ?? []) {
-        if (attachment.kind !== "image") throw new Error("普通对话目前仅支持图片附件");
+        if (attachment.kind === "file") {
+          const block = await assistantFileText(this.options.files, sessionId, attachment, remaining);
+          remaining -= block.used;
+          content.push({ type: "input_text", text: block.text });
+          continue;
+        }
         const file = this.options.files.resolveAttachmentPath(sessionId, path.basename(attachment.absolutePath));
         const size = (await fs.stat(file)).size;
         imageBytes += size;
@@ -160,7 +168,7 @@ export class AssistantApiSessionService {
       }
       result.push({ role: "user", content });
     }
-    return result;
+    return result.reverse();
   }
 
   private async run(session: RemoteSession, provider: OpenAiCompatibleProviderConfig,

@@ -5,7 +5,8 @@ import { spawnPlatformCommand } from "./platform-command.js";
 export interface GatewayUpdateInput {
   packageRoot: string;
   nodePath: string;
-  platform: NodeJS.Platform;
+  // OpenHarmony 定制 Node 的 process.platform 为 "openharmony"，官方类型未收录，故放宽为 string。
+  platform: NodeJS.Platform | string;
   targetVersion: string;
 }
 
@@ -36,7 +37,7 @@ export interface GatewayUpdateDependencies {
 
 export function resolveGatewayNpmPrefix(
   packageRootInput: string,
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform | string,
 ): string {
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   const packageRoot = pathApi.resolve(packageRootInput);

@@ -13,7 +13,7 @@ test("Claude Code runtime 不直接执行同步工作目录创建", async () => 
 });
 
 test("Claude Code provider 未启用时诊断不阻塞 Gateway 启动", async () => {
-  const client = new ClaudeCodeRuntimeClient(loadGatewayConfig({}));
+  const client = new ClaudeCodeRuntimeClient(loadGatewayConfig({ GATEWAY_ENABLE_CLAUDE_CODE: "false" }));
 
   const availability = await client.checkAvailability();
 

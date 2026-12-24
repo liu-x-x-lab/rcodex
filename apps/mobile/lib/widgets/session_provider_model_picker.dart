@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
 import '../models/runtime_model_catalog.dart';
+import '../models/session_provider_model_selection.dart';
 import '../theme/app_theme_tokens.dart';
 import 'session_runtime_config_sheet.dart';
 import 'session_runtime_control_panel.dart';
@@ -12,20 +13,10 @@ import 'session_runtime_panel_surface.dart';
 import 'session_runtime_reasoning_slider.dart';
 import 'session_selection_label.dart';
 
+export '../models/session_provider_model_selection.dart';
+
 String sessionModelProviderKey(RuntimeModelProviderModel provider) =>
     provider.providerConfigId ?? provider.provider;
-
-class SessionProviderModelSelection {
-  const SessionProviderModelSelection({
-    required this.provider,
-    required this.model,
-    this.reasoningEffort,
-  });
-
-  final RuntimeModelProviderModel provider;
-  final RuntimeModelOptionModel model;
-  final String? reasoningEffort;
-}
 
 /// 新建和已有会话共用分组列表；调用方决定可选 Provider，组件不迁移会话。
 class SessionProviderModelPicker extends StatefulWidget {
@@ -37,6 +28,7 @@ class SessionProviderModelPicker extends StatefulWidget {
     this.selectedModel,
     this.enabled = true,
     this.selectReasoning = true,
+    this.editInline = false,
     this.maxHeight = 420,
     this.onCancel,
   });
@@ -46,6 +38,8 @@ class SessionProviderModelPicker extends StatefulWidget {
   final String? selectedModel;
   final bool enabled;
   final bool selectReasoning;
+  // 内联编辑时由外层统一管理即时保存，点选不启动延迟提交。
+  final bool editInline;
   final double maxHeight;
   final VoidCallback? onCancel;
   final ValueChanged<SessionProviderModelSelection> onSelected;
@@ -65,6 +59,14 @@ class _SessionProviderModelPickerState
   String? _previewReasoningEffort;
   SessionProviderModelSelection? _previewSelection;
   Timer? _selectionTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.editInline && widget.selectedProviderConfigId != null) {
+      _expanded.add(widget.selectedProviderConfigId!);
+    }
+  }
 
   @override
   void didUpdateWidget(covariant SessionProviderModelPicker oldWidget) {
@@ -143,6 +145,11 @@ class _SessionProviderModelPickerState
       provider: provider,
       model: model,
     );
+    if (widget.editInline) {
+      FocusScope.of(context).unfocus();
+      widget.onSelected(selection);
+      return;
+    }
     if (widget.selectReasoning &&
         provider.capabilities.runtimeConfig.reasoningEffort &&
         reasoningEffortsForModel(model).isNotEmpty) {
@@ -219,6 +226,7 @@ class _SessionProviderModelPickerState
       key: const ValueKey('session-provider-model-picker'),
       height: widget.maxHeight,
       child: SessionRuntimePanelSurface(
+        decorate: !widget.editInline,
         child: Material(
           type: MaterialType.transparency,
           child: SessionSelectionTransition(
@@ -373,7 +381,10 @@ class _SessionProviderModelPickerState
                                 ),
                                 title: Text(row.provider.label),
                                 subtitle:
-                                    row.expanded && row.provider.models.isEmpty
+                                    row.expanded &&
+                                        row.provider.models.isEmpty &&
+                                        row.provider.defaultModelSource !=
+                                            'runtime-default'
                                     ? Text(context.tr('没有可用的模型'))
                                     : null,
                                 trailing: Row(

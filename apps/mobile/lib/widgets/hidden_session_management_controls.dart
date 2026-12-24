@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../theme/app_system_ui.dart';
 import '../theme/app_theme_tokens.dart';
 import '../theme/app_settings_style.dart';
@@ -73,7 +73,7 @@ class HiddenSessionBatchDeleteBar extends StatelessWidget {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.delete_outline_rounded),
-            label: Text(AppText.hiddenDeleteCount(selectedCount)),
+            label: Text(SessionText.hiddenDeleteCount(selectedCount)),
           ),
         ),
       ),

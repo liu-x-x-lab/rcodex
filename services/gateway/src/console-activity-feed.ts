@@ -335,6 +335,7 @@ function toneFromStatus(status: SessionStatus): ConsoleActivityTone {
 
 function activityStatusDetail(status: SessionStatus): string | undefined {
   switch (status) {
+    case "idle": return "待发送";
     case "starting":
       return "任务启动";
     case "running":
@@ -352,6 +353,7 @@ function activityStatusDetail(status: SessionStatus): string | undefined {
 
 function statusLabel(status: SessionStatus): string {
   switch (status) {
+    case "idle": return "待发送";
     case "starting":
       return "启动中";
     case "running":

@@ -1,4 +1,9 @@
-import type { RemoteSession, SessionProvider, SessionStatus } from "./session.js";
+import {
+  isVisibleUserSession,
+  type RemoteSession,
+  type SessionProvider,
+  type SessionStatus,
+} from "./session.js";
 import type { SessionSummary } from "./session-summary.js";
 
 export type ConsoleQualityTone = "ok" | "attention" | "risk";
@@ -97,7 +102,7 @@ export function buildConsoleQualityAnalytics(
   const now = input.now ?? new Date();
   const highTokenThreshold = input.highTokenThreshold ?? DEFAULT_HIGH_TOKEN_THRESHOLD;
   const rows = input.sessions
-    .filter((session) => !session.hiddenAt)
+    .filter((session) => isVisibleUserSession(session))
     .map((session): DecoratedSession => {
       const summary = input.summaries?.[session.id];
       const changedFilesCount = summary?.changedFilesCount ?? 0;

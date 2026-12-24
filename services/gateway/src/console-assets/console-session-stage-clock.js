@@ -7,9 +7,9 @@ function startedAtMs(meta) {
 
 function stageMetaText(meta, elapsedText) {
   return [
+    meta?.dataset?.stageItemCount || "",
     meta?.dataset?.stageStatus || "",
     elapsedText,
-    meta?.dataset?.stageItemCount || "",
   ].filter(Boolean).join(" · ");
 }
 

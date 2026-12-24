@@ -1,0 +1,17 @@
+name: rcodex_protocol
+description: rCodex Gateway 的共享 Dart 协议层。
+publish_to: none
+environment:
+  sdk: ^3.12.0
+resolution: workspace
+dependencies:
+  crypto: ^3.0.7
+  cryptography: ^2.7.0
+  http: ^1.5.0
+  meta: ^1.18.0
+  path: ^1.9.1
+  pointycastle: ^4.0.0
+  stream_channel: ^2.1.4
+  web_socket_channel: ^3.0.3
+dev_dependencies:
+  test: ^1.29.0

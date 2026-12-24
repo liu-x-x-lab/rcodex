@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../services/code_read_document.dart';
+import '../features/workspace/state/document_access.dart';
 import '../theme/app_theme_tokens.dart';
 
 /// 行号与正文分离，选区和系统复制菜单只处理代码。

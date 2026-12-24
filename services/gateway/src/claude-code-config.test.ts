@@ -144,7 +144,7 @@ test("buildClaudeCodeRuntimeConfig 兼容旧配置中的 /v1 地址", () => {
   assert.equal(runtime.baseUrl, "https://provider.example.com/api");
 });
 
-test("GatewayPersistence 保存和读取 Claude Code 配置并收紧权限", () => {
+test("GatewayPersistence 保存和读取 Claude Code 配置并收紧权限", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rcodex-claude-config-"));
   try {
     const persistence = new GatewayPersistence(dir);
@@ -154,6 +154,7 @@ test("GatewayPersistence 保存和读取 Claude Code 配置并收紧权限", () 
     };
 
     persistence.saveClaudeCodeConfig(stored);
+    await persistence.flushPendingWrites();
 
     assert.deepEqual(persistence.loadClaudeCodeConfig(), stored);
     assert.equal(

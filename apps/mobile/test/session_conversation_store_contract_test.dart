@@ -1,13 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'session_screen_sources.dart';
 
 void main() {
   test('会话流水只有 SessionConversationStore 一个状态所有者', () {
     final storeFile = File('lib/services/session_conversation_store.dart');
-    final screenSource = File(
-      'lib/screens/session_detail_screen.dart',
-    ).readAsStringSync();
+    final screenSource = sessionDetailSourceCode();
     final cacheSource = File(
       'lib/services/session_detail_cache_service.dart',
     ).readAsStringSync();
@@ -33,9 +32,7 @@ void main() {
   });
 
   test('滚到底部和发送新需求不会切换或重置数据窗口', () {
-    final screenSource = File(
-      'lib/screens/session_detail_screen.dart',
-    ).readAsStringSync();
+    final screenSource = sessionDetailSourceCode();
 
     expect(screenSource, isNot(contains('_returnToLatest')));
     expect(screenSource, isNot(contains('_isViewingHistory')));

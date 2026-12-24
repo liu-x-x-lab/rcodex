@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import type { StoredCodexProviderConfig } from "./codex-provider-config.js";
 import {
   NewApiProviderUsageService,
@@ -151,15 +152,19 @@ test("NewAPI Provider 额度兼容旧账单接口并识别不限额占位值", (
   assert.equal(unlimited.remaining, undefined);
 });
 
-test("NewAPI Provider 额度服务使用 Token 接口、缓存和并发单飞", async () => {
+test("NewAPI Token 余额有 60 秒 fresh、SWR 直出与强刷单飞", { timeout: 2_000 }, async (t) => {
   let calls = 0;
   let now = 1_000;
+  let gate = Promise.resolve();
+  const probe = Promise.withResolvers<void>();
+  t.after(() => probe.resolve());
   const service = new NewApiProviderUsageService(
     () => providerConfig,
     {
       now: () => now,
       fetch: async (input) => {
         calls += 1;
+        await gate;
         const url = String(input);
         if (url.endsWith("/api/status")) {
           return jsonResponse({
@@ -191,11 +196,64 @@ test("NewAPI Provider 额度服务使用 Token 接口、缓存和并发单飞", 
   assert.deepEqual(second, first);
   assert.equal(calls, 2);
 
-  await service.getSnapshot();
+  now += 59_999;
+  assert.deepEqual(await service.getSnapshot(), first);
   assert.equal(calls, 2);
-  now += 15_001;
-  await service.getSnapshot();
+  now += 1;
+  gate = probe.promise;
+  const stale = { ...first, stale: true, refreshing: true };
+  assert.deepEqual(await Promise.all([service.getSnapshot(), service.getSnapshot()]), [stale, stale]);
+  let completed = false;
+  const forced = service.getSnapshot(true).then((value) => { completed = true; return value; });
+  await setImmediate();
+  assert.equal(completed, false);
   assert.equal(calls, 4);
+  probe.resolve();
+  const fresh = { ...first, fetchedAt: new Date(now).toISOString() };
+  assert.deepEqual(await forced, fresh);
+  assert.deepEqual(await service.getSnapshot(), fresh);
+  assert.equal(calls, 4);
+});
+
+test("NewAPI 对不支持的源负缓存五分钟，强刷和密钥轮换均绕过缓存", async () => {
+  let config = { ...providerConfig };
+  let now = 1_000;
+  let calls = 0;
+  const service = new NewApiProviderUsageService(() => config, {
+    now: () => now,
+    fetch: async () => {
+      calls += 1;
+      return jsonResponse({}, 404);
+    },
+  });
+  const first = await service.getSnapshot();
+  assert.equal(first.supported, false);
+  assert.equal(calls, 4);
+
+  now += 299_999;
+  assert.deepEqual(await service.getSnapshot(), first);
+  assert.equal(calls, 4);
+  now += 1;
+  assert.equal((await service.getSnapshot()).supported, false);
+  assert.equal(calls, 8);
+  await service.getSnapshot(true);
+  assert.equal(calls, 12);
+  config = { ...config, apiKey: "rotated-test-key" };
+  await service.getSnapshot();
+  assert.equal(calls, 16);
+});
+
+test("NewAPI 短时上游故障不命中五分钟负缓存", async () => {
+  let now = 1_000;
+  let calls = 0;
+  const service = new NewApiProviderUsageService(() => providerConfig, {
+    now: () => now,
+    fetch: async () => { calls += 1; return jsonResponse({}, 503); },
+  });
+  assert.equal((await service.getSnapshot()).supported, false);
+  now += 60_000;
+  assert.equal((await service.getSnapshot()).supported, false);
+  assert.equal(calls, 8);
 });
 
 test("NewAPI Provider 额度服务在 Token 接口不存在时回退旧账单接口", async () => {

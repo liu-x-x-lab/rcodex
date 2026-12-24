@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
-const consoleSource = readFileSync(
-  new URL("./console-assets/console.js", import.meta.url),
-  "utf8",
-);
+const consoleSource = readConsoleCoreJs();
 const quickPromptsSource = readFileSync(
   new URL("./console-assets/console-quick-prompts.js", import.meta.url),
   "utf8",
@@ -56,11 +54,11 @@ test("Console 输入和快捷指令实时同步当前 Tab 草稿", () => {
   );
   assert.match(
     consoleSource,
-    /sessionPromptInput\.addEventListener\("input", handleSessionPromptInput\)/,
+    /sessionPromptInput\.addEventListener\("input", (?:ctx\.)?handleSessionPromptInput\)/,
   );
   assert.doesNotMatch(
     consoleSource,
-    /sessionPromptInput\.addEventListener\("input", resizeSessionPromptInput\)/,
+    /sessionPromptInput\.addEventListener\("input", (?:ctx\.)?resizeSessionPromptInput\)/,
   );
 
   const quickPrompt = sourceBetween(
@@ -78,7 +76,7 @@ test("Console 发送成功只清空发起会话的草稿和上下文", () => {
   );
 
   assert.match(submit, /const submittedSessionId = session\.id;/);
-  assert.match(submit, /const submittedTab = sessionTabFor\(submittedSessionId\);/);
+  assert.match(submit, /const submittedTab = (?:ctx\.)?sessionTabFor\(submittedSessionId\);/);
   assert.match(
     submit,
     /const assistant = isAssistantSession\(session\);[\s\S]*?const pendingWorkspaceFileRefs = assistant[\s\S]*?\? \[\][\s\S]*?: state\.sessionPendingWorkspaceFileRefs\.slice\(\);/,
@@ -86,13 +84,13 @@ test("Console 发送成功只清空发起会话的草稿和上下文", () => {
   assert.match(submit, /submittedTab\.draft = "";/);
   assert.match(
     submit,
-    /state\.selectedSessionId === submittedSessionId[\s\S]*?sessionPromptInput\.value = "";[\s\S]*?resetSessionPendingContext\(\)/,
+    /state\.selectedSessionId === submittedSessionId[\s\S]*?sessionPromptInput\.value = "";[\s\S]*?(?:ctx\.)?resetSessionPendingContext\(\)/,
   );
 
-  const successBlock = submit.slice(submit.indexOf("await requestJson"));
+  const successBlock = submit.slice(submit.indexOf("await ctx.requestJson") >= 0 ? submit.indexOf("await ctx.requestJson") : submit.indexOf("await requestJson"));
   assert.ok(
     successBlock.indexOf('submittedTab.draft = "";')
-      < successBlock.indexOf("await loadSessions"),
+      < (successBlock.indexOf("await ctx.loadSessions") >= 0 ? successBlock.indexOf("await ctx.loadSessions") : successBlock.indexOf("await loadSessions")),
     "成功提交应在会话刷新前清空发起 Tab 草稿",
   );
   const catchBlock = submit.slice(submit.indexOf("} catch (error)"));

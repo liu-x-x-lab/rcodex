@@ -1,7 +1,8 @@
+import type { RuntimeInstance } from "./agent-resource-monitor.js";
 import { randomUUID } from "node:crypto";
 import { ClaudeSubagentStopController, type SubagentStopResult } from "./claude-subagent-stop.js";
 import { EventEmitter } from "node:events";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import type {
   query,
@@ -35,6 +36,7 @@ import { ClaudePermissionRequests } from "./claude-permission-requests.js";
 import type { InputRequestQuestion } from "./input-request.js";
 import { ClaudeToolDotFilter } from "./claude-tool-dot-filter.js";
 import { ClaudeContextUsageObserver, extractClaudeContextWindow, type ClaudeContextUsage } from "./claude-context-usage.js";
+import type { SessionPlanStep, SessionPlanStepStatus } from "./protocol.js";
 
 const require = createRequire(import.meta.url);
 
@@ -47,6 +49,8 @@ export interface ClaudeTurnInput {
   reasoningEffort?: string;
   /** 会话绑定的不可变配置快照；未提供时仅用于兼容旧调用。 */
   providerConfig?: ClaudeCodeRuntimeConfig;
+  /** 可选注入 Gateway 级 stdio MCP Servers（如 rcodex_memory）。 */
+  mcpServers?: Record<string, { command: string; args: string[]; env?: Record<string, string> }>;
 }
 
 const CLAUDE_EXTENSION_PROBE_TIMEOUT_MS = 8_000;
@@ -128,6 +132,14 @@ export type ClaudeRuntimeEvent =
       jsonPayload: Record<string, unknown>;
     }
   | {
+      type: "plan";
+      sessionId: string;
+      providerSessionId: string;
+      turnId: string;
+      explanation: string | null;
+      steps: SessionPlanStep[];
+    }
+  | {
       // Task/Agent 工具启动的子 Agent 生命周期，由 Session Manager 合并进子 Agent 快照。
       type: "subagent";
       sessionId: string;
@@ -202,6 +214,8 @@ class ClaudeInputQueue implements AsyncIterable<SDKUserMessage> {
  * 而是空闲待命，下一轮配置不变时直接把新消息写入，省掉进程冷启动与 resume 重新加载会话记录。
  */
 interface ClaudeLiveTurn {
+  startedAt: number;
+  pid?: number;
   query: Query;
   /** 启动值仅作兜底，init/status 上报后以 SDK 实际模式为准。 */
   permissionMode: string;
@@ -242,6 +256,9 @@ interface ClaudeLiveTurn {
   projection: ClaudeSessionProjection;
   contextUsage: ClaudeContextUsageObserver;
   idleCeilingTimer?: NodeJS.Timeout;
+  /** 按轮次记录最近发射的 TodoWrite 指纹，防止流式或重复 assistant 帧重复广播。 */
+  lastPlanTurnId?: string;
+  lastPlanFingerprint?: string;
 }
 
 function buildClaudeUserMessage(
@@ -272,6 +289,7 @@ function buildClaudeWarmKey(
     input.workspacePath,
     input.model?.trim() || runtimeConfig.defaultModel || "",
     input.reasoningEffort ?? "",
+    Object.keys(input.mcpServers ?? {}).sort(),
     runtimeConfig,
   ]);
 }
@@ -691,6 +709,8 @@ export class ClaudeCodeRuntimeClient {
     // 显式使用 claude_code 预设，并追加语言与协作约定、项目说明。
     const systemPrompt = await buildClaudeCodeSystemPrompt(input.workspacePath);
     const settingsOverlay = await createClaudeSettingsOverlay(runtimeConfig);
+    let startedAt = Date.now();
+    let spawnedPid: number | undefined;
     let liveRef: ClaudeLiveTurn | undefined;
     let runtimeQuery: Query;
     try {
@@ -698,6 +718,16 @@ export class ClaudeCodeRuntimeClient {
       runtimeQuery = queryFn({
         prompt: inputQueue,
         options: {
+          spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+            const child = spawn(command, args, { cwd, env, signal, windowsHide: true, stdio: "pipe" });
+            spawnedPid = child.pid;
+            startedAt = Date.now();
+            if (liveRef) {
+              liveRef.pid = child.pid;
+              liveRef.startedAt = startedAt;
+            }
+            return child;
+          },
           abortController,
           cwd: input.workspacePath,
           resume: input.providerSessionId,
@@ -719,6 +749,7 @@ export class ClaudeCodeRuntimeClient {
           // 加载用户级与工作区设置，Skills / Agents / MCP / 插件与终端里的 claude 一致；
           // Provider 连接信息锁在 flag 层，避免被用户 settings.json 的 env 覆盖。
           ...settingsOverlay.options,
+          ...(input.mcpServers ? { mcpServers: input.mcpServers } : {}),
           // 进程会跨轮次复用，审批事件必须归属到当时正在执行的轮次。
           canUseTool: this.createPermissionHandler(
             input.sessionId,
@@ -762,6 +793,8 @@ export class ClaudeCodeRuntimeClient {
       },
     );
     const live: ClaudeLiveTurn = {
+      pid: spawnedPid,
+      startedAt,
       query: runtimeQuery,
       permissionMode: runtimeConfig.permissionMode,
       settingsOverlay,
@@ -827,6 +860,8 @@ export class ClaudeCodeRuntimeClient {
     live.segment = 0;
     live.rotateSegmentOnNextMessage = false;
     live.completedTextEmitted = false;
+    live.lastPlanTurnId = undefined;
+    live.lastPlanFingerprint = undefined;
     live.contextUsage.resetTurn();
     if (!live.input.push(buildClaudeUserMessage(input.prompt))) {
       return undefined;
@@ -911,6 +946,21 @@ export class ClaudeCodeRuntimeClient {
   }
 
   /** 让常驻进程退出：只用于已无轮次在跑的进程，关闭输入后 CLI 会自然结束。 */
+  resourceInstances(): RuntimeInstance[] {
+    return [...this.liveTurns].map(([sessionId, live]) => {
+      const busy = () => !live.turnFinished || !live.warmSince || !live.allowWarm || live.background.running
+        || live.awaitingContinuation || !!live.backgroundSettle || live.input.isClosed;
+      return { instanceId: "claude:" + sessionId, provider: "claude-code", sessionId, owner: live,
+        kind: "session_runtime", pid: live.pid ?? null, startedAt: live.startedAt, idleSince: live.warmSince, busy: busy(),
+        release: () => {
+          if (this.liveTurns.get(sessionId) !== live || busy()) return false;
+          this.retireLiveTurn(live);
+          live.query.close();
+          return true;
+        } };
+    });
+  }
+
   private retireLiveTurn(live: ClaudeLiveTurn): void {
     live.allowWarm = false;
     live.contextUsage.dispose();
@@ -1218,6 +1268,8 @@ export class ClaudeCodeRuntimeClient {
           live.segment = 0;
           live.rotateSegmentOnNextMessage = false;
           live.completedTextEmitted = false;
+          live.lastPlanTurnId = undefined;
+          live.lastPlanFingerprint = undefined;
           live.contextUsage.resetTurn();
           this.emit({ type: "status", sessionId, providerSessionId: currentProvider,
             status: "running", activeTurnId, modelLabel: live.modelLabel });
@@ -1299,6 +1351,24 @@ export class ClaudeCodeRuntimeClient {
         }
 
         const currentProviderSessionId = providerSessionId || detectedSessionId || sessionId;
+        if (!isChild && rawMessage.type === "assistant") {
+          for (const planSteps of extractClaudeTodoWriteCalls(rawMessage)) {
+            const fingerprint = JSON.stringify(planSteps);
+            if (live.lastPlanTurnId === activeTurnId && live.lastPlanFingerprint === fingerprint) {
+              continue;
+            }
+            live.lastPlanTurnId = activeTurnId;
+            live.lastPlanFingerprint = fingerprint;
+            this.emit({
+              type: "plan",
+              sessionId,
+              providerSessionId: currentProviderSessionId,
+              turnId: activeTurnId,
+              explanation: null,
+              steps: planSteps,
+            });
+          }
+        }
         emitDisplayMessages(dotFilter.push(rawMessage));
 
         live.contextUsage.observe(rawMessage, activeTurnId, live.modelLabel);
@@ -1894,4 +1964,58 @@ function extractCommandPreview(
   }
 
   return `${toolName} ${compact.length > 240 ? `${compact.slice(0, 237)}...` : compact}`;
+}
+
+function mapClaudeTodoStatus(rawStatus: unknown): SessionPlanStepStatus {
+  const status = typeof rawStatus === "string" ? rawStatus.trim() : "";
+  if (status === "in_progress" || status === "inProgress") return "inProgress";
+  if (status === "completed") return "completed";
+  return "pending";
+}
+
+/**
+ * 从 Claude Code 主会话 `assistant` 消息的 `content[]` 中提取 `TodoWrite` 工具调用并归一化为 `SessionPlanStep[]`。
+ * 保留 `todos: []`（空数组）以允许清空/隐藏托盘；过滤 `status === "deleted"` 与非对象条目。
+ */
+export function extractClaudeTodoWriteCalls(
+  rawMessage: Record<string, unknown>,
+): SessionPlanStep[][] {
+  if (rawMessage.type !== "assistant") return [];
+  const nested = rawMessage.message;
+  const contentBlocks =
+    nested && typeof nested === "object" && !Array.isArray(nested)
+      ? (nested as { content?: unknown }).content
+      : rawMessage.content;
+  if (!Array.isArray(contentBlocks)) return [];
+
+  const batches: SessionPlanStep[][] = [];
+  for (const block of contentBlocks) {
+    if (!block || typeof block !== "object" || Array.isArray(block)) continue;
+    const tool = block as Record<string, unknown>;
+    if (tool.type !== "tool_use") continue;
+    const toolName = typeof tool.name === "string" ? tool.name.trim().toLowerCase() : "";
+    if (toolName !== "todowrite") continue;
+    const input = tool.input;
+    if (!input || typeof input !== "object" || Array.isArray(input)) continue;
+    const rawTodos = (input as Record<string, unknown>).todos;
+    if (!Array.isArray(rawTodos)) continue;
+
+    const steps: SessionPlanStep[] = [];
+    for (const item of rawTodos) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const todo = item as Record<string, unknown>;
+      const rawStatus = typeof todo.status === "string" ? todo.status.trim().toLowerCase() : "";
+      if (rawStatus === "deleted") continue;
+      const content = typeof todo.content === "string" ? todo.content.trim() : "";
+      const activeForm = typeof todo.activeForm === "string" ? todo.activeForm.trim() : "";
+      const step = content || activeForm;
+      if (!step) continue;
+      steps.push({
+        step,
+        status: mapClaudeTodoStatus(todo.status),
+      });
+    }
+    batches.push(steps);
+  }
+  return batches;
 }

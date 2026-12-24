@@ -28,7 +28,52 @@ void main() {
     expect(controller, contains('TYPE_APPLICATION_OVERLAY'));
     expect(controller, contains('FLAG_NOT_FOCUSABLE'));
     expect(controller, contains('FLAG_WATCH_OUTSIDE_TOUCH'));
-    expect('$controller\n$visuals', isNot(contains('MATCH_PARENT')));
+    // 标题与摘要占满面板内的文字列，悬浮窗自身必须保持有界。
+    expect(controller, isNot(contains('MATCH_PARENT')));
+    expect(
+      controller,
+      matches(
+        RegExp(
+          r'WindowManager\.LayoutParams\(\s*windowView\.windowWidth,\s*'
+          r'windowView\.windowHeight,\s*WindowManager\.LayoutParams\.TYPE_APPLICATION_OVERLAY',
+        ),
+      ),
+    );
+    final textRowWidth = RegExp(
+      r'textColumn\.addView\(\s*(titleRow|summaryView),\s*'
+      r'LinearLayout\.LayoutParams\(\s*LinearLayout\.LayoutParams\.MATCH_PARENT,',
+    );
+    expect(textRowWidth.allMatches(visuals).map((m) => m[1]), [
+      'titleRow',
+      'summaryView',
+    ]);
+    expect(
+      visuals.replaceAll(textRowWidth, ''),
+      isNot(contains('MATCH_PARENT')),
+    );
+    expect(visuals, contains('windowWidth = dp(HANDLE_WINDOW_WIDTH_DP)'));
+    expect(visuals, contains('windowHeight = dp(HANDLE_WINDOW_HEIGHT_DP)'));
+    expect(visuals, contains('windowWidth = panelWindowWidth()'));
+    expect(
+      visuals,
+      contains('windowHeight = panelWindowHeight(snapshot.sessions.size)'),
+    );
+    expect(
+      visuals,
+      contains('dp(PANEL_SURFACE_WIDTH_DP + SHADOW_MARGIN_DP * 2)'),
+    );
+    expect(
+      visuals,
+      contains(
+        'sessionCount.coerceIn(0, SessionOverlayPolicy.MAX_VISIBLE_SESSIONS)',
+      ),
+    );
+    expect(
+      visuals,
+      contains(
+        'dp(PANEL_PADDING_VERTICAL_DP * 2 + ITEM_EXTENT_DP * boundedCount)',
+      ),
+    );
     expect(controller, contains('WindowMode.HANDLE'));
     expect(controller, contains('WindowMode.PANEL'));
     expect(controller, contains('PANEL_AUTO_HIDE_DELAY_MS = 5_000L'));
@@ -54,13 +99,13 @@ void main() {
     expect(visuals, contains('const val HANDLE_VISIBLE_WIDTH_DP = 7'));
     expect(visuals, contains('const val HANDLE_WINDOW_WIDTH_DP = 22'));
     expect(visuals, contains('const val HANDLE_WINDOW_HEIGHT_DP = 64'));
-    expect(visuals, contains('const val PANEL_PADDING_VERTICAL_DP = 10'));
+    expect(visuals, contains('const val PANEL_PADDING_VERTICAL_DP = 8'));
     expect(visuals, contains('ScrollView(appContext)'));
-    expect(visuals, contains('const val PANEL_SURFACE_WIDTH_DP = 56'));
-    expect(visuals, contains('const val PANEL_CORNER_RADIUS_DP = 24'));
-    expect(visuals, contains('const val ITEM_EXTENT_DP = 44'));
-    expect(visuals, contains('const val SESSION_TILE_SIZE_DP = 40'));
-    expect(visuals, contains('const val SESSION_TILE_CORNER_RADIUS_DP = 12'));
+    expect(visuals, contains('const val PANEL_SURFACE_WIDTH_DP = 204'));
+    expect(visuals, contains('const val PANEL_CORNER_RADIUS_DP = 18'));
+    expect(visuals, contains('const val ITEM_EXTENT_DP = 46'));
+    expect(visuals, contains('const val SESSION_TILE_SIZE_DP = 34'));
+    expect(visuals, contains('const val SESSION_TILE_CORNER_RADIUS_DP = 10'));
     final tileBackgroundStart = visuals.indexOf(
       'private fun createSessionTileBackground',
     );

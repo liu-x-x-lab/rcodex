@@ -1,6 +1,6 @@
 {
   "name": "@rcodex-lab/gateway",
-  "version": "1.5.52",
+  "version": "2.2.4",
   "license": "AGPL-3.0-only",
   "private": false,
   "homepage": "https://rcodex.org/",
@@ -19,6 +19,8 @@
   },
   "files": [
     "dist",
+    "!dist/**/voucher-builtin-keys.*",
+    "!dist/**/voucher-crypto.*",
     "package.json",
     "README.md",
     "LICENSE"
@@ -29,14 +31,16 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "build": "node scripts/check-console-typography.mjs && tsc -p tsconfig.json && node scripts/copy-console-assets.mjs && node scripts/build-console-code-reader.mjs && node scripts/compress-console-assets.mjs && node scripts/verify-windows-launcher.mjs && node scripts/copy-runtime-assets.mjs",
+    "build": "node scripts/check-legacy-voucher-build.mjs --clean && node scripts/build-console-v2.mjs && node ./node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/copy-console-assets.mjs && node scripts/compress-console-assets.mjs && node scripts/verify-windows-launcher.mjs && node scripts/copy-runtime-assets.mjs && node scripts/build-guest-agent.mjs",
+    "build:guest": "node scripts/build-guest-agent.mjs",
+    "prepack": "node scripts/check-legacy-voucher-build.mjs",
     "check:console-typography": "node scripts/check-console-typography.mjs",
     "benchmark:session-history": "npm run build --silent && node scripts/benchmark-session-history.mjs",
     "benchmark:agent-timeline": "node --import tsx scripts/benchmark-agent-timeline.mjs",
     "verify:assistant-session": "node scripts/verify-assistant-session.mjs",
-    "test": "node --import tsx --test --test-concurrency=8 src/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=4 src/*.test.ts",
     "test:coverage": "node --import tsx --test --experimental-test-coverage --test-concurrency=8 src/*.test.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
     "test:file": "node --import tsx --test"
   },
   "engines": {
@@ -60,7 +64,9 @@
     "qrcode": "^1.5.4",
     "qs": "6.16.0",
     "smol-toml": "1.9.1",
-    "ws": "^8.18.3"
+    "undici": "7.30.5",
+    "ws": "^8.18.3",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.311",

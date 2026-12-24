@@ -10,7 +10,6 @@
 
 <!-- 请列出本地实际运行通过的检查命令与结果 -->
 - [ ] `services/gateway`: `npm run typecheck && npm run build && npm test`
-- [ ] `services/relay`: `npm run typecheck && npm test`
 - [ ] `apps/desktop`: `npm run check`
 - [ ] `plugins/feishu`: `npm run build && npm test`
 - [ ] `apps/mobile`: `flutter analyze && flutter test`

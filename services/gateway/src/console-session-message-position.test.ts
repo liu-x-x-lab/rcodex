@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import {readConsoleBaseCss, readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 import { runInNewContext } from "node:vm";
 import { createSessionMessagePositionController } from "./console-assets/console-session-message-position.js";
 import { adoptUnchangedMarkdownBlocks } from "./console-assets/console-markdown.js";
 
-const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+const source = readConsoleCoreJs();
 
 function block(from: string, to: string) {
   const start = source.indexOf(from);
@@ -21,7 +22,7 @@ test("Console 加载历史后滚回底部不查询或重置当前数据集", () 
   const loads: unknown[] = [];
   const optionalReset = source.includes("function resetSessionHistoryAtLatest(")
     ? block("function resetSessionHistoryAtLatest(", "function handleSessionMessagesScroll(") : "";
-  const handler = runInNewContext(`${optionalReset}\n${block("function handleSessionMessagesScroll(", "async function requestAgentTimelinePage(")}\nhandleSessionMessagesScroll`, {
+  const scrollSandbox: Record<string, unknown> = {
     state: { selectedSessionId: tab.id },
     elements: { sessionMessages: stream },
     activeSessionTab: () => tab,
@@ -32,7 +33,9 @@ test("Console 加载历史后滚回底部不查询或重置当前数据集", () 
     sessionMessageScrollController: { observeScroll() {} },
     SESSION_HISTORY_TOP_THRESHOLD_PX: 160,
     SESSION_HISTORY_SCROLL_COOLDOWN_MS: 300,
-  });
+  };
+  scrollSandbox.ctx = scrollSandbox;
+  const handler = runInNewContext(`${optionalReset}\n${block("function handleSessionMessagesScroll(", "async function requestAgentTimelinePage(")}\nhandleSessionMessagesScroll`, scrollSandbox);
   handler();
   assert.equal(loads.length, 0, "滚回底部触发了最新查询与历史复位");
   assert.equal(tab.events.length, 700);
@@ -44,13 +47,15 @@ test("Console 实时刷新在 rAF 执行前读取位置，保留等待期间的�
   let scrollTop = 200;
   let renderedTop: number | undefined;
   const frames: (() => void)[] = [];
-  const schedule = runInNewContext(`${block("function scheduleSessionRealtimeRender(", "function closeSessionSocket(")}\nscheduleSessionRealtimeRender`, {
+  const schedSandbox: Record<string, unknown> = {
     state,
     captureSessionMessageViewport: () => ({ scrollTop }),
     requestAnimationFrame: (callback: () => void) => { frames.push(callback); return frames.length; },
     renderSessionRealtimeUpdate: (viewport: any) => { renderedTop = viewport.scrollTop; },
     renderSessionList() {},
-  });
+  };
+  schedSandbox.ctx = schedSandbox;
+  const schedule = runInNewContext(`${block("function scheduleSessionRealtimeRender(", "function closeSessionSocket(")}\nscheduleSessionRealtimeRender`, schedSandbox);
   schedule("session", { refreshMessages: true });
   scrollTop = 450;
   frames.shift()!();
@@ -119,7 +124,7 @@ test("Console 首次详情查询结束后的滚底请求尊重请求期间的用
   const { controller, stream } = positionFixture();
   let complete!: () => void;
   const pending = new Promise<void>((resolve) => { complete = resolve; });
-  const load = runInNewContext(`${block("async function loadSelectedSession(", "async function loadOlderSessionEvents(")}\nloadSelectedSession`, {
+  const loadSandbox: Record<string, unknown> = {
     state: { selectedSessionId: "a" },
     beginSessionDetailRequest: () => 1,
     isCurrentSessionDetailRequest: () => true,
@@ -128,7 +133,9 @@ test("Console 首次详情查询结束后的滚底请求尊重请求期间的用
     scrollSessionMessagesToBottom: controller.scrollToLatest,
     showSessionNotice: (message: string) => { throw new Error(message); },
     t: (message: string) => message,
-  });
+  };
+  loadSandbox.ctx = loadSandbox;
+  const load = runInNewContext(`${block("async function loadSelectedSession(", "async function loadOlderSessionEvents(")}\nloadSelectedSession`, loadSandbox);
   const result = load();
   controller.beginUserScroll(-1);
   stream.scrollTop = 700;
@@ -277,7 +284,7 @@ test("Console 切换已加载标签只定位一次，未加载标签显示骨架
   assert.doesNotMatch(select, /restoreSessionMessageViewport\(viewport\)/);
   const render = block("function renderSessionMessages(", "function sessionMessageLoadingSkeleton(");
   assert.match(render, /!tab\.loaded && tab\.connectionStatus !== "error"[\s\S]*?sessionMessageLoadingSkeleton\(\)/);
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   assert.match(css, /\.session-message:nth-last-child\(-n \+ 20\)\s*\{\s*content-visibility:\s*visible/);
   assert.match(css, /\.markdown-local-image\s*\{[^}]*aspect-ratio:\s*16 \/ 10/);
 });

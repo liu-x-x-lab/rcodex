@@ -3,6 +3,9 @@ import {
   type ClientEventViewOptions,
 } from "./event-payload-filter.js";
 import {
+  countTrailingSameTimestampEntries,
+  formatAfterCursor,
+  parseAfterCursor,
   shareSessionTimelineTimestamp,
   trimSessionTimelineEntriesToRecentTimestampBoundary,
   type SessionTimelineEntry,
@@ -13,6 +16,8 @@ export interface ClientSessionEventPage {
   hasMore: boolean;
   nextBefore: string;
   nextAfter: string;
+  /** 带同毫秒已消费计数的精确增量游标（`<ISO时间戳>|<数量>`），避免同毫秒跨边界漏读。 */
+  nextAfterCursor?: string;
 }
 
 export type ClientSessionEventPageDirection = "latest" | "before" | "after";
@@ -48,16 +53,39 @@ export async function buildClientSessionEventPageAsync(
   const page = buildClientSessionEventPage({
     ...options,
     loadEntries: (limit, cursor) => {
+      if (options.direction === "after") {
+        const parsedAfter = parseAfterCursor(cursor);
+        // 复合游标（带 sameMsOffset）已在 loadSnapshot 内完成同毫秒偏移跳过，此处仅保留 >= timestampMs 的增量。
+        const entries = parsedAfter
+          ? snapshot.filter(({ message }) => {
+              const at = Date.parse(message.timestamp);
+              if (!Number.isFinite(at)) {
+                return false;
+              }
+              return parsedAfter.sameMsOffset !== undefined
+                ? at >= parsedAfter.timestampMs
+                : at > parsedAfter.timestampMs;
+            })
+          : snapshot;
+        return trimSessionTimelineEntriesToRecentTimestampBoundary(entries, limit);
+      }
       const at = Date.parse(cursor ?? "");
-      const entries = Number.isFinite(at) ? snapshot.filter(({ message }) =>
-        options.direction === "after" ? Date.parse(message.timestamp) > at : Date.parse(message.timestamp) < at,
-      ) : snapshot;
+      const entries = Number.isFinite(at)
+        ? snapshot.filter(({ message }) => Date.parse(message.timestamp) < at)
+        : snapshot;
       return trimSessionTimelineEntriesToRecentTimestampBoundary(entries, limit);
     },
     hasEarlierEntries: (before) => snapshot.some(({ message }) => Date.parse(message.timestamp) < Date.parse(before)),
   });
   // 最新原始时间可能属于被过滤的内部事件；作为增量校准的完整性水位返回。
-  if (options.direction === "latest") page.nextAfter = snapshot.at(-1)?.message.timestamp ?? "";
+  if (options.direction === "latest") {
+    const lastTimestamp = snapshot.at(-1)?.message.timestamp ?? "";
+    page.nextAfter = lastTimestamp;
+    page.nextAfterCursor = formatAfterCursor(
+      lastTimestamp,
+      countTrailingSameTimestampEntries(snapshot),
+    );
+  }
   return page;
 }
 
@@ -106,6 +134,7 @@ export function buildClientSessionEventPage(
 function buildForwardClientSessionEventPage(
   options: BuildClientSessionEventPageOptions & { limit: number },
 ): ClientSessionEventPage {
+  const parsedCursor = parseAfterCursor(options.cursor);
   const rawEvents = options.loadEntries(options.limit + 1, options.cursor);
   const events = filterSessionTimelineEntriesForClient(rawEvents, options);
   const selected = selectNewestClientEvents(
@@ -118,11 +147,32 @@ function buildForwardClientSessionEventPage(
   const hasMore =
     rawEvents.length > options.limit || selected.omitted;
   const pageEvents = selected.events;
+  const lastRawTimestamp = rawEvents.at(-1)?.message.timestamp ?? "";
+  const nextAfter = lastRawTimestamp || parsedCursor?.timestamp || options.cursor || "";
+  let nextAfterCursor = "";
+  if (lastRawTimestamp) {
+    const trailingSameMs = countTrailingSameTimestampEntries(rawEvents);
+    const lastMs = Date.parse(lastRawTimestamp);
+    const totalSameMs =
+      parsedCursor
+      && parsedCursor.sameMsOffset !== undefined
+      && Number.isFinite(lastMs)
+      && parsedCursor.timestampMs === lastMs
+        ? parsedCursor.sameMsOffset + trailingSameMs
+        : trailingSameMs;
+    nextAfterCursor = formatAfterCursor(lastRawTimestamp, totalSameMs);
+  } else if (parsedCursor && parsedCursor.sameMsOffset !== undefined) {
+    nextAfterCursor = formatAfterCursor(
+      parsedCursor.timestamp,
+      parsedCursor.sameMsOffset,
+    );
+  }
   return {
     events: pageEvents,
     hasMore,
     nextBefore: pageEvents[0]?.message.timestamp ?? "",
-    nextAfter: rawEvents.at(-1)?.message.timestamp ?? options.cursor ?? "",
+    nextAfter,
+    ...(nextAfterCursor ? { nextAfterCursor } : {}),
   };
 }
 
@@ -147,6 +197,30 @@ function buildBackwardClientSessionEventPage(
   let rawEvents: SessionTimelineEntry[] = [];
   let mayHaveMoreRawEvents = false;
 
+  const buildResult = (
+    visibleEvents: SessionTimelineEntry[],
+    hasMoreRaw: boolean,
+  ): ClientSessionEventPage => {
+    const base = buildBackwardPageFromVisibleEvents(
+      visibleEvents,
+      options.limit,
+      hasMoreRaw,
+      rawEvents[0]?.message.timestamp ?? "",
+      options.maxClientPageBytes ?? DEFAULT_MAX_CLIENT_PAGE_BYTES,
+    );
+    if (options.direction === "latest") {
+      const lastRawTimestamp = rawEvents.at(-1)?.message.timestamp ?? "";
+      return {
+        ...base,
+        nextAfterCursor: formatAfterCursor(
+          lastRawTimestamp,
+          countTrailingSameTimestampEntries(rawEvents),
+        ),
+      };
+    }
+    return base;
+  };
+
   while (scannedRawEvents < maxRawEntriesToScan) {
     const remainingScanBudget = maxRawEntriesToScan - scannedRawEvents;
     const batchLimit = Math.min(rawScanBatchSize, remainingScanBudget);
@@ -163,34 +237,16 @@ function buildBackwardClientSessionEventPage(
       options,
     );
     if (visibleEvents.length >= targetVisibleEvents) {
-      return buildBackwardPageFromVisibleEvents(
-        visibleEvents,
-        options.limit,
-        false,
-        rawEvents[0]?.message.timestamp ?? "",
-        options.maxClientPageBytes ?? DEFAULT_MAX_CLIENT_PAGE_BYTES,
-      );
+      return buildResult(visibleEvents, false);
     }
 
     if (batch.length < batchLimit) {
-      return buildBackwardPageFromVisibleEvents(
-        visibleEvents,
-        options.limit,
-        false,
-        rawEvents[0]?.message.timestamp ?? "",
-        options.maxClientPageBytes ?? DEFAULT_MAX_CLIENT_PAGE_BYTES,
-      );
+      return buildResult(visibleEvents, false);
     }
 
     const nextCursor = batch[0]?.message.timestamp;
     if (!nextCursor || nextCursor === cursor) {
-      return buildBackwardPageFromVisibleEvents(
-        visibleEvents,
-        options.limit,
-        false,
-        rawEvents[0]?.message.timestamp ?? "",
-        options.maxClientPageBytes ?? DEFAULT_MAX_CLIENT_PAGE_BYTES,
-      );
+      return buildResult(visibleEvents, false);
     }
     cursor = nextCursor;
     mayHaveMoreRawEvents = scannedRawEvents >= maxRawEntriesToScan;
@@ -200,13 +256,7 @@ function buildBackwardClientSessionEventPage(
     rawEvents,
     options,
   );
-  return buildBackwardPageFromVisibleEvents(
-    visibleEvents,
-    options.limit,
-    mayHaveMoreRawEvents,
-    rawEvents[0]?.message.timestamp ?? "",
-    options.maxClientPageBytes ?? DEFAULT_MAX_CLIENT_PAGE_BYTES,
-  );
+  return buildResult(visibleEvents, mayHaveMoreRawEvents);
 }
 
 function buildBackwardPageFromVisibleEvents(

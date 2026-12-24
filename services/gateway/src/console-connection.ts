@@ -150,6 +150,7 @@ export async function buildConsoleConnectionSnapshot(
     qr: {
       gatewayConnectUri,
       gatewayConnectSvg: await renderQrSvg(gatewayConnectUri, {
+        errorCorrectionLevel: "L",
         margin: 4,
         // 固定整数模块比例，避免浏览器把二维码栅格压到非整数像素后降低跨屏识别率。
         scale: 6,
@@ -320,19 +321,25 @@ function buildGatewayLoginUri(input: {
 
 async function renderQrSvg(
   value: string,
-  options: { margin?: number; width?: number; scale?: number } = {},
+  options: {
+    margin?: number;
+    width?: number;
+    scale?: number;
+    errorCorrectionLevel?: "L" | "M" | "Q" | "H";
+  } = {},
 ): Promise<string> {
   const margin = options.margin ?? 1;
+  const errorCorrectionLevel = options.errorCorrectionLevel ?? "M";
   const width = options.scale
     // qrcode 的 SVG 渲染器会忽略 scale，需先按真实模块数计算整数像素宽度。
     ? (
-      QRCode.create(value, { errorCorrectionLevel: "M" }).modules.size +
+      QRCode.create(value, { errorCorrectionLevel }).modules.size +
       margin * 2
     ) * options.scale
     : options.width ?? 240;
   return QRCode.toString(value, {
     type: "svg",
-    errorCorrectionLevel: "M",
+    errorCorrectionLevel,
     margin,
     width,
   });

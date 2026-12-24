@@ -1,0 +1,9 @@
+name: rcodex_workspace
+publish_to: none
+environment:
+  sdk: ^3.12.0
+workspace:
+  - apps/mobile
+  - packages/rcodex_protocol
+  - packages/rcodex_core
+  - packages/rcodex_ui_kit

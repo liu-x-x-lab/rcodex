@@ -7,12 +7,13 @@ import {
   parseIncludeRaw,
   shouldDropServerMessageForClient,
 } from "./event-payload-filter.js";
-import { AntigravityAcpOutput } from "./antigravity-acp-output.js";
+import { AcpOutputProjector } from "./acp/acp-output-projector.js";
+import { ANTIGRAVITY_ACP_PROFILE } from "./acp/profiles/antigravity-profile.js";
 import type { ServerMessage, SessionOutputPayload } from "./protocol.js";
 
 function antigravityProjection() {
   const messages: Array<Extract<ServerMessage, { type: "session-output" }>> = [];
-  const output = new AntigravityAcpOutput("turn-1", ({ eventType, chunk, jsonPayload }) => {
+  const output = new AcpOutputProjector(ANTIGRAVITY_ACP_PROFILE, "turn-1", ({ eventType, chunk, jsonPayload }) => {
     messages.push({ type: "session-output", sessionId: "session-1", timestamp: "2026-11-21T00:00:00Z",
       payload: { sessionId: "session-1", stream: "event", eventType, chunk, jsonPayload } });
   });

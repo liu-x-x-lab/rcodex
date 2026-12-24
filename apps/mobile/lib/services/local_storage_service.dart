@@ -2,27 +2,22 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import '../di/service_registry.dart';
 import '../models/auth_config.dart';
+import '../models/last_active_main_target.dart';
 import '../models/remote_session.dart';
 import '../models/runtime_model_catalog.dart';
 import '../models/session_edge_switcher.dart';
 import '../models/session_type.dart';
 import 'gateway_endpoint.dart';
 import 'widget_refresh_service.dart';
+import 'storage/local_storage_models.dart';
+export 'storage/local_storage_models.dart';
+part 'storage/local_session_cache.dart';
 
-class CachedSessionListSnapshot {
-  const CachedSessionListSnapshot({
-    required this.sessions,
-    this.selectedSessionId,
-    this.lastInteractionAt,
-  });
-
-  final List<RemoteSessionModel> sessions;
-  final String? selectedSessionId;
-  final DateTime? lastInteractionAt;
-}
-
-class LocalStorageService {
+class LocalStorageService with _LocalSessionCache {
+  LocalStorageService({this.widgetRefresh});
+  final WidgetRefreshService? widgetRefresh;
   static const _baseUrlKey = 'gateway_base_url';
   static const _lanBaseUrlKey = 'gateway_lan_base_url';
   static const _connectionModeKey = 'gateway_connection_mode';
@@ -39,8 +34,6 @@ class LocalStorageService {
   static const _hiddenDefaultSessionQuickPromptsKey =
       'hidden_default_session_quick_prompts_v1';
   static const _clientInstanceIdKey = 'rcodex_client_instance_id_v1';
-  static const _sessionListCachePrefix = 'session_list_cache_v1';
-  static const _runtimeModelCatalogCachePrefix = 'runtime_model_catalog_v1';
   static const _sessionEdgePlacementKey = 'session_edge_placement_v1';
   static const _lastSessionTypeKey = 'session_create_type_v1';
   static const _sessionProviderPreferencePrefix =
@@ -137,7 +130,7 @@ class LocalStorageService {
     );
     await preferences.setString(_widgetUsernameKey, config.username);
     await preferences.setString(_widgetTokenKey, config.token);
-    await WidgetRefreshService.instance.refreshNow();
+    await (widgetRefresh ?? ServiceRegistry.widgetRefresh).refreshNow();
   }
 
   Future<void> clearAuthConfig() async {
@@ -152,7 +145,7 @@ class LocalStorageService {
     await preferences.remove(_widgetConnectionModeKey);
     await preferences.remove(_widgetUsernameKey);
     await preferences.remove(_widgetTokenKey);
-    await WidgetRefreshService.instance.refreshNow();
+    await (widgetRefresh ?? ServiceRegistry.widgetRefresh).refreshNow();
   }
 
   Future<List<String>> loadExpandedWorkspacePaths() async {
@@ -326,120 +319,6 @@ class LocalStorageService {
     return normalized;
   }
 
-  Future<CachedSessionListSnapshot?> loadCachedSessionList(
-    AuthConfig config, {
-    String? namespaceId,
-  }) async {
-    final preferences = await SharedPreferences.getInstance();
-    final key = _sessionListCacheKey(config, namespaceId: namespaceId);
-    final raw = preferences.getString(key);
-    if (raw == null || raw.trim().isEmpty) {
-      return null;
-    }
-
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        await preferences.remove(key);
-        return null;
-      }
-
-      final json = decoded.cast<String, dynamic>();
-      final sessions = ((json['sessions'] as List?) ?? const [])
-          .whereType<Map>()
-          .map(
-            (item) => RemoteSessionModel.fromJson(item.cast<String, dynamic>()),
-          )
-          .where((session) => session.id.trim().isNotEmpty)
-          .toList();
-      final selectedSessionId = json['selectedSessionId']?.toString();
-      final lastInteractionAt = DateTime.tryParse(
-        json['lastInteractionAt']?.toString() ?? '',
-      );
-      if (sessions.isEmpty) {
-        return null;
-      }
-
-      return CachedSessionListSnapshot(
-        sessions: sessions,
-        selectedSessionId:
-            selectedSessionId == null || selectedSessionId.trim().isEmpty
-            ? null
-            : selectedSessionId.trim(),
-        lastInteractionAt: lastInteractionAt,
-      );
-    } catch (_) {
-      await preferences.remove(key);
-      return null;
-    }
-  }
-
-  Future<void> saveCachedSessionList(
-    AuthConfig config, {
-    String? namespaceId,
-    required List<RemoteSessionModel> sessions,
-    required String? selectedSessionId,
-    required DateTime lastInteractionAt,
-  }) async {
-    final visibleSessions = sessions
-        .where((session) => session.id.trim().isNotEmpty)
-        .take(80)
-        .toList();
-    final preferences = await SharedPreferences.getInstance();
-    final key = _sessionListCacheKey(config, namespaceId: namespaceId);
-    if (visibleSessions.isEmpty) {
-      await preferences.remove(key);
-      return;
-    }
-
-    await preferences.setString(
-      key,
-      jsonEncode({
-        'selectedSessionId': selectedSessionId,
-        'lastInteractionAt': lastInteractionAt.toIso8601String(),
-        'sessions': visibleSessions.map((session) => session.toJson()).toList(),
-      }),
-    );
-  }
-
-  Future<RuntimeModelCatalogModel?> loadCachedRuntimeModelCatalog(
-    AuthConfig config,
-  ) async {
-    final preferences = await SharedPreferences.getInstance();
-    final key = _runtimeModelCatalogCacheKey(config);
-    final raw = preferences.getString(key);
-    if (raw == null || raw.isEmpty) {
-      return null;
-    }
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        await preferences.remove(key);
-        return null;
-      }
-      final catalog = RuntimeModelCatalogModel.fromJson(
-        decoded.cast<String, dynamic>(),
-      );
-      return catalog.providers.isEmpty ? null : catalog;
-    } catch (_) {
-      await preferences.remove(key);
-      return null;
-    }
-  }
-
-  Future<void> saveCachedRuntimeModelCatalog(
-    AuthConfig config,
-    RuntimeModelCatalogModel catalog,
-  ) async {
-    final preferences = await SharedPreferences.getInstance();
-    final key = _runtimeModelCatalogCacheKey(config);
-    if (catalog.providers.isEmpty) {
-      await preferences.remove(key);
-      return;
-    }
-    await preferences.setString(key, jsonEncode(catalog.toJson()));
-  }
-
   List<String> _normalizeStringList(List<String> values) {
     final normalized = <String>[];
     for (final value in values) {
@@ -450,22 +329,6 @@ class LocalStorageService {
       normalized.add(item);
     }
     return normalized;
-  }
-
-  String _sessionListCacheKey(AuthConfig config, {String? namespaceId}) {
-    // 同一台手机可能切换多个 Gateway 或账号，会话缓存必须按连接身份隔离。
-    final normalizedNamespaceId = namespaceId?.trim();
-    final identity =
-        normalizedNamespaceId == null || normalizedNamespaceId.isEmpty
-        ? '${GatewayEndpoint.normalizeBaseUrl(config.baseUrl)}|${config.username}'
-        : 'namespace:$normalizedNamespaceId';
-    return '$_sessionListCachePrefix:${base64Url.encode(utf8.encode(identity))}';
-  }
-
-  String _runtimeModelCatalogCacheKey(AuthConfig config) {
-    final identity =
-        '${GatewayEndpoint.normalizeBaseUrl(config.baseUrl)}|${config.username}';
-    return '$_runtimeModelCatalogCachePrefix:${base64Url.encode(utf8.encode(identity))}';
   }
 
   String _sessionProviderPreferenceKey(String namespaceId, AuthConfig config) {

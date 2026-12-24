@@ -1,3 +1,4 @@
+import '../theme/app_density_tokens.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_settings_style.dart';
@@ -24,7 +25,9 @@ class SettingsScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Theme(
-    data: AppSettingsStyle.theme(Theme.of(context), context.appThemeTokens),
+    data: context.appDensityTokens.apply(
+      AppSettingsStyle.theme(Theme.of(context), context.appThemeTokens),
+    ),
     child: AppFloatingScaffold(
       appBar: appBar,
       body: body,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import test from "node:test";
 import { matchSessionChildRoute } from "./session-child-route.js";
+import { parseApprovalResolveDecision } from "./routes/gateway-http-utils.js";
 
 test("会话子路由匹配时忽略查询参数", () => {
   assert.deepEqual(
@@ -67,17 +68,19 @@ test("会话子路由匹配时忽略查询参数", () => {
 });
 
 test("会话洞察只接入统一历史写入并参与删除和退出 flush", async () => {
-  const source = await fs.readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const storesSource = await fs.readFile(new URL("./bootstrap/gateway-stores-bootstrap.ts", import.meta.url), "utf8");
+  const controlSource = await fs.readFile(new URL("./routes/session-control-routes.ts", import.meta.url), "utf8");
+  const indexSource = await fs.readFile(new URL("./index.ts", import.meta.url), "utf8");
   assert.match(
-    source,
+    storesSource,
     /persistence\.appendSessionHistory\(sessionId, entry\);\s*sessionInsightService\.record\(sessionId, entry\);/,
   );
-  assert.match(source, /await sessionInsightService\.delete\(sessionId\)/);
-  assert.match(source, /sessionInsightService\.flush\(\)/);
+  assert.match(controlSource, /await deps\.sessionInsightService\.delete\(sessionId\)/);
+  assert.match(indexSource, /sessionInsightService\.flush\(\)/);
 });
 
 test("文件链接解析路由先于通用文件路由处理", async () => {
-  const source = await fs.readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const source = await fs.readFile(new URL("./routes/session-content-routes.ts", import.meta.url), "utf8");
   const resolveRouteIndex = source.indexOf("sessionFileResolveRoute");
   const contentRouteIndex = source.indexOf("sessionFileContentRoute");
   assert.ok(resolveRouteIndex >= 0, "应接入 /files/resolve 路由");
@@ -86,14 +89,16 @@ test("文件链接解析路由先于通用文件路由处理", async () => {
 });
 
 test("日常助手附件和删除使用隐藏目录边界", async () => {
-  const source = await fs.readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const actionSource = await fs.readFile(new URL("./routes/session-action-routes.ts", import.meta.url), "utf8");
+  const controlSource = await fs.readFile(new URL("./routes/session-control-routes.ts", import.meta.url), "utf8");
+  const helperSource = await fs.readFile(new URL("./routes/session-attachment-helpers.ts", import.meta.url), "utf8");
   assert.match(
-    source,
+    actionSource,
     /sessionTypeOf\(session\) !== "assistant"[\s\S]*isPathWithinAllowedRoots/,
   );
-  assert.match(source, /validateWorkspaceFileReferencesForSession/);
-  assert.match(source, /scheduleAssistantWorkspaceCleanup\(sessionId\)/);
-  assert.match(source, /MAX_ASSISTANT_CLEANUPS = 2/);
+  assert.match(actionSource, /validateWorkspaceFileReferencesForSession/);
+  assert.match(controlSource, /scheduleAssistantWorkspaceCleanup\(sessionId\)/);
+  assert.match(helperSource, /MAX_ASSISTANT_CLEANUPS = 2/);
 });
 
 test("会话子路由不会吞掉更深层路径", () => {
@@ -104,4 +109,12 @@ test("会话子路由不会吞掉更深层路径", () => {
     ),
     undefined,
   );
+});
+
+test("parseApprovalResolveDecision 支持标准值并兼容 approved_for_session", () => {
+  assert.equal(parseApprovalResolveDecision("approved"), "approved");
+  assert.equal(parseApprovalResolveDecision("rejected"), "rejected");
+  assert.equal(parseApprovalResolveDecision("always"), "always");
+  assert.equal(parseApprovalResolveDecision("approved_for_session"), "always");
+  assert.equal(parseApprovalResolveDecision("invalid"), undefined);
 });

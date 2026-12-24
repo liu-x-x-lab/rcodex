@@ -1,10 +1,10 @@
+import '../theme/app_density_tokens.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_floating_style.dart';
 import '../theme/app_layout_tokens.dart';
 import '../theme/app_system_ui.dart';
 import '../theme/app_theme_tokens.dart';
-import 'app_floating_surface.dart';
 
 /// 页面只提供原有标题与操作；返回仍走 maybePop，保留未保存表单的拦截。
 class AppFloatingAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -38,76 +38,100 @@ class AppFloatingAppBar extends StatelessWidget implements PreferredSizeWidget {
             : null);
     final buttonTheme = IconButtonThemeData(
       style: IconButton.styleFrom(
-        minimumSize: const Size.square(AppFloatingStyle.controlHeight),
-        maximumSize: const Size.square(AppFloatingStyle.controlHeight),
+        minimumSize: Size.square(context.appDensityTokens.controlHeight),
+        maximumSize: Size.square(context.appDensityTokens.controlHeight),
         padding: EdgeInsets.zero,
         visualDensity: VisualDensity.standard,
       ),
     );
     return AppBar(
       automaticallyImplyLeading: false,
-      toolbarHeight: AppFloatingStyle.toolbarHeight,
+      toolbarHeight: context.appDensityTokens.floatingToolbarHeight,
       centerTitle: false,
-      backgroundColor: Colors.transparent,
+      backgroundColor: tokens.pageBackground,
       surfaceTintColor: Colors.transparent,
       shadowColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       foregroundColor: tokens.textPrimary,
       systemOverlayStyle: AppSystemUi.overlayStyleFor(tokens),
-      flexibleSpace: const SizedBox.expand(
-        child: AppFloatingEdgeFade(key: ValueKey('app-floating-app-bar-fade')),
+      flexibleSpace: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: -10,
+            height: 10,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const ValueKey('app-floating-app-bar-fade'),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      tokens.pageBackground,
+                      tokens.pageBackground.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-      leadingWidth: effectiveLeading == null ? 0 : 68,
+      leadingWidth: effectiveLeading == null ? 0 : 56,
       leading: effectiveLeading == null
           ? null
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-              child: AppFloatingSurface(
-                circular: true,
-                child: IconButtonTheme(
-                  data: buttonTheme,
-                  child: effectiveLeading,
-                ),
+          : Center(
+              child: IconButtonTheme(
+                data: buttonTheme,
+                child: effectiveLeading,
               ),
             ),
       titleSpacing: effectiveLeading == null
           ? AppFloatingStyle.navigationInset
           : 0,
-      title: Align(
-        alignment: Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 220),
-          child: AppFloatingSurface(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Align(
-                widthFactor: 1,
-                child: DefaultTextStyle.merge(
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: tokens.textPrimary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  child: title,
-                ),
-              ),
-            ),
-          ),
+      title: DefaultTextStyle.merge(
+        style: TextStyle(
+          fontSize: 16.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.2,
+          color: tokens.textPrimary,
         ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        child: title,
       ),
       actions: actions.isEmpty
           ? null
           : [
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
-                child: AppFloatingSurface(
-                  child: IconButtonTheme(
-                    data: buttonTheme,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: actions,
+                padding: const EdgeInsetsDirectional.only(start: 4, end: 12),
+                child: IconButtonTheme(
+                  data: buttonTheme,
+                  child: FilledButtonTheme(
+                    data: FilledButtonThemeData(
+                      style: FilledButton.styleFrom(
+                        minimumSize: Size(
+                          44,
+                          context.appDensityTokens.actionButtonVisualHeight,
+                        ),
+                        fixedSize: Size.fromHeight(
+                          context.appDensityTokens.actionButtonVisualHeight,
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        shape: const StadiumBorder(),
+                        tapTargetSize: MaterialTapTargetSize.padded,
+                      ),
+                    ),
+                    child: MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.15,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: actions,
+                      ),
                     ),
                   ),
                 ),

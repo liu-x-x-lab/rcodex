@@ -231,3 +231,13 @@ test("纯路径解析在 Windows 工作区下处理盘符、反斜杠和行号",
     { relativePath: "src/app.ts", line: 18, column: 4 },
   ]);
 });
+
+test("Windows 文件链接和普通路径可解析行列范围起点", () => {
+  for (const href of ["file:///d:/WORK/src/CraftFormModel.kt#L10C2-L20C8", "D:/work/src/CraftFormModel.kt#L10-L20",
+    "d:\\work\\src\\CraftFormModel.kt:10-20", "file:///D:/work/src/CraftFormModel.kt:10-20"]) {
+    const parsed = parseSessionFileLinkHref({ workspacePath: "D:\\Work", href, pathStyle: "win32" }).at(-1)!;
+    assert.equal(parsed.relativePath, "src/CraftFormModel.kt", href);
+    assert.equal(parsed.line, 10);
+    assert.equal(parsed.column, href.includes("C2") ? 2 : undefined);
+  }
+});

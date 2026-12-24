@@ -326,6 +326,8 @@ export interface CodexThreadOptions {
   lastTurnId?: string;
   /** Gateway 内部路由字段，不发送给 Codex 协议。 */
   providerConfigId?: string;
+  /** Gateway 内部官方 Codex 多账号槽位路由字段，不发送给 Codex 协议。 */
+  codexAccountId?: string;
   cwd?: string;
   approvalPolicy?: CodexApprovalPolicy;
   approvalsReviewer?: CodexApprovalsReviewer;
@@ -559,6 +561,7 @@ export class CodexAppServerClient {
   private readonly eventEmitter = new EventEmitter();
   private readonly pendingRequests = new Map<string, PendingRequest>();
   private process?: ChildProcess;
+  private processStartedAt?: number;
   private socket?: WebSocket;
   private initializedSocket?: WebSocket;
   private startTask?: Promise<void>;
@@ -867,6 +870,7 @@ export class CodexAppServerClient {
       model: options?.model,
       modelProvider: options?.modelProvider,
       ...(options?.providerConfigId ? { providerConfigId: options.providerConfigId } : {}),
+      ...(options?.codexAccountId ? { codexAccountId: options.codexAccountId } : {}),
       serviceTier: toCodexServiceTier(options?.serviceTier),
     }, requestOptions);
     return normalizeThreadResponse(response);
@@ -894,6 +898,7 @@ export class CodexAppServerClient {
       model: options?.model,
       modelProvider: options?.modelProvider,
       ...(options?.providerConfigId ? { providerConfigId: options.providerConfigId } : {}),
+      ...(options?.codexAccountId ? { codexAccountId: options.codexAccountId } : {}),
       serviceTier: toCodexServiceTier(options?.serviceTier),
     }, requestOptions);
 
@@ -922,6 +927,7 @@ export class CodexAppServerClient {
       model: options?.model,
       modelProvider: options?.modelProvider,
       ...(options?.providerConfigId ? { providerConfigId: options.providerConfigId } : {}),
+      ...(options?.codexAccountId ? { codexAccountId: options.codexAccountId } : {}),
       serviceTier: toCodexServiceTier(options?.serviceTier),
       ephemeral: false,
     }, requestOptions);
@@ -1055,21 +1061,35 @@ export class CodexAppServerClient {
     await this.request("mcpServer/refresh", {});
   }
 
-  async readAccount(): Promise<CodexAccountReadResponse> {
+  async readAccount(
+    options?: { providerConfigId?: string; codexAccountId?: string; refreshToken?: boolean },
+  ): Promise<CodexAccountReadResponse> {
     return await this.request<CodexAccountReadResponse>("account/read", {
-      refreshToken: false,
+      refreshToken: options?.refreshToken === true,
+      ...(options?.providerConfigId ? { providerConfigId: options.providerConfigId } : {}),
+      ...(options?.codexAccountId ? { codexAccountId: options.codexAccountId } : {}),
     });
   }
 
-  async readAccountRateLimits(): Promise<CodexAccountRateLimitsResponse> {
+  async readAccountRateLimits(
+    options?: { providerConfigId?: string; codexAccountId?: string },
+  ): Promise<CodexAccountRateLimitsResponse> {
     return await this.request<CodexAccountRateLimitsResponse>(
       "account/rateLimits/read",
-      {},
+      {
+        ...(options?.providerConfigId ? { providerConfigId: options.providerConfigId } : {}),
+        ...(options?.codexAccountId ? { codexAccountId: options.codexAccountId } : {}),
+      },
     );
   }
 
-  async readAccountUsage(): Promise<CodexAccountUsageResponse> {
-    return await this.request<CodexAccountUsageResponse>("account/usage/read", {});
+  async readAccountUsage(
+    options?: { providerConfigId?: string; codexAccountId?: string },
+  ): Promise<CodexAccountUsageResponse> {
+    return await this.request<CodexAccountUsageResponse>("account/usage/read", {
+      ...(options?.providerConfigId ? { providerConfigId: options.providerConfigId } : {}),
+      ...(options?.codexAccountId ? { codexAccountId: options.codexAccountId } : {}),
+    });
   }
 
   async startMcpOauth(name: string): Promise<string> {
@@ -1201,6 +1221,7 @@ export class CodexAppServerClient {
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
+    this.processStartedAt = Date.now();
     const appServerProcess = this.process;
 
     this.appServerStdout.length = 0;
@@ -1446,6 +1467,14 @@ export class CodexAppServerClient {
       }
     });
 
+  }
+
+  get ownedProcessStartedAt() {
+    return this.ownedProcessId ? this.processStartedAt : undefined;
+  }
+
+  get ownedProcessId() {
+    return this.process?.exitCode === null && !this.process.signalCode ? this.process.pid : undefined;
   }
 
   getRequestDiagnostics() {

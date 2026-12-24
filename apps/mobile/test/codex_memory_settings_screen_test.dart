@@ -15,7 +15,7 @@ void main() {
       find.byKey(const ValueKey('memory-enabled-switch')),
     );
     expect(enabledSwitch.value, false);
-    expect(find.text('记忆仅用于此 Provider，不会同步到其他配置。'), findsOneWidget);
+    expect(find.text('记忆仅用于此 Provider，不会同步到其他配置。'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('memory-enabled-switch')));
     await tester.pumpAndSettle();

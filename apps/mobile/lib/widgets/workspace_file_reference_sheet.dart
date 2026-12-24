@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../features/workspace/state/document_access.dart';
 import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../models/auth_config.dart';
 import '../models/directory_entry.dart';
 import '../models/workspace_file_reference.dart';
-import '../services/gateway_api.dart';
 import 'workspace_file_reference_views.dart';
 
 class WorkspaceFileReferenceSheet extends StatefulWidget {
@@ -238,7 +239,7 @@ class _WorkspaceFileReferenceSheetState
                   );
                   final done = TextButton(
                     onPressed: () => Navigator.of(context).pop(_selected),
-                    child: Text(AppText.doneCount(_selected.length)),
+                    child: Text(SessionText.doneCount(_selected.length)),
                   );
                   // 大字号下将操作放到下一行，避免标题被按钮挤成逐字换行。
                   if (constraints.maxWidth <

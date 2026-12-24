@@ -24,6 +24,14 @@ class ScheduledTask {
   String get mode => _data['executionMode']?.toString() ?? 'assistant';
   String? get nextRunAt => _data['nextRunAt'] as String?;
   String? get lastRunStatus => _data['lastRunStatus'] as String?;
+  String? get targetBotName => _data['targetBotName'] as String?;
+  String? get targetGroupName => _data['targetGroupName'] as String?;
+  bool get isRunning {
+    final activeRun = _data['activeRun'];
+    if (activeRun is! Map) return false;
+    final status = activeRun['status']?.toString() ?? '';
+    return status == 'running' || status == 'queued' || status == 'waiting_session';
+  }
   Map<String, dynamic> get trigger => scheduleMap(_data['trigger']);
 
   /// 完整复制输入，只剔除服务端元数据。编辑部分字段不能重置高级设置。
@@ -41,6 +49,7 @@ class ScheduledTask {
       'createdBy',
       'createdAt',
       'updatedAt',
+      'activeRun',
     ]) {
       copy.remove(key);
     }

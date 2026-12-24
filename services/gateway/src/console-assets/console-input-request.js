@@ -177,11 +177,11 @@ export function createInputRequestController({ documentRef = globalThis.document
     }
     const error = node("p", "question-error");
     error.setAttribute("role", "alert"); error.hidden = true;
+    const actions = node("div", "question-actions");
     const button = node("button", "question-submit", t("提交回答"));
     button.type = "submit";
-    form.append(fieldset, error, button);
     if (card.request.transport === "claude-tool" || card.request.transport === "acp-elicitation") {
-      const cancel = node("button", "question-submit", t("取消提问"));
+      const cancel = node("button", "question-submit question-cancel", t("取消提问"));
       cancel.type = "button";
       cancel.addEventListener("click", async () => {
         if (card.busy || card.request.status !== "pending") return;
@@ -194,8 +194,10 @@ export function createInputRequestController({ documentRef = globalThis.document
         finally { card.busy = false; update(card); }
       });
       card.cancelButton = cancel;
-      form.append(cancel);
+      actions.append(cancel);
     }
+    actions.append(button);
+    form.append(fieldset, error, actions);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (card.busy || button.disabled) return;
@@ -210,7 +212,7 @@ export function createInputRequestController({ documentRef = globalThis.document
         error.hidden = false;
       } finally { card.busy = false; update(card); }
     });
-    card.form = form; card.fieldset = fieldset; card.button = button; card.error = error; card.controls = controls;
+    card.form = form; card.fieldset = fieldset; card.actions = actions; card.button = button; card.error = error; card.controls = controls;
     card.element.append(form);
     update(card);
   }
@@ -228,8 +230,18 @@ export function createInputRequestController({ documentRef = globalThis.document
     const session = getSession?.(card.request.sessionId);
     const followUp = status === "expired" && card.request.transport === "async-message";
     const allowed = status === "pending" || followUp && !ACTIVE_STATUSES.has(session?.status);
+    const isTerminal = status === "submitted" || status === "cancelled" || (status === "expired" && !followUp);
+    if (card.summary) {
+      card.summary.textContent = card.request.questions?.[0]?.question || card.request.summary || "";
+    }
     card.status.textContent = t({ pending: "待回答", sending: "正在确认发送", uncertain: "发送结果待确认",
       submitted: "已回答", expired: "本轮已结束", cancelled: "已关闭" }[status] || "问题");
+    // 状态首次进入终态（已回答/已关闭/已结束）时自动收起，避免继续占据底部空间；后续允许用户手动展开回看。
+    if (card.lastStatus !== status) {
+      if (isTerminal) card.element.open = false;
+      else if (status === "pending") card.element.open = true;
+      card.lastStatus = status;
+    }
     if (["submitted", "cancelled"].includes(status) && drafts.delete(card.key)) persist();
     if (!card.form) return;
     if (status === "cancelled") {
@@ -248,6 +260,9 @@ export function createInputRequestController({ documentRef = globalThis.document
       card.cancelButton.disabled = card.busy;
     }
     card.button.hidden = ["submitted", "cancelled"].includes(status) || status === "expired" && !followUp;
+    if (card.actions) {
+      card.actions.hidden = card.button.hidden && (!card.cancelButton || card.cancelButton.hidden);
+    }
     card.button.textContent = t(card.busy ? "发送中…" : followUp ? "继续回答" : "提交回答");
     if (status === "submitted") {
       if (drafts.delete(card.key)) persist();
@@ -283,9 +298,13 @@ export function createInputRequestController({ documentRef = globalThis.document
         const heading = node("summary", "question-heading");
         const status = node("span", "question-status");
         const title = node("strong", "", t("问题") + (request.questions?.length > 1 ? " · " + request.questions.length : ""));
-        heading.append(title, status);
+        const summary = node("span", "question-summary", request.questions?.[0]?.question || request.summary || "");
+        heading.append(title, summary, status);
         element.append(heading);
-        card = { key, element, status, title, request, locale: t("自己填写"), draft: structuredClone(draftFor(request)), busy: false };
+        card = {
+          key, element, status, title, summary, request, lastStatus: request.status,
+          locale: t("自己填写"), draft: structuredClone(draftFor(request)), busy: false,
+        };
         cards.set(key, card);
         element.addEventListener("toggle", () => { if (element.open) buildFields(card); });
         if (element.open) buildFields(card);

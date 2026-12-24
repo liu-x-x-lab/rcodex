@@ -1,4 +1,9 @@
-import type { RemoteSession } from "./session.js";
+import {
+  isInternalManagedSession,
+  isUserArchivedSession,
+  isVisibleUserSession,
+  type RemoteSession,
+} from "./session.js";
 
 export const DEFAULT_SESSION_LIST_LIMIT = 50;
 export const MAX_SESSION_LIST_LIMIT = 200;
@@ -227,12 +232,16 @@ function matchesVisibility(
   session: RemoteSession,
   visibility: SessionListVisibility,
 ): boolean {
+  // 系统内部托管会话（BOT 群 / 小助手 / 主动巡检 / 定时任务）永不进入侧栏，包括“已归档”与“全部”。
+  if (isInternalManagedSession(session)) {
+    return false;
+  }
   if (visibility === "all") {
     return true;
   }
-  const hidden = typeof session.hiddenAt === "string"
-    && session.hiddenAt.trim().length > 0;
-  return visibility === "hidden" ? hidden : !hidden;
+  return visibility === "hidden"
+    ? isUserArchivedSession(session)
+    : isVisibleUserSession(session);
 }
 
 function sessionSortKey(session: RemoteSession): SessionListSortKey {

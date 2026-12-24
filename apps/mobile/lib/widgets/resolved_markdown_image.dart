@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../features/session_detail/state/preview_access.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
 import '../models/chat_image.dart';
 import '../models/session_file_link.dart';
-import '../services/gateway_api.dart';
-import '../services/session_image_source_resolver.dart';
+import 'botgroups/botgroup_file_actions.dart';
 import 'chat_image_preview.dart';
+import 'gateway_file_actions.dart';
 
 /// 将 Markdown 中的绝对路径交给 Gateway 校验，再复用会话图片代理展示。
 class ResolvedMarkdownImage extends StatefulWidget {
@@ -107,6 +108,105 @@ class _ResolvedMarkdownImageState extends State<ResolvedMarkdownImage> {
                   : const Icon(Icons.broken_image_outlined, size: 20),
             ),
           );
+        }
+        return _ResolutionPlaceholder(
+          displayLabel: widget.displayLabel,
+          loading: snapshot.connectionState == ConnectionState.waiting,
+          onRetry: _retry,
+        );
+      },
+    );
+  }
+}
+
+/// 将 TaskBot / BotGroup Markdown 中的本地路径图片交由对应解析接口校验后再渲染。
+class ResolvedScopedMarkdownImage extends StatefulWidget {
+  const ResolvedScopedMarkdownImage({
+    super.key,
+    required this.source,
+    required this.displayLabel,
+    required this.gatewayConfig,
+    this.botGroupId,
+    this.taskBotId,
+    this.namespaceId,
+    this.gatewayApi = const GatewayApi(),
+  });
+
+  final String source;
+  final String displayLabel;
+  final AuthConfig gatewayConfig;
+  final String? botGroupId;
+  final String? taskBotId;
+  final String? namespaceId;
+  final GatewayApi gatewayApi;
+
+  @override
+  State<ResolvedScopedMarkdownImage> createState() =>
+      _ResolvedScopedMarkdownImageState();
+}
+
+class _ResolvedScopedMarkdownImageState
+    extends State<ResolvedScopedMarkdownImage> {
+  late Future<ChatImageSourceModel> _sourceFuture = _resolve();
+
+  @override
+  void didUpdateWidget(covariant ResolvedScopedMarkdownImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source ||
+        oldWidget.botGroupId != widget.botGroupId ||
+        oldWidget.taskBotId != widget.taskBotId ||
+        oldWidget.gatewayConfig != widget.gatewayConfig) {
+      _sourceFuture = _resolve();
+    }
+  }
+
+  Future<ChatImageSourceModel> _resolve() async {
+    final groupId = widget.botGroupId?.trim() ?? '';
+    if (groupId.isNotEmpty) {
+      final file = await widget.gatewayApi.resolveBotGroupFileLink(
+        widget.gatewayConfig,
+        groupId: groupId,
+        href: widget.source,
+      );
+      if (!file.isImage) {
+        throw const FormatException('该文件不是支持的图片格式。');
+      }
+      return buildBotGroupFileImageSource(
+        config: widget.gatewayConfig,
+        groupId: groupId,
+        scope: file.scope,
+        entry: file.toFileEntry(),
+        namespaceId: widget.namespaceId,
+      );
+    }
+    final botId = widget.taskBotId?.trim() ?? '';
+    final file = await widget.gatewayApi.resolveTaskBotFileLink(
+      widget.gatewayConfig,
+      botId: botId,
+      href: widget.source,
+    );
+    if (!file.isImage) {
+      throw const FormatException('该文件不是支持的图片格式。');
+    }
+    return buildTaskBotFileImageSource(
+      config: widget.gatewayConfig,
+      botId: botId,
+      scope: file.scope,
+      entry: file.toFileEntry(),
+      namespaceId: widget.namespaceId,
+    );
+  }
+
+  void _retry() => setState(() => _sourceFuture = _resolve());
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<ChatImageSourceModel>(
+      future: _sourceFuture,
+      builder: (context, snapshot) {
+        final resolved = snapshot.data;
+        if (resolved != null) {
+          return ChatImagePreview(source: resolved);
         }
         return _ResolutionPlaceholder(
           displayLabel: widget.displayLabel,

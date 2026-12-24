@@ -134,3 +134,69 @@ test("时间线分页限制单页最多 200 个物化项", () => {
   assert.equal(requestedLimit, 201);
   assert.equal(page.limit, 200);
 });
+
+test("时间线支持 afterSequence 增量读取并拒绝与旧游标混用", () => {
+  const items = [
+    item(1),
+    { ...item(2), lastSequence: 5 },
+    item(6),
+  ];
+
+  // 服务端未新增时直接短路返回空列表，不触发存储读取。
+  const unchanged = buildSessionTimelinePage({
+    sessionId: "session-1",
+    secret: "test-secret",
+    afterSequence: 6,
+    latestSequence: 6,
+    loadLatest: () => { throw new Error("不应读取最新页"); },
+    loadBefore: () => { throw new Error("不应读取历史页"); },
+    loadAfter: () => { throw new Error("不应读取增量页"); },
+  });
+  assert.deepEqual(unchanged.items, []);
+  assert.equal(unchanged.hasMore, false);
+  assert.equal(unchanged.snapshotSequence, 6);
+  assert.equal(unchanged.latestSequence, 6);
+
+  // 存在更新或新增项时返回 lastSequence > afterSequence 的项，并正确标记 hasMore。
+  const delta = buildSessionTimelinePage({
+    sessionId: "session-1",
+    secret: "test-secret",
+    limit: 1,
+    afterSequence: 3,
+    latestSequence: 6,
+    loadLatest: () => [],
+    loadBefore: () => [],
+    loadAfter: (afterSeq, limit) => {
+      assert.equal(afterSeq, 3);
+      const matched = items.filter((entry) => entry.lastSequence > afterSeq);
+      return { items: matched.slice(0, limit), hasMore: matched.length > limit };
+    },
+  });
+  assert.deepEqual(delta.items.map((entry) => entry.itemId), ["message-2"]);
+  assert.equal(delta.hasMore, true);
+  assert.equal(delta.latestSequence, 6);
+
+  assert.throws(
+    () => buildSessionTimelinePage({
+      sessionId: "session-1",
+      secret: "test-secret",
+      afterSequence: 2,
+      beforeSequence: 4,
+      latestSequence: 6,
+      loadLatest: () => [],
+      loadBefore: () => [],
+    }),
+    SessionTimelineCursorError,
+  );
+  assert.throws(
+    () => buildSessionTimelinePage({
+      sessionId: "session-1",
+      secret: "test-secret",
+      afterSequence: -1,
+      latestSequence: 6,
+      loadLatest: () => [],
+      loadBefore: () => [],
+    }),
+    SessionTimelineCursorError,
+  );
+});

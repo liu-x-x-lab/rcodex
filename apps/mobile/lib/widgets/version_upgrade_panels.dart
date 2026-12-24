@@ -1,27 +1,34 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
+import '../l10n/domains/usage_text.dart';
 import 'settings_ui.dart';
 
 class VersionActionPanel extends StatelessWidget {
   const VersionActionPanel({
     super.key,
-    this.packageLabel = 'APK',
+    this.showPackage = true,
+    this.packageLabel = '安装包',
     required this.onDownloadPackage,
     this.unavailableText,
     this.isPackageDownloading = false,
+    this.isPackageReadyToInstall = false,
     this.packageDownloadProgress,
+    this.packageDownloadSummary,
     required this.onOpenReleaseNotes,
     required this.onOpenGatewayUpgrade,
     this.openingReleaseNotes = false,
     this.openingGatewayUpgrade = false,
   });
 
+  final bool showPackage;
   final String packageLabel;
   final VoidCallback? onDownloadPackage;
   final String? unavailableText;
   final bool isPackageDownloading;
+  final bool isPackageReadyToInstall;
   final double? packageDownloadProgress;
+  final String? packageDownloadSummary;
   final VoidCallback? onOpenReleaseNotes;
   final VoidCallback? onOpenGatewayUpgrade;
   final bool openingReleaseNotes;
@@ -35,50 +42,65 @@ class VersionActionPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (onDownloadPackage == null)
-          _VersionDownloadUnavailableRow(
-            packageLabel: packageLabel,
-            text: unavailableText,
-          )
-        else ...[
-          FilledButton.icon(
-            onPressed: isPackageDownloading ? null : onDownloadPackage,
-            icon: isPackageDownloading
-                ? SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2.2),
-                  )
-                : const Icon(Icons.download_rounded),
-            label: Text(
-              isPackageDownloading
-                  ? AppText.packageDownloadProgress(
-                      packageLabel,
-                      progressPercent,
+        if (showPackage) ...[
+          if (onDownloadPackage == null && !isPackageReadyToInstall)
+            _VersionDownloadUnavailableRow(
+              packageLabel: packageLabel,
+              text: unavailableText,
+            )
+          else ...[
+            FilledButton.icon(
+              onPressed: isPackageDownloading ? null : onDownloadPackage,
+              icon: isPackageDownloading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
                     )
-                  : AppText.downloadPackage(packageLabel),
+                  : Icon(
+                      isPackageReadyToInstall
+                          ? Icons.install_mobile_rounded
+                          : Icons.download_rounded,
+                    ),
+              label: Text(
+                isPackageDownloading
+                    ? UsageText.packageDownloadProgress(
+                        packageLabel,
+                        progressPercent,
+                      )
+                    : isPackageReadyToInstall
+                    ? context.tr('立即安装')
+                    : packageLabel == '安装包' || packageLabel == 'app'
+                    ? context.tr('下载更新')
+                    : UsageText.downloadPackage(packageLabel),
+              ),
             ),
-          ),
-          if (isPackageDownloading) ...[
-            const SizedBox(height: 8),
-            LinearProgressIndicator(value: progress),
+            if (isPackageDownloading) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: progress),
+              if ((packageDownloadSummary ?? '').trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '${packageDownloadSummary!} · ${context.tr('离开当前页面仍会继续下载')}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ],
           ],
+          const SizedBox(height: 8),
         ],
-        const SizedBox(height: 8),
         SettingsPanel(
           children: [
             _VersionActionRow(
               icon: Icons.article_outlined,
               label: context.trCompact('更新说明'),
-              description: context.tr('查看本次 App 版本变化'),
               onTap: onOpenReleaseNotes,
               loading: openingReleaseNotes,
             ),
             const SettingsItemGap(),
             _VersionActionRow(
               icon: Icons.dns_outlined,
-              label: context.trCompact('Gateway 升级说明'),
-              description: context.tr('查看网关部署和回滚说明'),
+              label: context.trCompact('服务端升级指引'),
               onTap: onOpenGatewayUpgrade,
               loading: openingGatewayUpgrade,
             ),
@@ -98,7 +120,7 @@ class _VersionDownloadUnavailableRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SettingsNotice(
-      message: text ?? AppText.packageUnavailable(packageLabel),
+      message: text ?? UsageText.packageUnavailable(packageLabel),
     );
   }
 }
@@ -107,14 +129,12 @@ class _VersionActionRow extends StatelessWidget {
   const _VersionActionRow({
     required this.icon,
     required this.label,
-    required this.description,
     required this.onTap,
     this.loading = false,
   });
 
   final IconData icon;
   final String label;
-  final String description;
   final VoidCallback? onTap;
   final bool loading;
 
@@ -123,7 +143,6 @@ class _VersionActionRow extends StatelessWidget {
     return SettingsActionRow(
       icon: icon,
       title: label,
-      subtitle: description,
       onTap: onTap,
       enabled: onTap != null,
       loading: loading,

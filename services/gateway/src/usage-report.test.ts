@@ -67,6 +67,21 @@ test("设备信息只输出粗粒度系统、硬件与运行环境", () => {
   assert.equal(simplifyCpuModel("AMD Ryzen 9 7950X 16-Core Processor"), "AMD Ryzen 9 7950X");
   assert.equal(memoryTier(3.8 * GiB), "<8G");
   assert.equal(memoryTier(7.7 * GiB), "8G");
+  const openharmony = describeGatewayDevice({
+    platform: "openharmony",
+    release: "HongMeng Kernel 1.13.0",
+    arch: "arm64",
+    cpuModel: "",
+    totalMemoryBytes: 16 * GiB,
+    nodeVersion: "24.18.1",
+    dockerEnv: false,
+  });
+  assert.equal(openharmony.platform, "openharmony");
+  assert.equal(openharmony.osVersion, "OpenHarmony");
+  assert.equal(openharmony.arch, "arm64");
+  assert.equal(openharmony.memoryTier, "16G");
+  assert.equal(openharmony.nodeMajor, "24");
+  assert.equal(openharmony.runtimeEnv, "native");
 });
 
 test("App 信息缓存去重、按天记录、保留 30 天且最多 20 个", async () => {
@@ -183,7 +198,7 @@ test("关闭开关或环境变量关闭时不上报，失败不重试", async ()
     assert.equal(reloaded.scheduler.getStatus().enabled, false);
 
     const locked = createScheduler(directory, { disabledByEnv: true });
-    assert.deepEqual(locked.scheduler.getStatus(), { enabled: false, lockedByEnv: true });
+    assert.deepEqual(locked.scheduler.getStatus(), { enabled: false, lockedByEnv: true, tokenReportIntervalMinutes:60 as const });
     locked.scheduler.start();
     assert.equal(locked.timers.length, 0);
 
@@ -199,14 +214,14 @@ test("关闭开关或环境变量关闭时不上报，失败不重试", async ()
 
 test("上报路由：App 信息写入、开关读写、环境变量锁定", async () => {
   const recorded: unknown[] = [];
-  let status = { enabled: true, lockedByEnv: false };
+  let status = { enabled: true, lockedByEnv: false, tokenReportIntervalMinutes:60 as const };
   const deps = {
     recordApp: async (value: unknown) => {
       recorded.push(value);
     },
     isEnabled: () => status.enabled,
     getStatus: () => status,
-    setEnabled: async (enabled: boolean) => {
+    setEnabled: async (enabled = status.enabled) => {
       status = { ...status, enabled };
       return status;
     },
@@ -230,7 +245,7 @@ test("上报路由：App 信息写入、开关读写、环境变量锁定", asyn
     (await handleUsageReportRoute({ method: "POST", pathname: "/console-api/usage-report", readBody: async () => ({}), deps }))?.statusCode,
     400,
   );
-  status = { enabled: false, lockedByEnv: true };
+  status = { enabled: false, lockedByEnv: true, tokenReportIntervalMinutes:60 as const };
   assert.equal(
     (await handleUsageReportRoute({ method: "POST", pathname: "/console-api/usage-report", readBody: async () => ({ enabled: true }), deps }))?.statusCode,
     409,
@@ -239,4 +254,61 @@ test("上报路由：App 信息写入、开关读写、环境变量锁定", asyn
     await handleUsageReportRoute({ method: "GET", pathname: "/sessions", readBody: async () => ({}), deps }),
     undefined,
   );
+});
+
+test("统计间隔默认一小时，热更四档、拒绝非法值，关闭同时停表并异步撤回", async t=>{
+  const { TokenTelemetryScheduler }=await import("./token-telemetry-scheduler.js");
+  await withTempDir(async directory=>{
+    const {scheduler,timers}=createScheduler(directory);
+    await scheduler.loadPreference();
+    scheduler.start();
+    const calls:string[]=[];
+    const tokens=new TokenTelemetryScheduler({
+      preference:scheduler,reportUrl:"https://example.org/relay/reports",
+      identity:async()=>({installationId:"ri-test",installationSecret:"fake-token"}),
+      collect:()=>[],request:async(_url,init)=>{
+        calls.push(String(init?.body));
+        return Response.json({ok:true,profile:{publicOptIn:false}});
+      }
+    });
+    const scheduled=t.mock.method(globalThis,"setTimeout");
+    const cleared=t.mock.method(globalThis,"clearTimeout");
+    tokens.start();
+    const deps={recordApp:async()=>{},isEnabled:()=>true,getStatus:()=>scheduler.getStatus(),setEnabled:scheduler.configure.bind(scheduler)};
+    const post=(body:unknown)=>handleUsageReportRoute({method:"POST",pathname:"/console-api/usage-report",readBody:async()=>body,deps});
+    assert.equal(tokens.status().tokenReportIntervalMinutes,60);
+    for(const invalid of [0,15,59,61,90,360.1,"60",null]){
+      assert.deepEqual((await post({enabled:false,tokenReportIntervalMinutes:invalid}))?.body,{error:"invalid_report_interval",message:"请选择有效的上报频率。"});
+    }
+    for(const interval of [60,180,360,1440]) {
+      assert.equal((await post({tokenReportIntervalMinutes:interval}))?.statusCode,200);
+      const delay=Number(scheduled.mock.calls.at(-1)?.arguments[1]);
+      assert.ok(delay>=interval*60000 && delay<=interval*60000+60000);
+      assert.equal(tokens.status().tokenReportIntervalMinutes,interval);
+    }
+    assert.equal(timers.length,1);
+    tokens.profile.observe(true);
+    assert.equal((await post({enabled:false}))?.statusCode,200);
+    assert.ok(timers[0].cleared);
+    assert.ok(cleared.mock.calls.some(call=>call.arguments[0]===scheduled.mock.calls.at(-1)?.result));
+    assert.deepEqual(calls,['{"publicOptIn":false}']);
+    const reload=createScheduler(directory);
+    await reload.scheduler.loadPreference();
+    assert.equal(reload.scheduler.getStatus().tokenReportIntervalMinutes,1440);
+    assert.equal(reload.scheduler.getStatus().enabled,false);
+    tokens.stop();
+  });
+});
+
+test("缺省及旧版非法间隔回落 60 分钟，偏好损坏时停发",async()=>{
+  await withTempDir(async dir=>{
+    const file=path.join(dir,"usage-report.json");
+    for(const data of ['{"enabled":false}','{"enabled":false,"tokenReportIntervalMinutes":15}',"{"]) {
+      await fs.writeFile(file,data);
+      const {scheduler}=createScheduler(dir);
+      await scheduler.loadPreference();
+      assert.equal(scheduler.getStatus().enabled,false);
+      assert.equal(scheduler.getStatus().tokenReportIntervalMinutes,60);
+    }
+  });
 });

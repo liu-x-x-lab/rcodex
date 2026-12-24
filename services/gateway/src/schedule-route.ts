@@ -287,15 +287,33 @@ export class ScheduleRouteService {
       const query = request.searchParams ?? new URLSearchParams();
       const status = query.get("status") || undefined;
       const executionMode = query.get("executionMode") || undefined;
+      const targetBotId = query.get("targetBotId") || undefined;
+      const targetGroupId = query.get("targetGroupId") || undefined;
       const page = this.options.store.listSchedules({
         status: status as ScheduleDefinition["status"] | undefined,
         executionMode:
           executionMode as ScheduleDefinition["executionMode"] | undefined,
+        targetBotId,
+        targetGroupId,
         search: query.get("search") || undefined,
         offset: boundedInteger(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER),
         limit: boundedInteger(query.get("limit"), 50, 1, 100),
       });
-      return { statusCode: 200, body: { ok: true, ...page } };
+      // 为每条定时任务附带当前正在运行/排队的执行态，方便前端无需额外 N+1 查询即可展示运行状态。
+      const activeRuns = this.options.store.listActiveRuns();
+      const activeRunByScheduleId = new Map(activeRuns.map((run) => [run.scheduleId, run]));
+      const items = page.items.map((schedule) => {
+        const activeRun = activeRunByScheduleId.get(schedule.id);
+        return activeRun ? { ...schedule, activeRun } : schedule;
+      });
+      const visibleIds = new Set(page.items.map((s) => s.id));
+      const scopedActiveRuns = (targetBotId || targetGroupId)
+        ? activeRuns.filter((run) => visibleIds.has(run.scheduleId))
+        : activeRuns;
+      return {
+        statusCode: 200,
+        body: { ok: true, ...page, items, activeRuns: scopedActiveRuns },
+      };
     }
 
     if (pathname === "/schedules" && method === "POST") {
@@ -679,6 +697,8 @@ export class ScheduleRouteService {
         status: args.status as ScheduleDefinition["status"] | undefined,
         executionMode:
           args.executionMode as ScheduleDefinition["executionMode"] | undefined,
+        targetBotId: typeof args.targetBotId === "string" ? args.targetBotId : undefined,
+        targetGroupId: typeof args.targetGroupId === "string" ? args.targetGroupId : undefined,
         search: typeof args.search === "string" ? args.search : undefined,
         offset: typeof args.offset === "number" ? args.offset : undefined,
         limit: typeof args.limit === "number" ? args.limit : undefined,

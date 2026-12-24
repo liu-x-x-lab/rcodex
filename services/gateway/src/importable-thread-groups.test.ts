@@ -145,6 +145,14 @@ test("导入响应固定声明四类来源及支持状态", () => {
       itemCount: 0,
       message: "PI Agent Provider 未启用。",
     },
+    {
+      provider: "antigravity",
+      enabled: false,
+      supported: true,
+      status: "disabled",
+      itemCount: 0,
+      message: "Antigravity CLI Provider 未启用。",
+    },
   ]);
 });
 
@@ -169,6 +177,8 @@ test("导入来源数量使用完整线程集合且不受分组截断影响", ()
   assert.equal(result.sources[1]?.status, "available");
   assert.equal(result.sources[2]?.status, "disabled");
   assert.equal(result.sources[3]?.status, "disabled");
+  assert.equal(result.sources[4]?.status, "disabled");
+  assert.equal(result.sources[4]?.supported, true);
 });
 
 test("导入来源覆盖第六十五份配置且忽略上限之外的配置", () => {

@@ -7,15 +7,16 @@ const packageUrl = new URL("../package.json", import.meta.url);
 test("Desktop 使用受控 Electron 自动更新依赖", async () => {
   const pkg = JSON.parse(await readFile(packageUrl, "utf8"));
 
-  assert.equal(pkg.version, "0.3.7");
+  assert.equal(pkg.version, "2.0.2");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "src/main.js");
   assert.deepEqual(pkg.dependencies, {
-    "electron-updater": "6.8.9",
+    "electron-updater": "6.8.12",
   });
   assert.deepEqual(pkg.devDependencies, {
-    electron: "44.0.0",
-    "electron-builder": "26.15.3",
+    "@electron/asar": "4.3.4",
+    electron: "44.12.1",
+    "electron-builder": "26.18.1",
     "js-yaml": "4.3.2",
   });
 

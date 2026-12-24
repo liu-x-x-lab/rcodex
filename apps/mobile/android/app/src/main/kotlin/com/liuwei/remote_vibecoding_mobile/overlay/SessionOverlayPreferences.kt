@@ -112,7 +112,7 @@ internal class SessionOverlayPreferences(
             for (session in bounded) {
                 val marker = session.resultMarker?.trim().orEmpty()
                 if (marker.isNotEmpty()) {
-                    baseline[session.id] = marker
+                    baseline[overlaySeenKey(session.kind, session.id)] = marker
                 }
             }
             persistSeen(namespace, baseline)
@@ -124,15 +124,20 @@ internal class SessionOverlayPreferences(
             .filter { session ->
                 SessionOverlayPolicy.isNewResultMarker(
                     candidate = session.resultMarker,
-                    seen = seen[session.id],
+                    seen = seen[overlaySeenKey(session.kind, session.id)],
                 )
             }
-            .map { it.id }
+            .map { overlaySeenKey(it.kind, it.id) }
             .toSet()
     }
 
     @Synchronized
-    fun markSeen(namespaceId: String, sessionId: String, resultMarker: String) {
+    fun markSeen(
+        namespaceId: String,
+        sessionId: String,
+        resultMarker: String,
+        kind: String = "session",
+    ) {
         val namespace = normalizeNamespace(namespaceId)
         val normalizedSessionId = sessionId.trim()
         val normalizedMarker = resultMarker.trim()
@@ -140,15 +145,16 @@ internal class SessionOverlayPreferences(
             return
         }
 
+        val storageItemKey = overlaySeenKey(kind, normalizedSessionId)
         val seen = decodeSeen(store.getString(seenKey(namespace))) ?: linkedMapOf()
-        val current = seen[normalizedSessionId]
+        val current = seen[storageItemKey]
         if (current == normalizedMarker ||
             !SessionOverlayPolicy.isNewResultMarker(normalizedMarker, current)
         ) {
             return
         }
-        seen.remove(normalizedSessionId)
-        seen[normalizedSessionId] = normalizedMarker
+        seen.remove(storageItemKey)
+        seen[storageItemKey] = normalizedMarker
         trimSeen(seen)
         persistSeen(namespace, seen)
     }
@@ -216,5 +222,14 @@ internal class SessionOverlayPreferences(
         private const val INITIALIZED_KEY_PREFIX =
             "flutter.session_result_seen_initialized_v1:"
         private const val DEFAULT_NAMESPACE = "default"
+
+        fun overlaySeenKey(kind: String, targetId: String): String {
+            val normalizedKind = kind.trim().lowercase()
+            return if (normalizedKind.isEmpty() || normalizedKind == "session") {
+                targetId.trim()
+            } else {
+                "$normalizedKind:${targetId.trim()}"
+            }
+        }
     }
 }

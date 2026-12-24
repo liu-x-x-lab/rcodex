@@ -1,13 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-
 import 'package:pointycastle/ecc/api.dart' as pc_ecc;
 import 'package:pointycastle/ecc/curves/secp256r1.dart';
 import 'package:pointycastle/export.dart' as pc;
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/services/relay_e2ee_crypto.dart';
-import 'package:remote_vibecoding_mobile/services/relay_e2ee_key_store.dart';
-import 'package:remote_vibecoding_mobile/services/relay_e2ee_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DecryptedRelayRequest {
@@ -50,9 +48,9 @@ class FakeRelayE2eeHttpServer {
     onInnerRequest,
   }) async {
     SharedPreferences.setMockInitialValues({});
-    RelayE2eeKeyStore.instance.clearMemoryCacheForTesting();
-    RelayE2eeSessionManager.instance.clearAll();
-    RelayE2eeSessionManager.instance.configureTrustCallbacks();
+    ServiceRegistry.relayE2eeKeyStore.clearMemoryCacheForTesting();
+    ServiceRegistry.relayE2eeSession.clearAll();
+    ServiceRegistry.relayE2eeSession.configureTrustCallbacks();
 
     final domain = ECCurve_secp256r1();
     final rng = pc.FortunaRandom()..seed(pc.KeyParameter(randomSecureBytes(32)));
@@ -65,7 +63,7 @@ class FakeRelayE2eeHttpServer {
     final identityPub = encodeBase64UrlNoPad(
       pair.publicKey.Q!.getEncoded(false),
     );
-    await RelayE2eeKeyStore.instance.pin(
+    await ServiceRegistry.relayE2eeKeyStore.pin(
       gatewayId: gatewayId,
       publicKey: identityPub,
     );
@@ -77,7 +75,7 @@ class FakeRelayE2eeHttpServer {
       final rawBody = await utf8.decoder.bind(request).join();
       if (request.uri.path == '/$gatewayId/e2ee/handshake') {
         final payload = jsonDecode(rawBody) as Map<String, dynamic>;
-        final serverEphemeral = RelayE2eeEphemeralKeyPair.generate();
+        final serverEphemeral = await RelayE2eeEphemeralKeyPair.generate();
         final clientPub = payload['clientEphemeralPub'] as String;
         final clientNonce = payload['clientNonce'] as String;
         final serverNonceBytes = randomSecureBytes(16);
@@ -86,7 +84,7 @@ class FakeRelayE2eeHttpServer {
           16,
           (_) => randomSecureBytes(1)[0].toRadixString(16).padLeft(2, '0'),
         ).join();
-        final sharedSecret = serverEphemeral.computeSharedSecret(clientPub);
+        final sharedSecret = await serverEphemeral.computeSharedSecret(clientPub);
         final keys = await deriveRelayE2eeSessionKeys(
           sharedSecret: sharedSecret,
           clientNonceBytes: decodeBase64UrlNoPad(clientNonce),
@@ -215,7 +213,7 @@ class FakeRelayE2eeHttpServer {
   }
 
   Future<void> close() async {
-    RelayE2eeSessionManager.instance.clearAll();
+    ServiceRegistry.relayE2eeSession.clearAll();
     await server.close(force: true);
   }
 

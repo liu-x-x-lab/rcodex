@@ -80,3 +80,23 @@ test("Provider 摘要不返回密钥且与存储数组隔离", () => {
   summary.capabilities.runtimeConfig.permissionModes.push("full");
   assert.deepEqual(stored.models, ["model-a"]);
 });
+
+test("deveco-code 保存时保留 CLI 刷新得到的模型与默认模型", async () => {
+  const { cloneStoredProviderConfig } = await import("./provider-config.js");
+  const normalized = cloneStoredProviderConfig({
+    id: "dc-1",
+    type: "deveco-code",
+    sessionProvider: "deveco-code",
+    displayName: "DevEco Code",
+    enabled: true,
+    requiresApiKey: false,
+    hasApiKey: false,
+    models: ["deveco/DeepSeek-V4.1-Flash-1017", "deveco/GLM-5.3"],
+    defaultModel: "deveco/GLM-5.3",
+    modelsSource: "manual",
+    order: 1,
+    updatedAt: new Date().toISOString(),
+  } as never);
+  assert.deepEqual(normalized.models, ["deveco/DeepSeek-V4.1-Flash-1017", "deveco/GLM-5.3"]);
+  assert.equal(normalized.defaultModel, "deveco/GLM-5.3");
+});

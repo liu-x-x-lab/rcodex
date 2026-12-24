@@ -11,8 +11,6 @@ class SessionOpenRequestService {
 
   SessionOpenRequestService._(this._channel);
 
-  static final SessionOpenRequestService instance = SessionOpenRequestService();
-
   final MethodChannel _channel;
   final StreamController<SessionOpenRequest> _requestsController =
       StreamController<SessionOpenRequest>.broadcast(sync: true);

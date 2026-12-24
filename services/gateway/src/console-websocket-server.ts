@@ -1,9 +1,20 @@
+import { isGroupEvent } from "./botgroup/session-isolation.js";
 import http from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { isAuthorizedRequest } from "./auth.js";
+import {
+  checkProtectedWebSocketUpgrade,
+  type AuthRateLimiter,
+} from "./auth-rate-limiter.js";
 import type { GatewayConfig } from "./config.js";
 import type { CodexSessionManager } from "./codex-session-manager.js";
-import type { ServerMessage } from "./protocol.js";
+import type {
+  BotGroupUpdatePayload,
+  ServerMessage,
+  TaskBotUpdatePayload,
+} from "./protocol.js";
+import type { ComputerUseUpdatedEvent } from "./computer-use/computer-use-session-bridge.js";
+import { isInternalManagedSession, isVisibleUserSession, type RemoteSession } from "./session.js";
 import {
   onWebSocketClientSnapshotChange,
   webSocketClientRegistry,
@@ -18,7 +29,7 @@ export interface ConsoleSnapshot {
   serverHealth: unknown;
   activityFeed?: unknown;
   clients?: WebSocketClientSnapshot;
-  sessions?: unknown;
+  sessions?: RemoteSession[];
 }
 
 export interface ConsoleSessionEventNotice {
@@ -26,7 +37,10 @@ export interface ConsoleSessionEventNotice {
   type: ServerMessage["type"];
   sessionId: string;
   timestamp: string;
+  visibleInSessionList?: boolean;
 }
+
+type ConsoleSessionSummary = RemoteSession & { visibleInSessionList: boolean };
 
 export type ConsoleSocketMessage =
   | {
@@ -48,7 +62,7 @@ export type ConsoleSocketMessage =
       timestamp: string;
       payload: {
         revision: number;
-        sessions: unknown[];
+        sessions: ConsoleSessionSummary[];
         events: ConsoleSessionEventNotice[];
         requiresReconcile: boolean;
       };
@@ -59,6 +73,43 @@ export type ConsoleSocketMessage =
       payload: WebSocketClientSnapshot;
     }
   | {
+      type: "botgroup-update";
+      timestamp: string;
+      payload: BotGroupUpdatePayload;
+    }
+  | {
+      type: "taskbot-update";
+      timestamp: string;
+      payload: TaskBotUpdatePayload;
+    }
+  | {
+      type: "plugins.changed";
+      timestamp: string;
+      payload: { reason: string; pluginId?: string; updatedAt: string };
+    }
+  | {
+      type: "session.usage.updated";
+      timestamp: string;
+      payload: {
+        sessionId: string;
+        updatedAt: string;
+        currentTps: number;
+        peakTps: number;
+        avgTps: number;
+        deltaOutputTokens: number;
+        model?: string;
+        provider?: string;
+        usage: {
+          total: number;
+          input: number;
+          cachedInput: number;
+          output: number;
+          reasoning: number;
+        };
+      };
+    }
+  | ComputerUseUpdatedEvent
+  | {
       type: "console-error";
       timestamp: string;
       payload: {
@@ -68,7 +119,26 @@ export type ConsoleSocketMessage =
 
 export interface AttachConsoleWebSocketOptions {
   debounceMs?: number;
-  getSessionsByIds?: (sessionIds: string[]) => unknown[] | Promise<unknown[]>;
+  botGroupService?: {
+    onGroupUpdate: (listener: (notice: BotGroupUpdatePayload) => void) => () => void;
+  };
+  taskBotService?: {
+    onBotUpdate: (listener: (notice: TaskBotUpdatePayload) => void) => () => void;
+  };
+  onPluginsChanged?: (listener: (notice: { reason: string; pluginId?: string; updatedAt: string }) => void) => () => void;
+  onSessionUsageUpdated?: (listener: (notice: {
+    sessionId: string;
+    updatedAt: string;
+    currentTps: number;
+    peakTps: number;
+    avgTps: number;
+    deltaOutputTokens: number;
+    model?: string;
+    provider?: string;
+    usage: { total: number; input: number; cachedInput: number; output: number; reasoning: number };
+  }) => void) => () => void;
+  onComputerUseUpdated?: (listener: (event: ComputerUseUpdatedEvent) => void) => () => void;
+  authRateLimiter?: AuthRateLimiter;
 }
 
 export interface ConsoleSnapshotRequest {
@@ -81,6 +151,7 @@ type SnapshotProvider = (
 ) => Promise<ConsoleSnapshot>;
 
 interface ConsoleClient {
+  localTelemetry?: boolean;
   socket: WebSocket;
   client: WebSocketClientRecord;
 }
@@ -94,8 +165,12 @@ function initialSnapshot(
   snapshot: ConsoleSnapshot,
   revision: number,
 ): Omit<ConsoleSnapshot, "activityFeed"> {
-  const { activityFeed: _unusedActivityFeed, ...payload } = snapshot;
-  return { ...payload, revision };
+  const { activityFeed: _unusedActivityFeed, sessions, ...payload } = snapshot;
+  return {
+    ...payload,
+    revision,
+    ...(sessions ? { sessions: sessions.filter((session) => !isInternalManagedSession(session)) } : {}),
+  };
 }
 
 function eventEntityId(message: ServerMessage): string {
@@ -156,7 +231,7 @@ function errorMessage(error: unknown): string {
 export function attachConsoleWebSocketServer(
   server: http.Server,
   config: GatewayConfig,
-  sessionManager: Pick<CodexSessionManager, "onSessionEvent">,
+  sessionManager: Pick<CodexSessionManager, "onSessionEvent" | "getSessionById">,
   buildSnapshot: SnapshotProvider,
   options: AttachConsoleWebSocketOptions = {},
 ): WebSocketServer {
@@ -170,8 +245,6 @@ export function attachConsoleWebSocketServer(
   });
   const clients = new Set<ConsoleClient>();
   let sessionUpdateTimer: ReturnType<typeof setTimeout> | undefined;
-  let sessionUpdateInFlight = false;
-  let sessionUpdateQueued = false;
   let sessionRevision = 0;
   const pendingSessionIds = new Set<string>();
   const pendingEventNotices = new Map<string, ConsoleSessionEventNotice>();
@@ -200,34 +273,38 @@ export function attachConsoleWebSocketServer(
 
   function broadcast(message: ConsoleSocketMessage): void {
     for (const client of clients) {
+      if (message.type === "session.usage.updated" && message.payload.sessionId.startsWith("local:") &&
+          !client.localTelemetry) continue;
       sendJson(client.socket, message);
     }
   }
 
-  async function broadcastSessionUpdate(): Promise<void> {
+  function getUserSession(sessionId: string): RemoteSession | undefined {
+    const session = sessionManager.getSessionById(sessionId);
+    return session && !isInternalManagedSession(session) ? session : undefined;
+  }
+
+  function broadcastSessionUpdate(): void {
     if (clients.size === 0 || pendingSessionIds.size === 0) {
       return;
     }
-    if (sessionUpdateInFlight) {
-      sessionUpdateQueued = true;
-      return;
-    }
-    sessionUpdateInFlight = true;
     const allSessionIds = [...pendingSessionIds];
     const allEvents = [...pendingEventNotices.values()];
     pendingSessionIds.clear();
     pendingEventNotices.clear();
     const sessionIds = allSessionIds.slice(0, MAX_UPDATED_SESSIONS);
-    const events = allEvents.slice(0, MAX_EVENT_NOTICES);
-    let requiresReconcile = allSessionIds.length > sessionIds.length
-      || allEvents.length > events.length;
+    const eventNotices = allEvents.slice(0, MAX_EVENT_NOTICES);
     try {
-      const sessions = options.getSessionsByIds
-        ? await options.getSessionsByIds(sessionIds)
-        : [];
-      if (sessions.length !== sessionIds.length) {
-        requiresReconcile = true;
-      }
+      const sessions = sessionIds.flatMap((sessionId) => {
+        const session = getUserSession(sessionId);
+        return session ? [{ ...session, visibleInSessionList: isVisibleUserSession(session) }] : [];
+      });
+      const events = eventNotices.flatMap((notice) => {
+        const session = getUserSession(notice.sessionId);
+        return session ? [{ ...notice, visibleInSessionList: isVisibleUserSession(session) }] : [];
+      });
+      const requiresReconcile = allSessionIds.length > sessionIds.length
+        || allEvents.length > eventNotices.length || sessions.length !== sessionIds.length;
       sessionRevision += 1;
       broadcast({
         type: "console-sessions-update",
@@ -245,12 +322,6 @@ export function attachConsoleWebSocketServer(
         timestamp: new Date().toISOString(),
         payload: { message: errorMessage(error) },
       });
-    } finally {
-      sessionUpdateInFlight = false;
-      if (sessionUpdateQueued || pendingSessionIds.size > 0) {
-        sessionUpdateQueued = false;
-        scheduleSessionUpdate();
-      }
     }
   }
 
@@ -260,7 +331,7 @@ export function attachConsoleWebSocketServer(
     }
     sessionUpdateTimer = setTimeout(() => {
       sessionUpdateTimer = undefined;
-      void broadcastSessionUpdate();
+      broadcastSessionUpdate();
     }, sessionUpdateDebounceMs);
     sessionUpdateTimer.unref?.();
   }
@@ -270,8 +341,12 @@ export function attachConsoleWebSocketServer(
     if (requestUrl.pathname !== "/console-ws") {
       return;
     }
-    if (!isAuthorizedRequest(request, config)) {
-      socket.destroy();
+    if (!checkProtectedWebSocketUpgrade(
+      request,
+      socket,
+      options.authRateLimiter,
+      isAuthorizedRequest(request, config),
+    )) {
       return;
     }
     websocketServer.handleUpgrade(request, socket, head, (websocket) => {
@@ -280,10 +355,15 @@ export function attachConsoleWebSocketServer(
   });
 
   const unsubscribeSessionEvents = sessionManager.onSessionEvent((message) => {
+    if (isGroupEvent(sessionManager, message)) return;
+    if (clients.size === 0) return;
     const notice = eventNotice(message);
     if (!notice) {
       return;
     }
+    // 托管会话已有智能体或协作群专用推送，不占普通会话的合并配额。
+    const session = sessionManager.getSessionById(notice.sessionId);
+    if (session && isInternalManagedSession(session)) return;
     pendingSessionIds.add(notice.sessionId);
     pendingEventNotices.set(notice.key, notice);
     scheduleSessionUpdate();
@@ -297,6 +377,43 @@ export function attachConsoleWebSocketServer(
       timestamp: new Date().toISOString(),
       payload: webSocketClientRegistry.snapshot(),
     });
+  });
+  const unsubscribeGroupUpdates = options.botGroupService?.onGroupUpdate((notice) => {
+    if (clients.size === 0) return;
+    broadcast({
+      type: "botgroup-update",
+      timestamp: new Date().toISOString(),
+      payload: notice,
+    });
+  });
+  const unsubscribeBotUpdates = options.taskBotService?.onBotUpdate((notice) => {
+    if (clients.size === 0) return;
+    broadcast({
+      type: "taskbot-update",
+      timestamp: new Date().toISOString(),
+      payload: notice,
+    });
+  });
+  const unsubscribePluginChanges = options.onPluginsChanged?.((notice) => {
+    if (clients.size === 0) return;
+    broadcast({
+      type: "plugins.changed",
+      timestamp: new Date().toISOString(),
+      payload: notice,
+    });
+  });
+  const unsubscribeUsageUpdates = options.onSessionUsageUpdated?.((notice) => {
+    if (isGroupEvent(sessionManager, notice)) return;
+    if (clients.size === 0) return;
+    broadcast({
+      type: "session.usage.updated",
+      timestamp: notice.updatedAt,
+      payload: notice,
+    });
+  });
+  const unsubscribeComputerUseUpdates = options.onComputerUseUpdated?.((event) => {
+    if (clients.size === 0) return;
+    broadcast(event);
   });
 
   websocketServer.on("connection", (socket, request) => {
@@ -316,6 +433,13 @@ export function attachConsoleWebSocketServer(
     });
     const client: ConsoleClient = { socket, client: clientRecord };
     clients.add(client);
+    // 只有挂载了遥测面板的连接才接收外部 CLI 用量，重连后需重新订阅。
+    socket.on("message", (data, binary) => {
+      if (binary || !Buffer.isBuffer(data) || data.length > 32) return;
+      const command = data.toString();
+      if (command === "local-telemetry:on") client.localTelemetry = true;
+      if (command === "local-telemetry:off") client.localTelemetry = false;
+    });
     sendJson(socket, {
       type: "console-ready",
       timestamp: new Date().toISOString(),
@@ -344,6 +468,11 @@ export function attachConsoleWebSocketServer(
     }
     unsubscribeSessionEvents();
     unsubscribeClientEvents();
+    unsubscribeGroupUpdates?.();
+    unsubscribeBotUpdates?.();
+    unsubscribePluginChanges?.();
+    unsubscribeUsageUpdates?.();
+    unsubscribeComputerUseUpdates?.();
   });
 
   return websocketServer;

@@ -43,7 +43,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('手动登录 Gateway'));
+    await tester.tap(find.text('手动输入地址登录'));
     await tester.pump();
     expect(find.text('请填写空间名称。'), findsOneWidget);
     expect(find.byType(GatewayNamespaceAddScreen), findsOneWidget);
@@ -52,7 +52,7 @@ void main() {
       find.byKey(const ValueKey('new-namespace-name-field')),
       '  家庭电脑  ',
     );
-    await tester.tap(find.text('手动登录 Gateway'));
+    await tester.tap(find.text('手动输入地址登录'));
     await tester.pump();
 
     expect(find.text('空间名称已存在。'), findsOneWidget);
@@ -77,7 +77,7 @@ void main() {
       find.byKey(const ValueKey('new-namespace-name-field')),
       '远程电脑',
     );
-    await tester.tap(find.text('手动登录 Gateway'));
+    await tester.tap(find.text('手动输入地址登录'));
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(TextFormField, 'Gateway 地址'), findsOneWidget);

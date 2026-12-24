@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart';
+import 'session_window_shell.dart';
+import '../theme/app_layout_tokens.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
@@ -13,7 +14,7 @@ class SessionCreationPane extends StatelessWidget {
     required this.onOpenSessionList,
   });
 
-  final ValueListenable<int> revision;
+  final Listenable revision;
   final WidgetBuilder builder;
   final VoidCallback onOpenSessionList;
 
@@ -30,9 +31,9 @@ class SessionCreationPane extends StatelessWidget {
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             leading: IconButton(
-              tooltip: context.tr('会话列表'),
+              tooltip: sessionMenuLabel(context),
               onPressed: onOpenSessionList,
-              icon: const Icon(Icons.menu_rounded),
+              icon: const SessionMenuIcon(),
             ),
             title: Text(context.tr('新建会话')),
           ),
@@ -48,10 +49,12 @@ class SessionCreationPane extends StatelessWidget {
                   child: Align(
                     alignment: Alignment.bottomCenter,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 760),
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: revision,
-                        builder: (context, _, _) => builder(context),
+                      constraints: const BoxConstraints(
+                        maxWidth: AppLayoutTokens.conversationMaxWidth,
+                      ),
+                      child: ListenableBuilder(
+                        listenable: revision,
+                        builder: (context, _) => builder(context),
                       ),
                     ),
                   ),

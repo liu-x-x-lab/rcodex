@@ -4,6 +4,8 @@ import '../l10n/app_text.dart';
 import '../models/diagnostics_info.dart';
 import 'gateway_connection_path_tracker.dart';
 import 'gateway_connection_quality.dart';
+import 'p2p_probe_service.dart';
+import 'p2p_tunnel_service.dart';
 
 String _version(String? value) =>
     value != null &&
@@ -18,6 +20,8 @@ String buildDiagnosticsSummary({
   DiagnosticsInfoModel? diagnostics,
   required ConnectionQualitySnapshot quality,
   GatewayConnectionPathKind pathKind = GatewayConnectionPathKind.unknown,
+  P2pProbeResult? p2pProbe,
+  P2pTunnelSnapshot? p2pTunnel,
 }) {
   final lines = <String>[
     'rCodex ${AppText.current('诊断摘要')}',
@@ -25,6 +29,7 @@ String buildDiagnosticsSummary({
     'Gateway: ${_version(diagnostics?.gatewayVersion)}',
     '${AppText.current('连接方式')}: ${AppText.current(switch (pathKind) {
       GatewayConnectionPathKind.lanDirect => '局域网直连',
+      GatewayConnectionPathKind.p2pDirect => 'P2P 加密直连',
       GatewayConnectionPathKind.primaryDirect => '直接连接',
       GatewayConnectionPathKind.relay => '中继连接',
       GatewayConnectionPathKind.unknown => '未提供',
@@ -37,6 +42,56 @@ String buildDiagnosticsSummary({
     '${AppText.current('最近成功请求')}: ${quality.lastSuccessAt?.toUtc().toIso8601String() ?? AppText.current('未提供')}',
     '${AppText.current('异常断线 / 自动重连')}: ${quality.disconnects} / ${quality.reconnects}',
   ];
+  if (p2pProbe != null) {
+    final pathLabel = switch (p2pProbe.hitPath) {
+      P2pHitPath.ipv6Direct => AppText.current('IPv6 直连'),
+      P2pHitPath.ipv4HolePunch => AppText.current('IPv4 打洞'),
+      P2pHitPath.lanDirect => AppText.current('局域网直连'),
+      P2pHitPath.unknown => AppText.current('未知路径'),
+    };
+    final detail = p2pProbe.success
+        ? pathLabel
+        : (p2pProbe.failureCode ?? 'unknown');
+    lines.add(
+      '${AppText.current('P2P 直连探测')}: ${AppText.current(p2pProbe.success ? '打洞成功' : '未穿透')} ($detail)',
+    );
+    String natLabel(P2pNatType type) => switch (type) {
+      P2pNatType.cone => AppText.current('锥形 NAT'),
+      P2pNatType.symmetric => AppText.current('对称 NAT'),
+      P2pNatType.unknown => AppText.current('未知'),
+    };
+    lines.add(
+      '${AppText.current('NAT 类型')}: ${AppText.current('手机')} ${natLabel(p2pProbe.clientNatType)} · ${AppText.current('网关')} ${natLabel(p2pProbe.gatewayNatType)}',
+    );
+    if (p2pProbe.directRttMs != null || p2pProbe.relayRttMs != null) {
+      final directStr =
+          p2pProbe.directRttMs != null ? '${p2pProbe.directRttMs} ms' : '-';
+      final relayStr =
+          p2pProbe.relayRttMs != null ? '${p2pProbe.relayRttMs} ms' : '-';
+      lines.add(
+        '${AppText.current('直连 RTT / 控制面 RTT')}: $directStr / $relayStr',
+      );
+    }
+  }
+  if (p2pTunnel != null && p2pTunnel.state != P2pTunnelState.disconnected) {
+    final stateStr = AppText.current(switch (p2pTunnel.state) {
+      P2pTunnelState.connected => '已连接',
+      P2pTunnelState.connecting => '连接中',
+      P2pTunnelState.reconnecting => '重连中',
+      P2pTunnelState.disconnected => '未连接',
+    });
+    final rttStr = p2pTunnel.rttMs != null ? '${p2pTunnel.rttMs} ms' : '-';
+    final familyStr = p2pTunnel.peerFamily == null
+        ? null
+        : (p2pTunnel.peerFamily == P2pCandidateFamily.ipv6 ? 'IPv6' : 'IPv4');
+    final tunnelParts = <String>[
+      stateStr,
+      ?familyStr,
+      'RTT $rttStr',
+      '${AppText.current('活跃流数')} ${p2pTunnel.activeStreamCount}',
+    ];
+    lines.add('${AppText.current('P2P 加密隧道')}: ${tunnelParts.join(' · ')}');
+  }
   const types = {
     'codex': 'Codex 官方',
     'openai-compatible': 'OpenAI 兼容',

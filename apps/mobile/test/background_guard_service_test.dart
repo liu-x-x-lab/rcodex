@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:remote_vibecoding_mobile/services/background_guard_service.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,7 +24,7 @@ void main() {
           };
         });
 
-    final status = await BackgroundGuardService.instance.getStatus();
+    final status = await ServiceRegistry.backgroundGuard.getStatus();
 
     expect(status.supported, isTrue);
     expect(status.enabled, isTrue);
@@ -45,8 +45,8 @@ void main() {
           };
         });
 
-    final started = await BackgroundGuardService.instance.start();
-    final stopped = await BackgroundGuardService.instance.stop();
+    final started = await ServiceRegistry.backgroundGuard.start();
+    final stopped = await ServiceRegistry.backgroundGuard.stop();
 
     expect(calls, ['start', 'stop']);
     expect(started.running, isTrue);

@@ -19,11 +19,16 @@ function antigravityToolLabel(item, fields) {
 export function antigravityEventView(message, payload) {
   const data = payload.jsonPayload || {};
   const common = { sessionId: message.sessionId || payload.sessionId || "", timestamp: message.timestamp, turnId: data.turnId };
-  if (payload.eventType === "antigravity/notice" || payload.eventType === "deveco-code/notice") {
+  const isAcpProtocol = data.sourceProtocol === "acp"
+    || ["antigravity", "deveco-code"].includes(data.sourceProvider);
+  const isAcpNotice = payload.eventType === "antigravity/notice"
+    || payload.eventType === "deveco-code/notice"
+    || (isAcpProtocol && typeof payload.eventType === "string" && payload.eventType.endsWith("/notice"));
+  if (isAcpNotice) {
     const isFocus = data.noticeKind === "focus";
     const text = String(data.message || "").trim();
     if (!text) return null;
-    const providerPrefix = payload.eventType === "deveco-code/notice" ? "deveco-code" : "antigravity";
+    const providerPrefix = String(payload.eventType || "acp/notice").replace(/\/notice$/, "") || "acp";
     return {
       ...common,
       id: isFocus
@@ -36,8 +41,8 @@ export function antigravityEventView(message, payload) {
     };
   }
   const item = data.item || {};
-  // Antigravity 与 DevEco Code 均为 ACP 工具事件，共用同一渲染逻辑。
-  if (!["antigravity", "deveco-code"].includes(data.sourceProvider)
+  // 所有 ACP 协议 Agent（含既有 Antigravity / DevEco Code 与后续新接入 ACP Provider）共用同一工具事件渲染逻辑。
+  if (!isAcpProtocol
     || !["item/started", "item/updated", "item/completed"].includes(payload.eventType)
     || !["commandExecution", "dynamicToolCall"].includes(item.type) || !item.id) return null;
   const fields = structuredEventFields(item);

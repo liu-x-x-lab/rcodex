@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/screens/schedule_run_screen.dart';
 import 'package:remote_vibecoding_mobile/models/scheduled_run.dart';
-import 'package:remote_vibecoding_mobile/services/session_open_request_service.dart';
 import 'package:remote_vibecoding_mobile/widgets/app_toast.dart';
 import 'package:remote_vibecoding_mobile/theme/app_theme_factory.dart';
 import 'support/schedules_fixture.dart';
@@ -185,16 +185,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final future = SessionOpenRequestService.instance.requests.first;
+    final future = ServiceRegistry.sessionOpenRequest.requests.first;
     await tester.scrollUntilVisible(
-      find.text('进入执行会话'),
+      find.text('查看会话'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('进入执行会话'));
+    await tester.ensureVisible(find.text('查看会话'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('进入执行会话'));
+    await tester.tap(find.text('查看会话'));
 
     await tester.pumpAndSettle();
     final request = await future;
@@ -277,7 +277,7 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('进入执行会话'), findsNothing);
+    expect(find.text('查看会话'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

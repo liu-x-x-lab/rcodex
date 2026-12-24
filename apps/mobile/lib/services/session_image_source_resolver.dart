@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart' as crypto;
 
+import '../di/service_registry.dart';
 import '../models/auth_config.dart';
 import '../models/chat_image.dart';
 import '../models/session_file_link.dart';
@@ -33,7 +34,7 @@ Future<SessionFileLinkModel> resolveSessionImageLink({
   GeneratedImageCacheService? cache,
   bool refresh = false,
 }) {
-  final store = cache ?? GeneratedImageCacheService.instance;
+  final store = cache ?? ServiceRegistry.generatedImageCache;
   final generation = store.generation;
   final namespace = namespaceId ?? imageConnectionIdentity(config);
   // 旧索引遗漏工作目录，不能继续用于跨worktree图片；首次在线时重新校验。

@@ -53,9 +53,16 @@ export function parseStartSessionBody(value: unknown): StartSessionRequest {
   if (!isRecord(value)) {
     throw new Error("invalid_request");
   }
-  const prompt = value.prompt;
+  const deferred = value.deferFirstTurn === true;
+  const requestId = optionalString(value.clientRequestId);
+  if (deferred && ((value.clientRequestId !== undefined && (!requestId || requestId.length > 128))
+    || (value.hasAttachments !== undefined && typeof value.hasAttachments !== "boolean"))) {
+    throw new Error("invalid_request");
+  }
+  const draft = deferred ? { deferFirstTurn: true, clientRequestId: requestId, hasAttachments: value.hasAttachments === true } : {};
+  const prompt = deferred && value.prompt === undefined ? "" : value.prompt;
   // prompt 是原文而非配置字段，trim 仅用于拒绝纯空白正文。
-  if (typeof prompt !== "string" || !prompt.trim()) {
+  if (typeof prompt !== "string" || (!deferred && !prompt.trim())) {
     throw new Error("prompt_required");
   }
   const sessionType = parseSessionType(value.sessionType);
@@ -79,9 +86,6 @@ export function parseStartSessionBody(value: unknown): StartSessionRequest {
 
   if (sessionType === "assistant") {
     const provider = parseProvider(value.provider);
-    if (provider && provider !== "codex") {
-      throw new Error("assistant_provider_must_be_codex");
-    }
     if (skillName) {
       throw new Error("assistant_skill_unsupported");
     }
@@ -89,12 +93,13 @@ export function parseStartSessionBody(value: unknown): StartSessionRequest {
       throw new Error("assistant_permission_fixed");
     }
     return {
+      ...draft,
       sessionType,
       workspacePath: undefined,
       prompt,
       title: optionalString(value.title),
       args,
-      provider: "codex",
+      provider: provider ?? (providerConfigId ? undefined : "codex"),
       ...(providerConfigId ? { providerConfigId } : {}),
       ...(agentPreset ? { agentPreset } : {}),
       runtimeConfig,
@@ -106,6 +111,7 @@ export function parseStartSessionBody(value: unknown): StartSessionRequest {
     throw new Error("workspace_required");
   }
   return {
+    ...draft,
     sessionType,
     workspacePath,
     prompt,

@@ -13,27 +13,21 @@ export function normalizeWorkspacePath(input: string): string {
   }
 }
 
-function withTrailingSeparator(input: string): string {
-  if (input === path.sep) {
-    return input;
-  }
-
-  return input.endsWith(path.sep) ? input : `${input}${path.sep}`;
-}
-
 export function normalizeAllowedFilesystemRoots(roots: string[]): string[] {
   return roots.map((root) => normalizeWorkspacePath(root));
 }
 
-export function isPathWithinAllowedRoots(targetPath: string, allowedRoots: string[]): boolean {
-  const normalizedTarget = normalizeWorkspacePath(targetPath);
-
-  return allowedRoots.some((root) => {
-    const normalizedRoot = normalizeWorkspacePath(root);
-    if (normalizedTarget === normalizedRoot) {
-      return true;
-    }
-
-    return withTrailingSeparator(normalizedTarget).startsWith(withTrailingSeparator(normalizedRoot));
+export function isPathWithinAllowedRoots(
+  targetPath: string,
+  allowedRoots: readonly string[],
+  style: "win32" | "posix" = process.platform === "win32" ? "win32" : "posix",
+): boolean {
+  const api = path[style];
+  // 原生路径仍先解析软链。win32.relative 按盘符和完整目录段忽略大小写。
+  const normalize = api === path ? normalizeWorkspacePath : (value: string) => api.resolve(value);
+  const target = normalize(targetPath);
+  return allowedRoots.some(root => {
+    const relative = api.relative(normalize(root), target);
+    return relative !== ".." && !relative.startsWith(`..${api.sep}`) && !api.isAbsolute(relative);
   });
 }

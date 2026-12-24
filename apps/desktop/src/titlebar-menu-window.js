@@ -43,6 +43,8 @@ export function buildTitlebarMenuWindowOptions(options = {}) {
     width: MENU_WIDTH,
     height: MENU_HEIGHT,
     frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
     resizable: false,
     minimizable: false,
     maximizable: false,
@@ -50,7 +52,7 @@ export function buildTitlebarMenuWindowOptions(options = {}) {
     movable: false,
     show: false,
     skipTaskbar: true,
-    hasShadow: true,
+    hasShadow: false,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

@@ -20,7 +20,8 @@ void main() {
   setUpAll(loadSettingsReviewFonts);
   final themes = {
     'light': AppThemeFactory.professionalLight(),
-    'paseo': AppThemeFactory.paseoLight(),
+    'warmPaper': AppThemeFactory.warmPaper(),
+    'warm-charcoal': AppThemeFactory.warmCharcoal(),
     'dark': AppThemeFactory.developerDark(),
   };
   for (final entry in themes.entries) {
@@ -68,8 +69,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         final card = tester.getRect(find.byType(SettingsSurface).first);
-        expect(card.left, greaterThanOrEqualTo(24));
-        expect(card.right, lessThanOrEqualTo(width - 24));
+        expect(card.left, greaterThanOrEqualTo(width == 320 ? 18 : 20));
+        expect(card.right, lessThanOrEqualTo(width - (width == 320 ? 18 : 20)));
         expect(
           card.top,
           greaterThan(tester.getRect(find.byType(AppFloatingAppBar)).bottom),
@@ -80,13 +81,13 @@ void main() {
           'settings-${entry.key}-${width.toInt()}',
         );
         await tester.scrollUntilVisible(
-          find.text('移除当前空间'),
+          find.text('退出当前空间'),
           250,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        expect(find.text('移除当前空间').hitTestable(), findsOneWidget);
-        expect(tester.getRect(find.text('移除当前空间')).bottom, lessThan(820));
+        expect(find.text('退出当前空间').hitTestable(), findsOneWidget);
+        expect(tester.getRect(find.text('退出当前空间')).bottom, lessThan(820));
         expect(tester.takeException(), isNull);
       });
     }

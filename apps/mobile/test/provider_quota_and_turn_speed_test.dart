@@ -11,6 +11,7 @@ import 'package:remote_vibecoding_mobile/models/session_conversation_turn.dart';
 import 'package:remote_vibecoding_mobile/models/session_turn_speed.dart';
 import 'package:remote_vibecoding_mobile/screens/provider_quota_summary_screen.dart';
 import 'package:remote_vibecoding_mobile/services/gateway_api.dart';
+import 'package:remote_vibecoding_mobile/theme/app_theme_tokens.dart';
 import 'package:remote_vibecoding_mobile/services/session_conversation_render_projection.dart';
 import 'package:remote_vibecoding_mobile/services/session_conversation_turn_grouper.dart';
 import 'package:remote_vibecoding_mobile/widgets/chat_message_bubble.dart';
@@ -116,7 +117,7 @@ void main() {
       var callCount = 0;
       final api = _FakeQuotaGatewayApi((bool refresh) async {
         callCount += 1;
-        expect(refresh, isTrue);
+        expect(refresh, callCount > 1);
         return ProviderQuotaSummaryModel.fromJson({
           'fetchedAt': '2026-11-28T01:00:00Z',
           'items': [
@@ -205,16 +206,104 @@ void main() {
       expect(find.text('剩余 ¥88.50 / ¥100.00'), findsOneWidget);
       expect(find.text('不限额站'), findsNothing);
       expect(find.text('Antigravity'), findsOneWidget);
-      expect(find.text('Google AI Pro'), findsOneWidget);
+      expect(find.text('Pro'), findsNWidgets(2));
       expect(find.text('个人 Pro · v2.0.0'), findsOneWidget);
       expect(find.text('周额度 · 剩余 100%'), findsOneWidget);
       expect(find.text('满额'), findsOneWidget);
+      expect(find.text('25%'), findsNothing);
+
+      final meters = tester
+          .widgetList<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          )
+          .toList();
+      expect(meters, hasLength(2));
+      expect(meters[0].value, closeTo(0.75, 0.001));
+      expect(
+        (meters[0].valueColor as AlwaysStoppedAnimation<Color>).value,
+        AppThemeTokens.professionalLight.success,
+      );
+      expect(meters[1].value, closeTo(1.0, 0.001));
+      expect(
+        (meters[1].valueColor as AlwaysStoppedAnimation<Color>).value,
+        AppThemeTokens.professionalLight.success,
+      );
 
       await tester.tap(
         find.byKey(const ValueKey('provider-quota-refresh-button')),
       );
       await tester.pumpAndSettle();
       expect(callCount, 2);
+    });
+
+    testWidgets('AI 额度进度条在 10%~30% 显示琥珀色，<=10% 与 0% 显示红色且按剩余比例填充', (
+      tester,
+    ) async {
+      const config = AuthConfig(
+        baseUrl: 'http://127.0.0.1:8787',
+        username: 'tester',
+        token: 'tok-1',
+      );
+      final api = _FakeQuotaGatewayApi((_) async {
+        return ProviderQuotaSummaryModel.fromJson({
+          'fetchedAt': '2026-11-28T01:00:00Z',
+          'items': [
+            {
+              'providerId': 'codex-1',
+              'providerName': 'Codex 官方',
+              'providerType': 'codex',
+              'kind': 'rate-limits',
+              'snapshot': {
+                'windows': [
+                  {
+                    'id': 'w-warn',
+                    'period': 'primary',
+                    'usedPercent': 75,
+                    'windowDurationMins': 300,
+                  },
+                  {
+                    'id': 'w-empty',
+                    'period': 'secondary',
+                    'usedPercent': 100,
+                    'windowDurationMins': 10080,
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProviderQuotaSummarySheet(config: config, gatewayApi: api),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('5h · 剩余 25%'), findsOneWidget);
+      expect(find.text('7d · 剩余 0%'), findsOneWidget);
+      expect(find.text('75%'), findsNothing);
+      expect(find.text('100%'), findsNothing);
+
+      final meters = tester
+          .widgetList<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          )
+          .toList();
+      expect(meters, hasLength(2));
+      expect(meters[0].value, closeTo(0.25, 0.001));
+      expect(
+        (meters[0].valueColor as AlwaysStoppedAnimation<Color>).value,
+        AppThemeTokens.professionalLight.warning,
+      );
+      expect(meters[1].value, closeTo(0.0, 0.001));
+      expect(
+        (meters[1].valueColor as AlwaysStoppedAnimation<Color>).value,
+        AppThemeTokens.professionalLight.danger,
+      );
     });
 
     testWidgets('侧栏顶部提供模型额度小浮窗入口并按需锚定打开', (tester) async {
@@ -280,8 +369,9 @@ void main() {
         token: 'tok-1',
       );
       var callCount = 0;
-      final api = _FakeQuotaGatewayApi((_) async {
+      final api = _FakeQuotaGatewayApi((refresh) async {
         callCount += 1;
+        expect(refresh, callCount > 1);
         return ProviderQuotaSummaryModel.fromJson({
           'fetchedAt': '2026-11-28T01:00:00Z',
           'items': [
@@ -326,6 +416,139 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(callCount, 2);
+    });
+
+    testWidgets('适配官方 Codex 多槽位展示与 Antigravity 缓存/单次补拉', (tester) async {
+      const config = AuthConfig(
+        baseUrl: 'http://127.0.0.1:8787',
+        username: 'tester',
+        token: 'tok-1',
+      );
+      final refreshArgs = <bool>[];
+      final nowIso = DateTime.now().toIso8601String();
+      final api = _FakeQuotaGatewayApi((bool refresh) async {
+        refreshArgs.add(refresh);
+        final isFollowup = refreshArgs.length > 1;
+        return ProviderQuotaSummaryModel.fromJson({
+          'fetchedAt': nowIso,
+          'items': [
+            {
+              'providerId': 'codex-1',
+              'providerName': 'Codex 官方',
+              'providerType': 'codex',
+              'kind': 'rate-limits',
+              'accountId': 'default',
+              'accountLabel': '工作主号',
+              'isActive': true,
+              'loggedIn': true,
+              'snapshot': {
+                'email': 'work@example.com',
+                'planType': 'Pro',
+                'windows': [
+                  {
+                    'id': 'w1',
+                    'period': 'primary',
+                    'usedPercent': 25,
+                    'windowDurationMins': 300,
+                  },
+                ],
+              },
+            },
+            {
+              'providerId': 'codex-1',
+              'providerName': 'Codex 官方',
+              'providerType': 'codex',
+              'kind': 'rate-limits',
+              'accountId': 'slot-2',
+              'accountLabel': '个人号',
+              'isActive': false,
+              'loggedIn': true,
+              'snapshot': {
+                'email': 'me@example.com',
+                'planType': 'Plus',
+                'windows': [
+                  {
+                    'id': 'w2',
+                    'period': 'primary',
+                    'usedPercent': 10,
+                    'windowDurationMins': 300,
+                  },
+                ],
+              },
+            },
+            {
+              'providerId': 'codex-1',
+              'providerName': 'Codex 官方',
+              'providerType': 'codex',
+              'kind': 'rate-limits',
+              'accountId': 'slot-unauth',
+              'loggedIn': false,
+              'snapshot': {'windows': const []},
+            },
+            {
+              'providerId': 'agy-1',
+              'providerName': 'Antigravity',
+              'providerType': 'antigravity',
+              'kind': 'antigravity',
+              'accountId': 'default',
+              'accountLabel': 'Agy 主号',
+              'isActive': true,
+              'loggedIn': true,
+              'checkedAt': nowIso,
+              'stale': !isFollowup,
+              'refreshing': !isFollowup,
+              'antigravity': {
+                'installed': true,
+                'loggedIn': true,
+                'tierName': 'Google AI Pro',
+                'checkedAt': nowIso,
+                'stale': !isFollowup,
+                'refreshing': !isFollowup,
+                'groups': [
+                  {
+                    'name': 'Gemini',
+                    'buckets': [
+                      {
+                        'id': 'b1',
+                        'window': '5h',
+                        'remainingPercent': isFollowup ? 95 : 80,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProviderQuotaSummarySheet(config: config, gatewayApi: api),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(refreshArgs, [false]);
+      expect(find.text('工作主号 · work@example.com'), findsOneWidget);
+      expect(find.text('个人号 · me@example.com'), findsOneWidget);
+      expect(find.text('当前生效'), findsNWidgets(2));
+      expect(find.text('刷新中'), findsOneWidget);
+      expect(find.text('5h · 剩余 80%'), findsOneWidget);
+
+      // 触发单次短延迟补拉（1.8s）后不再继续轮询
+      await tester.pump(const Duration(milliseconds: 1900));
+      await tester.pump();
+      expect(refreshArgs, [false, false]);
+      expect(find.text('5h · 剩余 95%'), findsOneWidget);
+      expect(find.text('刷新中'), findsNothing);
+
+      // 确认无常驻轮询
+      await tester.pump(const Duration(seconds: 5));
+      expect(refreshArgs, [false, false]);
     });
   });
 
@@ -445,6 +668,7 @@ class _FakeQuotaGatewayApi extends GatewayApi {
   Future<ProviderQuotaSummaryModel> fetchProviderQuotaSummary(
     AuthConfig config, {
     bool refresh = false,
+    QuotaQuery? query,
   }) {
     return _loader(refresh);
   }

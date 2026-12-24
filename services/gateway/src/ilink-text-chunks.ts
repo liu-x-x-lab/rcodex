@@ -1,5 +1,6 @@
-// 官方适配器采用 4000 字符；这里按 UTF-8 字节收紧，中文和 emoji 同样留在上限内。
-export const ILINK_TEXT_CHUNK_BYTES = 4_000;
+// 微信 iLink 单条消息实测安全线较窄（~2000 字符级），按 2000 UTF-8 字节保守分片，
+// 既确保中文与 emoji 均不超限，也降低上游静默丢弃或 ret=-2 的风险。
+export const ILINK_TEXT_CHUNK_BYTES = 2_000;
 export const MAX_ILINK_CONTENT_BYTES = 64 * 1024;
 const PREFIX_BUDGET_BYTES = 32;
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import type { GatewayCodexAccountUsage } from "./codex-account-service.js";
 import type { StoredProviderConfig } from "./provider-config.js";
 import {
@@ -80,7 +81,7 @@ class FakeCodexAccountUsage {
   }
 }
 
-test("官方 Codex 返回独立限制窗口且十五秒内命中缓存", async () => {
+test("官方 Codex 返回独立限制窗口，60 秒 fresh、10 分钟 SWR 后同步探测", async () => {
   let now = 1_000;
   const store = new FakeProviderStore(officialProvider);
   const codex = new FakeCodexAccountUsage();
@@ -102,11 +103,71 @@ test("官方 Codex 返回独立限制窗口且十五秒内命中缓存", async (
   assert.equal(first.resetCreditsAvailable, 2);
   assert.equal(codex.calls, 1);
 
-  await service.getSnapshot(officialProvider.id);
+  now += 59_999;
+  assert.deepEqual(await service.getSnapshot(officialProvider.id), first);
   assert.equal(codex.calls, 1);
-  now += 15_001;
-  await service.getSnapshot(officialProvider.id);
+  now += 1;
+  assert.deepEqual(await service.getSnapshot(officialProvider.id), { ...first, stale: true, refreshing: true });
+  assert.deepEqual(await service.getSnapshot(officialProvider.id, true), first);
   assert.equal(codex.calls, 2);
+  now += 660_000;
+  assert.deepEqual(await service.getSnapshot(officialProvider.id), first);
+  assert.equal(codex.calls, 3);
+});
+
+test("Codex 多槽位 SWR 零阻塞且共享两路并发探测，手动刷新等待同一批实时结果", { timeout: 2_000 }, async (t) => {
+  let now = 1_000;
+  let gate = Promise.resolve();
+  const staleProbe = Promise.withResolvers<void>();
+  t.after(() => staleProbe.resolve());
+  const codex = new FakeCodexAccountUsage();
+  const slotIds = ["default", "slot-1", "slot-2", "slot-3", "slot-4", "slot-5"];
+  const probes: string[] = [];
+  const disposed: string[] = [];
+  const service = new ProviderUsageService(new FakeProviderStore(officialProvider), {
+    getSnapshot: () => codex.getSnapshot(),
+    async getSnapshotForAccount(_providerId, accountId, forceRefresh) {
+      assert.ok(accountId);
+      assert.equal(forceRefresh, true);
+      probes.push(accountId);
+      await gate;
+      return { ...await codex.getSnapshot(), fetchedAt: new Date(now).toISOString() };
+    },
+  }, {
+    now: () => now,
+    codexOfficialAccount: {
+      getActiveAccountId: () => "default",
+      listSlotsActiveFirst: () => slotIds.map((id) => ({ id, isDefault: id === "default", hasCredentials: true, createdAt: "", updatedAt: "" })),
+    },
+    disposeCodexAccountRuntime: async (_providerId, accountId) => { disposed.push(accountId); },
+  });
+  const initial = await service.getCodexAccountSnapshots(officialProvider.id);
+  assert.equal(initial.length, slotIds.length);
+
+  now += 60_000;
+  gate = staleProbe.promise;
+  probes.length = 0;
+  disposed.length = 0;
+  const [first, second] = await Promise.all([
+    service.getCodexAccountSnapshots(officialProvider.id),
+    service.getCodexAccountSnapshots(officialProvider.id),
+  ]);
+  assert.deepEqual(first, initial.map((value) => ({ ...value, stale: true, refreshing: true })));
+  assert.deepEqual(second, first);
+  assert.deepEqual(probes, slotIds.slice(0, 2));
+  assert.deepEqual(disposed, []);
+
+  let completed = false;
+  const forced = service.getCodexAccountSnapshots(officialProvider.id, true).then((items) => {
+    completed = true;
+    return items;
+  });
+  await setImmediate();
+  assert.equal(completed, false);
+  staleProbe.resolve();
+  assert.deepEqual(await forced, initial.map((value) => ({ ...value, fetchedAt: new Date(now).toISOString() })));
+  assert.deepEqual(probes, slotIds);
+  assert.deepEqual(disposed.sort(), slotIds.slice(1));
 });
 
 test("OpenAI Compatible 按当前 Provider 配置查询余额", async () => {
@@ -241,7 +302,7 @@ test("多个兼容 Provider 的缓存和并发请求互相隔离", async () => {
   assert.equal(calls.get("newapi.example"), 2);
   assert.equal(calls.get("backup.example"), 2);
 
-  now += 15_001;
+  now += 60_000;
   await service.getSnapshot(secondProvider.id);
   assert.equal(calls.get("newapi.example"), 2);
   assert.equal(calls.get("backup.example"), 4);
@@ -297,6 +358,100 @@ test("旧配置慢请求完成后不会覆盖新配置缓存", async () => {
   assert.equal(balanceUsed(next), 4);
   assert.deepEqual(cached, next);
   assert.equal(newHostCalls, 2);
+});
+
+test("Codex 多槽位并发上限 2 路、切号保留缓存并更新 isActive，失败输出脱敏诊断日志", { timeout: 2_000 }, async (t) => {
+  let now = 1_000_000;
+  let activeAccountId = "default";
+  let currentInFlight = 0;
+  let maxInFlight = 0;
+  let slotProbeCount = 0;
+  let failSlot2 = false;
+  let hangSlot3 = false;
+  const hangGate = Promise.withResolvers<void>();
+  t.after(() => hangGate.resolve());
+  const slots = ["default", "slot-1", "slot-2", "slot-3"].map((id) => ({
+    id,
+    isDefault: id === "default",
+    hasCredentials: true,
+    createdAt: "",
+    updatedAt: "",
+  }));
+  const accounts = new (await import("./codex-account-service.js")).CodexAccountService({
+    onNotification() { return () => {}; },
+    async readAccount(options) {
+      const id = options?.codexAccountId ?? "default";
+      return { account: { type: "chatgpt", planType: "plus", email: `${id}@secret-mail.example` }, requiresOpenaiAuth: true };
+    },
+    async readAccountRateLimits(options) {
+      const id = options?.codexAccountId ?? "default";
+      slotProbeCount += 1;
+      currentInFlight += 1;
+      maxInFlight = Math.max(maxInFlight, currentInFlight);
+      await setImmediate();
+      try {
+        if (failSlot2 && id === "slot-2") {
+          throw new Error("401 unauthorized bearer sk-secret-token-value https://internal/secret");
+        }
+        if (hangSlot3 && id === "slot-3") {
+          await hangGate.promise;
+        }
+        return { rateLimits: { limitId: "codex", primary: { usedPercent: 25, windowDurationMins: 300 } } };
+      } finally {
+        currentInFlight -= 1;
+      }
+    },
+    async readAccountUsage() {
+      return {};
+    },
+  }, { now: () => now });
+  t.after(() => accounts.dispose());
+
+  const service = new ProviderUsageService(new FakeProviderStore(officialProvider), accounts, {
+    now: () => now,
+    codexSlotProbeTimeoutMs: 40,
+    codexOfficialAccount: {
+      getActiveAccountId: () => activeAccountId,
+      listSlotsActiveFirst: () => [...slots].sort((a, b) => Number(b.id === activeAccountId) - Number(a.id === activeAccountId)),
+    },
+  });
+
+  const first = await service.getCodexAccountSnapshots(officialProvider.id, false);
+  assert.equal(first.length, 4);
+  assert.equal(maxInFlight, 2);
+  assert.equal(slotProbeCount, 4);
+  assert.equal(first.find((s) => s.kind === "rate-limits" && s.accountId === "default")?.isActive, true);
+
+  // 模拟切号：只清缺省路由缓存，保留全部槽位缓存且零重查，仅覆写最新 isActive
+  activeAccountId = "slot-1";
+  accounts.clearDefaultRouteCache();
+  service.clearDefaultCodexRouteCache();
+  const afterSwitch = await service.getCodexAccountSnapshots(officialProvider.id, false);
+  assert.equal(slotProbeCount, 4);
+  assert.equal(afterSwitch.find((s) => s.kind === "rate-limits" && s.accountId === "default")?.isActive, false);
+  assert.equal(afterSwitch.find((s) => s.kind === "rate-limits" && s.accountId === "slot-1")?.isActive, true);
+
+  // 验证探测失败（鉴权错误 + 单槽位超时）输出脱敏诊断日志且不泄漏敏感凭据/邮箱
+  const warnLines: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnLines.push(args.map((a) => String(a)).join(" "));
+  };
+  t.after(() => { console.warn = origWarn; });
+
+  failSlot2 = true;
+  hangSlot3 = true;
+  now += 20_000;
+  const failed = await service.getCodexAccountSnapshots(officialProvider.id, true);
+  hangGate.resolve();
+  assert.equal(failed.length, 4);
+  const slot2 = failed.find((s) => s.kind === "rate-limits" && s.accountId === "slot-2");
+  const slot3 = failed.find((s) => s.kind === "rate-limits" && s.accountId === "slot-3");
+  assert.ok(slot2?.kind === "rate-limits" && slot2.error);
+  assert.ok(slot3?.kind === "rate-limits" && slot3.error);
+  assert.equal(warnLines.some((line) => line.includes("[codex-quota] slot=slot-2 active=false error=auth_401")), true);
+  assert.equal(warnLines.some((line) => line.includes("[codex-quota] slot=slot-3 active=false error=codex_slot_probe_timeout")), true);
+  assert.doesNotMatch(warnLines.join("\n"), /secret-mail|sk-secret-token|internal\/secret/);
 });
 
 function pickUnsupported(snapshot: ProviderUsageSnapshot) {

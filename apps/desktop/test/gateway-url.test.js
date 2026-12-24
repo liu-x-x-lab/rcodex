@@ -6,8 +6,11 @@ import {
   gatewayRoutePrefix,
   gatewayStoragePartition,
   gatewayWebOrigin,
+  isLocalProxyGatewayOrigin,
   isUrlWithinGatewayScope,
   normalizeGatewayOrigin,
+  parseLocalProxyGatewayOrigin,
+  relayGatewayId,
 } from "../src/gateway-url.js";
 
 test("Gateway 地址会规范化为 origin", () => {
@@ -153,4 +156,52 @@ test("Relay 导航只允许当前 Gateway 路径范围", () => {
     isUrlWithinGatewayScope("https://gateway.example.com/rcodex/file.zip", direct),
     true,
   );
+});
+
+test("relayGatewayId 与本地 P2P 代理入口严格校验并隔离前缀", () => {
+  const relay = "https://relay.rcodex.org/gw-1234567890abcdef";
+  const localProxy = "http://127.0.0.1:48787/gw-1234567890abcdef";
+
+  assert.equal(relayGatewayId(relay), "gw-1234567890abcdef");
+  assert.equal(relayGatewayId(`${relay}/console`), "gw-1234567890abcdef");
+  assert.equal(relayGatewayId(new URL(relay)), "gw-1234567890abcdef");
+  assert.equal(relayGatewayId("https://gateway.example.com"), "");
+  assert.equal(relayGatewayId(localProxy), "");
+  assert.equal(relayGatewayId("not-a-url"), "");
+
+  assert.equal(isLocalProxyGatewayOrigin(localProxy), true);
+  assert.deepEqual(parseLocalProxyGatewayOrigin(`${localProxy}/console`), {
+    gatewayId: "gw-1234567890abcdef",
+    origin: "http://127.0.0.1:48787",
+    prefix: "/gw-1234567890abcdef",
+    baseOrigin: localProxy,
+  });
+
+  // 本地代理入口不能通过用户输入校验保存为空间配置。
+  assert.throws(() => normalizeGatewayOrigin(localProxy));
+  for (const invalidProxy of [
+    "https://127.0.0.1:48787/gw-1234567890abcdef",
+    "http://127.0.0.1/gw-1234567890abcdef",
+    "http://localhost:48787/gw-1234567890abcdef",
+    "http://127.0.0.1:48787/gw-1234567890abcdef/admin",
+    "http://127.0.0.1:48787/gw-1234567890abcdef?token=1",
+    "http://user:pass@127.0.0.1:48787/gw-1234567890abcdef",
+  ]) {
+    assert.equal(isLocalProxyGatewayOrigin(invalidProxy), false, invalidProxy);
+  }
+
+  assert.equal(gatewayWebOrigin(localProxy), "http://127.0.0.1:48787");
+  assert.equal(gatewayRoutePrefix(localProxy), "/gw-1234567890abcdef");
+  assert.equal(
+    gatewayStoragePartition(localProxy),
+    "persist:rcodex-console-relay-gw-1234567890abcdef",
+  );
+  assert.equal(gatewayHealthUrl(localProxy), `${localProxy}/healthz`);
+  assert.equal(gatewayConsoleUrl(localProxy), `${localProxy}/console`);
+  assert.equal(isUrlWithinGatewayScope(`${localProxy}/console/sessions`, localProxy), true);
+  assert.equal(
+    isUrlWithinGatewayScope("http://127.0.0.1:48787/gw-fedcba0987654321/console", localProxy),
+    false,
+  );
+  assert.equal(isUrlWithinGatewayScope("http://127.0.0.1:48787/admin", localProxy), false);
 });

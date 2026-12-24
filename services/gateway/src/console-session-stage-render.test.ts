@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 class Row {
   dataset: Record<string, string> = {};
@@ -40,11 +41,11 @@ class List {
 }
 
 function renderer() {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const stage = source.slice(source.indexOf("function renderSessionStageEvents("), source.indexOf("function sessionStageStatusLabel("));
   const reconcile = source.slice(source.indexOf("function sessionMessagePredecessorKey("), source.indexOf("function reconcileSessionMessageViews("));
   // 执行真实协调逻辑；只替换 DOM 和单行渲染，验证节点身份与移除次数。
-  return runInNewContext(`${stage}\n${reconcile}\nrenderSessionStageEvents`, {
+  const sandbox: Record<string, unknown> = {
     adoptUnchangedMarkdownBlocks() {},
     clearNode(list: List) { for (const row of [...list.children]) row.remove(); },
     sessionMessageDomKey(view: any, index: number) { return view.id || String(index); },
@@ -52,7 +53,9 @@ function renderer() {
     createSessionMessageRow(view: any, key: string) {
       const row = new Row(); row.dataset.messageId = key; row.rcodexMessageView = view; return row;
     },
-  });
+  };
+  sandbox.ctx = sandbox;
+  return runInNewContext(`${stage}\n${reconcile}\nrenderSessionStageEvents`, sandbox);
 }
 
 test("Console 处理过程的耗时更新保留全部记录及展开状态", () => {

@@ -7,6 +7,7 @@ import {
   isGpt56ModelSlug,
   selectCodexModelMetadataProfile,
 } from "./codex-model-metadata-profile.js";
+import { adaptCodexModelInstructions } from "./codex-model-instructions-adapter.js";
 import { resolveExplicitModelCapability, resolveModelReasoning, resolveModelServiceTiers } from "./model-reasoning-policy.js";
 
 export interface CodexModelCatalog {
@@ -15,6 +16,8 @@ export interface CodexModelCatalog {
 
 export interface BuildCodexModelCatalogOptions {
   useResponsesLite?: boolean;
+  /** 仅启用标准客户端 function 工具：关闭 custom（freeform apply_patch）与服务端 tool_search。 */
+  functionToolsOnly?: boolean;
   providerConfigId?: string;
 }
 
@@ -56,6 +59,13 @@ export function buildCodexModelCatalog(
     if (typeof options.useResponsesLite === "boolean") {
       metadata.use_responses_lite = options.useResponsesLite;
     }
+    if (options.functionToolsOnly) {
+      // 第三方 Responses 端点常只支持标准客户端 function 工具与标准 ImageDetail（auto/low/high），
+      // 关闭 OpenAI 专有的 custom（freeform apply_patch）、tool_search 与 image detail="original" 避免 400 拒收。
+      metadata.apply_patch_tool_type = null;
+      metadata.supports_search_tool = false;
+      metadata.supports_image_detail_original = false;
+    }
     // 运行模板只提供执行元数据；推理、速度与显式上下文覆盖均取当前唯一有效模型能力策略。
     const providerRef = { type: "codex" as const, ...(options.providerConfigId ? { id: options.providerConfigId } : {}) };
     const capability = resolveModelReasoning(providerRef, model);
@@ -75,6 +85,13 @@ export function buildCodexModelCatalog(
     const explicit = resolveExplicitModelCapability(providerRef, model)?.entry;
     if (explicit?.contextWindow !== undefined) metadata.context_window = explicit.contextWindow;
     if (explicit?.displayName !== undefined) metadata.display_name = explicit.displayName;
+    adaptCodexModelInstructions(metadata, {
+      model,
+      functionToolsOnly: options.functionToolsOnly,
+      exactBundled: profile.exactBundled,
+      profileId: profile.profileId,
+      applyPatchToolType: metadata.apply_patch_tool_type,
+    });
     return metadata;
   });
 

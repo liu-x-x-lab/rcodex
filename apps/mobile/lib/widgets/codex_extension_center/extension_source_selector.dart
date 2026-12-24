@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../di/app_scope.dart';
 import '../../l10n/app_text.dart';
 import '../../models/extension_center.dart';
 import '../../theme/app_settings_style.dart';
@@ -29,7 +30,7 @@ class _ExtensionSourceSelectorState extends State<ExtensionSourceSelector> {
 
   Future<void> _showMenu(ExtensionSourceModel selected) async {
     if (_menuOpen) return;
-    FocusManager.instance.primaryFocus?.unfocus();
+    AppScope.read(context).binding.focusManager.primaryFocus?.unfocus();
     setState(() => _menuOpen = true);
     try {
       final sourceId = await showExtensionSourceMenu(

@@ -1,0 +1,161 @@
+#!/bin/sh
+set -eu
+# 仅作为专用非特权账号的 SSH 强制命令，不解析客户端任意命令。
+SOCK_PATH="${RCODEX_VM_AGENT_SOCK:-/run/rcodex-chrome/agent.sock}"
+VNC_HOST="${RCODEX_VM_VNC_HOST:-127.0.0.1}"
+VNC_PORT="${RCODEX_VM_VNC_PORT:-5904}"
+PERSISTENT_PROFILE="${RCODEX_VM_PERSISTENT_PROFILE:-1}"
+
+case "${SSH_ORIGINAL_COMMAND:-}" in
+  '/usr/local/libexec/rcodex-vm-agent --stdio')
+    MODE=stdio
+    ;;
+  '/usr/local/libexec/rcodex-vm-agent --probe')
+    MODE=probe
+    ;;
+  '/usr/local/libexec/rcodex-vm-agent --vnc')
+    MODE=vnc
+    ;;
+  *)
+    exit 126
+    ;;
+esac
+
+# 严禁经此桥接连向非回环地址，确保 VNC 流量仅在宿主机本地回环透传。
+case "$VNC_HOST" in
+  127.0.0.1|localhost|::1)
+    ;;
+  *)
+    exit 126
+    ;;
+esac
+
+NODE_BIN=""
+for candidate in /usr/local/bin/node /usr/bin/node; do
+  if [ -x "$candidate" ]; then
+    NODE_BIN="$candidate"
+    break
+  fi
+done
+if [ -z "$NODE_BIN" ]; then
+  NODE_BIN="$(command -v node 2>/dev/null || true)"
+fi
+test -n "$NODE_BIN" || exit 127
+
+if [ "$MODE" = "probe" ]; then
+  exec "$NODE_BIN" -e '
+const fs = require("node:fs");
+const net = require("node:net");
+const [sockPath, vncHost, vncPortRaw, persistentRaw] = process.argv.slice(1);
+const vncPort = Number(vncPortRaw);
+const persistentProfile = persistentRaw !== "0" && persistentRaw !== "false";
+
+try {
+  const s = fs.statSync(sockPath);
+  if (!s.isSocket()) process.exit(1);
+  fs.accessSync(sockPath, fs.constants.R_OK | fs.constants.W_OK);
+} catch {
+  process.exit(1);
+}
+
+const finish = (vncReady) => {
+  process.stdout.write(JSON.stringify({ ok: true, vnc: vncReady, persistentProfile }) + "\n", () => process.exit(0));
+};
+
+if (!Number.isInteger(vncPort) || vncPort < 1 || vncPort > 65535) {
+  finish(false);
+} else {
+  let done = false;
+  const sock = net.createConnection({ host: vncHost, port: vncPort });
+  const endProbe = (ok) => {
+    if (done) return;
+    done = true;
+    sock.destroy();
+    finish(ok);
+  };
+  sock.setTimeout(1000, () => endProbe(false));
+  sock.once("connect", () => endProbe(true));
+  sock.once("error", () => endProbe(false));
+}
+' "$SOCK_PATH" "$VNC_HOST" "$VNC_PORT" "$PERSISTENT_PROFILE"
+fi
+
+if [ "$MODE" = "vnc" ]; then
+  exec "$NODE_BIN" -e '
+const net = require("node:net");
+const [vncHost, vncPortRaw] = process.argv.slice(1);
+const vncPort = Number(vncPortRaw);
+if (!Number.isInteger(vncPort) || vncPort < 1 || vncPort > 65535) {
+  process.exit(126);
+}
+const sock = net.createConnection({ host: vncHost, port: vncPort });
+let exited = false;
+let halfCloseTimer;
+const done = (code) => {
+  if (exited) return;
+  exited = true;
+  clearTimeout(deadline);
+  clearTimeout(halfCloseTimer);
+  sock.destroy();
+  process.exit(code);
+};
+const deadline = setTimeout(() => done(124), 1800 * 1000);
+deadline.unref();
+process.stdin.pause();
+sock.on("connect", () => {
+  process.stdin.pipe(sock, { end: false });
+  sock.pipe(process.stdout, { end: false });
+});
+process.stdin.on("end", () => {
+  sock.end();
+  halfCloseTimer = setTimeout(() => done(0), 2000);
+  halfCloseTimer.unref();
+});
+sock.on("end", () => {
+  process.stdout.end(() => done(0));
+});
+sock.on("error", () => done(1));
+process.stdin.on("error", () => done(1));
+process.stdout.on("error", () => done(1));
+for (const sig of ["SIGTERM", "SIGHUP", "SIGINT"]) {
+  process.on(sig, () => done(0));
+}
+' "$VNC_HOST" "$VNC_PORT"
+fi
+
+# 使用 Node.js 原生 Unix Socket 双向透传 stdio，避免依赖宿主安装 socat。
+exec "$NODE_BIN" -e '
+const net = require("node:net");
+const sock = net.createConnection(process.argv[1]);
+let exited = false;
+let halfCloseTimer;
+const done = (code) => {
+  if (exited) return;
+  exited = true;
+  clearTimeout(deadline);
+  clearTimeout(halfCloseTimer);
+  sock.destroy();
+  process.exit(code);
+};
+const deadline = setTimeout(() => done(124), 1800 * 1000);
+deadline.unref();
+process.stdin.pause();
+sock.on("connect", () => {
+  process.stdin.pipe(sock, { end: false });
+  sock.pipe(process.stdout, { end: false });
+});
+process.stdin.on("end", () => {
+  sock.end();
+  halfCloseTimer = setTimeout(() => done(0), 2000);
+  halfCloseTimer.unref();
+});
+sock.on("end", () => {
+  process.stdout.end(() => done(0));
+});
+sock.on("error", () => done(1));
+process.stdin.on("error", () => done(1));
+process.stdout.on("error", () => done(1));
+for (const sig of ["SIGTERM", "SIGHUP", "SIGINT"]) {
+  process.on(sig, () => done(0));
+}
+' "$SOCK_PATH"

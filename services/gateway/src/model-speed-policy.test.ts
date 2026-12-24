@@ -47,13 +47,17 @@ test("Fast不能跨协议或完整ID匹配，未接通道的协议拒绝Fast", (
   assert.deepEqual(index.resolveServiceTiers("codex", "speed-exact"), both);
 });
 
-test("6.2 型号默认 low 并保留六档推理，仅已确认快速通道的型号提供 Fast", () => {
+test("6.2/6.3 型号默认 low 并保留六档推理，仅已确认快速通道的型号提供 Fast", () => {
   const builtin = policyRuntime.getBuiltinModelReasoningPolicy();
   const fast = builtin.models.filter((item) => item.serviceTiers?.includes("fast"));
   assert.deepEqual(fast.map((item) => item.model).sort(), [
-    "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+    "gpt-6.3-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
     "gpt-5.6-luna", "gpt-5.5", "codex-auto-review",
   ].sort());
+  const astra63 = builtin.models.find((item) => item.protocol === "codex" && item.model === "gpt-6.3-astra");
+  assert.deepEqual(astra63?.efforts, ["low", "medium", "high", "xhigh", "max", "ultra"]);
+  assert.equal(astra63?.defaultEffort, "low");
+  assert.deepEqual(astra63?.serviceTiers, both);
   for (const model of ["gpt-6.2-astra", "gpt-6.2-sol"]) {
     const rule = builtin.models.find((item) => item.protocol === "codex" && item.model === model);
     assert.deepEqual(rule?.efforts, ["low", "medium", "high", "xhigh", "max", "ultra"]);

@@ -13,6 +13,8 @@ import type {
 import { isScheduleDue } from "./schedule.js";
 
 export const MAX_ACTIVE_SCHEDULES = 500;
+/** 单个小助手或协作群允许同时处于 active 状态的定时任务上限，避免无人值守失控堆积。 */
+export const MAX_ACTIVE_SCHEDULES_PER_TARGET = 20;
 export const MAX_RUN_ENTRIES = 2_000;
 export const MAX_OUTBOX_ENTRIES = 5_000;
 export const MAX_OUTBOX_CONTENT_BYTES = 8 * 1024 * 1024;
@@ -40,9 +42,18 @@ export interface ScheduleStoreChangeHandlers {
 export interface ScheduleListQuery {
   status?: ScheduleDefinition["status"];
   executionMode?: ScheduleDefinition["executionMode"];
+  targetBotId?: string;
+  targetGroupId?: string;
   search?: string;
   offset?: number;
   limit?: number;
+}
+
+export interface TargetScheduleSummary {
+  totalCount: number;
+  activeCount: number;
+  runningCount: number;
+  nextRunAt?: string;
 }
 
 export interface ScheduleRunListQuery {
@@ -161,17 +172,23 @@ export class ScheduleStore {
 
   listSchedules(query: ScheduleListQuery = {}): Page<ScheduleDefinition> {
     const search = query.search?.trim().toLocaleLowerCase();
+    const targetBotId = query.targetBotId?.trim();
+    const targetGroupId = query.targetGroupId?.trim();
     const filtered = this.listAllSchedules()
       .filter((schedule) => !query.status || schedule.status === query.status)
       .filter((schedule) =>
         !query.executionMode || schedule.executionMode === query.executionMode
       )
+      .filter((schedule) => !targetBotId || schedule.targetBotId === targetBotId)
+      .filter((schedule) => !targetGroupId || schedule.targetGroupId === targetGroupId)
       .filter((schedule) => {
         if (!search) {
           return true;
         }
         return schedule.name.toLocaleLowerCase().includes(search)
-          || schedule.description.toLocaleLowerCase().includes(search);
+          || schedule.description.toLocaleLowerCase().includes(search)
+          || (schedule.targetBotName?.toLocaleLowerCase().includes(search) ?? false)
+          || (schedule.targetGroupName?.toLocaleLowerCase().includes(search) ?? false);
       })
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     return page(filtered, query.offset, query.limit);
@@ -190,6 +207,9 @@ export class ScheduleStore {
       && this.activeScheduleCount() >= MAX_ACTIVE_SCHEDULES
     ) {
       throw new Error("schedule_active_limit_exceeded");
+    }
+    if (schedule.status === "active") {
+      this.assertTargetActiveQuota(schedule);
     }
     this.schedules.set(schedule.id, schedule);
     this.notifySchedules();
@@ -218,6 +238,9 @@ export class ScheduleStore {
       && this.activeScheduleCount() >= MAX_ACTIVE_SCHEDULES
     ) {
       throw new Error("schedule_active_limit_exceeded");
+    }
+    if (candidate.status === "active") {
+      this.assertTargetActiveQuota(candidate, current.id);
     }
     const updated = {
       ...candidate,
@@ -401,6 +424,63 @@ export class ScheduleStore {
     );
   }
 
+  /** 返回指定定时任务当前正在运行或排队中的最新一次执行记录（无则返回 undefined）。 */
+  getActiveRunBySchedule(scheduleId: string): ScheduleRun | undefined {
+    let latest: ScheduleRun | undefined;
+    for (const run of this.runs.values()) {
+      if (
+        run.scheduleId === scheduleId
+        && (run.status === "queued"
+          || run.status === "waiting_session"
+          || run.status === "running")
+      ) {
+        if (!latest || run.plannedAt.localeCompare(latest.plannedAt) > 0) {
+          latest = run;
+        }
+      }
+    }
+    return latest;
+  }
+
+  /** O(N) 有界聚合某个小助手或协作群名下的调度状态摘要，供列表角标与头部状态条直接展示。 */
+  summarizeTargetSchedules(target: {
+    botId?: string;
+    groupId?: string;
+  }): TargetScheduleSummary {
+    const botId = target.botId?.trim();
+    const groupId = target.groupId?.trim();
+    if (!botId && !groupId) {
+      return { totalCount: 0, activeCount: 0, runningCount: 0 };
+    }
+    const activeRunScheduleIds = new Set<string>();
+    for (const run of this.runs.values()) {
+      if (run.status === "queued" || run.status === "waiting_session" || run.status === "running") {
+        activeRunScheduleIds.add(run.scheduleId);
+      }
+    }
+    let totalCount = 0;
+    let activeCount = 0;
+    let runningCount = 0;
+    let nextRunAt: string | undefined;
+    for (const schedule of this.schedules.values()) {
+      const matched = botId
+        ? schedule.executionMode === "taskbot" && schedule.targetBotId === botId
+        : schedule.executionMode === "botgroup" && schedule.targetGroupId === groupId;
+      if (!matched) continue;
+      totalCount += 1;
+      if (schedule.status === "active") {
+        activeCount += 1;
+        if (schedule.nextRunAt && (!nextRunAt || schedule.nextRunAt.localeCompare(nextRunAt) < 0)) {
+          nextRunAt = schedule.nextRunAt;
+        }
+      }
+      if (activeRunScheduleIds.has(schedule.id)) {
+        runningCount += 1;
+      }
+    }
+    return { totalCount, activeCount, runningCount, ...(nextRunAt ? { nextRunAt } : {}) };
+  }
+
   enqueueNotification(input: {
     scheduleRunId: string;
     scheduleId: string;
@@ -530,6 +610,44 @@ export class ScheduleStore {
       }
     }
     return count;
+  }
+
+  private assertTargetActiveQuota(
+    schedule: Pick<ScheduleDefinition, "executionMode" | "targetBotId" | "targetGroupId">,
+    excludeScheduleId?: string,
+  ): void {
+    if (schedule.executionMode === "taskbot" && schedule.targetBotId) {
+      let count = 0;
+      for (const existing of this.schedules.values()) {
+        if (
+          existing.id !== excludeScheduleId
+          && existing.status === "active"
+          && existing.executionMode === "taskbot"
+          && existing.targetBotId === schedule.targetBotId
+        ) {
+          count += 1;
+        }
+      }
+      if (count >= MAX_ACTIVE_SCHEDULES_PER_TARGET) {
+        throw new Error("schedule_target_active_limit_exceeded");
+      }
+    }
+    if (schedule.executionMode === "botgroup" && schedule.targetGroupId) {
+      let count = 0;
+      for (const existing of this.schedules.values()) {
+        if (
+          existing.id !== excludeScheduleId
+          && existing.status === "active"
+          && existing.executionMode === "botgroup"
+          && existing.targetGroupId === schedule.targetGroupId
+        ) {
+          count += 1;
+        }
+      }
+      if (count >= MAX_ACTIVE_SCHEDULES_PER_TARGET) {
+        throw new Error("schedule_target_active_limit_exceeded");
+      }
+    }
   }
 
   private trimRuns(): void {

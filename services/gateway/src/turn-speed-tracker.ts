@@ -15,16 +15,19 @@ export interface TurnSpeedMetrics {
   nonLlmMs?: number;
   /** 首字延迟（毫秒，从 turn/started 到首个流式输出 delta）。 */
   ttftMs?: number;
+  toolCallCount?: number;
 }
 
 interface SessionTurnSpeedState {
   turnId: string;
   startedAtMs?: number;
+  completedAtMs?: number;
   firstOutputAtMs?: number;
   lastOutputAtMs?: number;
   agentDeltaCount: number;
   reasoningDeltaCount: number;
   hadToolCall: boolean;
+  toolCallCount: number;
   /** 正在执行的工具与人工等待集合（用区间并集扣除，并行工具和嵌套审批不会重复扣除）。 */
   activeNonLlmKeys: Set<string>;
   nonLlmPauseStartMs?: number;
@@ -109,7 +112,7 @@ export class TurnSpeedTracker {
       return payload;
     }
 
-    if (eventType === "item/agentMessage/delta" || eventType === "item/reasoning/textDelta") {
+    if (eventType === "item/agentMessage/delta" || eventType === "item/reasoning/textDelta" || eventType === "item/reasoning/summaryTextDelta") {
       const state = this.ensureActiveTurn(sessionId, turnId, nowMs);
       // 某些适配层未显式发出匿名工具的 item/completed，收到新流式输出说明模型已恢复生成，自动收口匿名工具停顿。
       this.closeAnonymousTools(state, nowMs);
@@ -117,7 +120,7 @@ export class TurnSpeedTracker {
         state.firstOutputAtMs = nowMs;
       }
       state.lastOutputAtMs = nowMs;
-      if (eventType === "item/reasoning/textDelta") {
+      if (eventType === "item/reasoning/textDelta" || eventType === "item/reasoning/summaryTextDelta") {
         state.reasoningDeltaCount += 1;
       } else {
         state.agentDeltaCount += 1;
@@ -129,6 +132,7 @@ export class TurnSpeedTracker {
       const { type, key } = readItemIdentity(jsonPayload);
       if (type && !isTextGenerationItemType(type)) {
         const state = this.ensureActiveTurn(sessionId, turnId, nowMs);
+        state.toolCallCount++;
         this.enterNonLlm(state, key, nowMs);
       }
       return payload;
@@ -149,8 +153,9 @@ export class TurnSpeedTracker {
 
     if (eventType === "turn/completed") {
       const state = this.sessions.get(sessionId);
-      if (state) {
-        this.resetTurnTiming(state);
+      // 收尾计量可能晚于完成事件，保留计时并冻结结束时间，下一轮启动立即重置。
+      if (state && (!turnId || !state.turnId || state.turnId === turnId)) {
+        state.completedAtMs ??= nowMs;
       }
       return payload;
     }
@@ -193,6 +198,7 @@ export class TurnSpeedTracker {
       agentDeltaCount: 0,
       reasoningDeltaCount: 0,
       hadToolCall: false,
+      toolCallCount: 0,
       activeNonLlmKeys: new Set<string>(),
       accumulatedNonLlmMs: 0,
       prevTotalOutputTokens: 0,
@@ -218,12 +224,14 @@ export class TurnSpeedTracker {
   }
 
   private resetTurnTiming(state: SessionTurnSpeedState): void {
+    state.completedAtMs = undefined;
     state.startedAtMs = undefined;
     state.firstOutputAtMs = undefined;
     state.lastOutputAtMs = undefined;
     state.agentDeltaCount = 0;
     state.reasoningDeltaCount = 0;
     state.hadToolCall = false;
+    state.toolCallCount = 0;
     state.activeNonLlmKeys.clear();
     state.nonLlmPauseStartMs = undefined;
     state.accumulatedNonLlmMs = 0;
@@ -296,6 +304,12 @@ export class TurnSpeedTracker {
       return payload;
     }
 
+    const current = this.sessions.get(payload.sessionId);
+    if (current?.turnId && turnId && current.turnId !== turnId) return payload;
+    if (current?.completedAtMs !== undefined) {
+      if (nowMs - current.completedAtMs > 2000) return payload;
+      nowMs = current.completedAtMs;
+    }
     const state = this.ensureActiveTurn(payload.sessionId, turnId, nowMs);
     const { outputTokens, reasoningOutputTokens } = this.extractTurnOutputTokens(tokenUsage, state);
     if (outputTokens <= 0) {
@@ -335,6 +349,7 @@ export class TurnSpeedTracker {
       : undefined;
 
     const turnSpeed: TurnSpeedMetrics = {
+      toolCallCount: state.toolCallCount,
       tokensPerSecond,
       outputTokens,
       generationMs: Math.round(generationMs),
@@ -384,16 +399,7 @@ export class TurnSpeedTracker {
       };
     }
 
-    // 2. 次优读取单轮 last 块（DeepSeek / Codex 单次更新）
-    const fromLast = readPositiveInt(last?.outputTokens);
-    if (fromLast > 0) {
-      return {
-        outputTokens: fromLast,
-        reasoningOutputTokens: readPositiveInt(last?.reasoningOutputTokens),
-      };
-    }
-
-    // 3. 累计模式通过与本轮起始总输出做差得到本轮输出 Token
+    // 2. 累计模式通过与本轮起始总输出做差得到本轮输出 Token
     if (!isDelta && total) {
       const totalOutput = readPositiveInt(total.outputTokens);
       if (totalOutput > state.turnStartTotalOutputTokens) {
@@ -404,6 +410,15 @@ export class TurnSpeedTracker {
         };
       }
     }
+    // 3. 兜底读取单轮 last 块（DeepSeek / Codex 单次更新）
+    const fromLast = readPositiveInt(last?.outputTokens);
+    if (fromLast > 0) {
+      return {
+        outputTokens: fromLast,
+        reasoningOutputTokens: readPositiveInt(last?.reasoningOutputTokens),
+      };
+    }
+
     return { outputTokens: 0, reasoningOutputTokens: 0 };
   }
 }

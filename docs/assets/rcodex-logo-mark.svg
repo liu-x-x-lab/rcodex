@@ -1,27 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
-  <defs>
-    <linearGradient id="rcBlue" x1="598" y1="230" x2="598" y2="806" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3775FF"/>
-      <stop offset="0.46" stop-color="#2767F1"/>
-      <stop offset="1" stop-color="#1150CF"/>
-    </linearGradient>
-    <linearGradient id="rcNavy" x1="300" y1="338" x2="390" y2="794" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#253B5B"/>
-      <stop offset="1" stop-color="#08152A"/>
-    </linearGradient>
-    <filter id="markShadow" x="120" y="170" width="800" height="700" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
-      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#071225" flood-opacity="0.16"/>
-    </filter>
-  </defs>
-
-  <rect width="1024" height="1024" fill="#FFFFFF"/>
-  <g filter="url(#markShadow)">
-    <path fill="url(#rcBlue)" fill-rule="evenodd" d="
-      M348 506 L348 545 L354 584 L369 630 L388 667 L415 704 L447 736 L467 752 L488 766 L523 784 L558 796 L579 801 L606 805 L662 805 L698 799 L734 788 L776 768 L811 744 L838 720 L846 710 L846 702 L844 698 L780 637 L776 635 L768 636 L747 656 L721 674 L693 687 L669 694 L649 697 L615 697 L594 694 L559 683 L536 671 L514 655 L492 633 L476 611 L462 583 L454 559 L449 526 L450 496 L422 490 L395 490 L368 496 Z
-      M413 339 L439 342 L466 349 L487 357 L516 373 L526 365 L547 352 L583 338 L617 332 L656 333 L692 342 L722 356 L744 371 L769 395 L773 397 L779 397 L788 390 L844 336 L846 332 L846 323 L836 311 L804 284 L774 265 L736 248 L698 237 L656 231 L612 231 L582 235 L550 243 L523 253 L504 262 L479 277 L455 295 L426 323 Z
-    "/>
-    <path fill="url(#rcNavy)" fill-rule="evenodd" d="
-      M514 372 L494 361 L475 353 L434 342 L409 339 L381 339 L354 342 L328 348 L310 354 L284 366 L260 381 L247 391 L219 419 L201 444 L187 470 L176 500 L170 531 L169 787 L173 792 L178 794 L269 794 L272 793 L277 787 L278 554 L282 534 L287 521 L303 495 L319 479 L338 466 L356 458 L376 453 L418 453 L439 459 L456 467 L463 444 L477 417 L495 393 L515 374 Z
-    "/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64" fill="none">
+  <title>rCodex Mark — r-Branch (Light)</title>
+  <path
+    d="M 20 49 V 28 A 12 12 0 0 1 32 16 H 44"
+    stroke="#141413"
+    stroke-width="8.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="40" cy="40" r="7.2" fill="#D94E2A"/>
 </svg>

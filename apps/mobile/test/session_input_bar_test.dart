@@ -772,7 +772,7 @@ void main() {
 
     const promptStripKey = ValueKey('session-quick-prompt-strip');
     expect(find.byKey(promptStripKey), findsOneWidget);
-    expect(find.byType(AnimatedSize), findsOneWidget);
+    expect(find.byType(AnimatedSize), findsNothing);
 
     await tester.enterText(find.byType(TextField), '正在输入');
     await tester.pump();
@@ -956,11 +956,11 @@ void main() {
     expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     expect(model, findsOneWidget);
     expect(permission, findsOneWidget);
-    expect(tester.getSize(permission), const Size.square(36));
+    expect(tester.getSize(permission), const Size.square(44));
     expect(
       tester.getSize(strip).height,
-      lessThanOrEqualTo(46),
-      reason: '包含底部 5px 外边距，实际状态条内容高度应不超过 41px',
+      lessThanOrEqualTo(52),
+      reason: '权限热区 44dp，底部外边距 8dp',
     );
     expect(
       tester.getRect(model).right,
@@ -973,7 +973,7 @@ void main() {
     );
     expect(
       tester.getRect(shield).left - tester.getRect(indicator).right,
-      inInclusiveRange(8, 13),
+      inInclusiveRange(12, 17),
     );
     expect(tester.takeException(), isNull);
   });

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'package:flutter/painting.dart';
 
+import '../di/service_registry.dart';
 import '../models/auth_config.dart';
 import 'chat_image_loader.dart';
 import 'gateway_api.dart';
@@ -14,7 +15,12 @@ typedef SessionImagePrefetch =
 
 /// 队列只持有引用，最多两张原图同时下载；失败不在重建时无限重试。
 class SessionImagePrefetcher {
-  SessionImagePrefetcher({required this.load, required this.cache});
+  SessionImagePrefetcher({
+    required this.load,
+    required this.cache,
+    this.maxPrefetchFiles,
+    this.maxPrefetchBytes,
+  });
 
   factory SessionImagePrefetcher.forSession({
     required AuthConfig config,
@@ -22,10 +28,14 @@ class SessionImagePrefetcher {
     required String sessionId,
     GatewayApi api = const GatewayApi(),
     GeneratedImageCacheService? cache,
+    int? maxPrefetchFiles,
+    int? maxPrefetchBytes,
   }) {
-    final store = cache ?? GeneratedImageCacheService.instance;
+    final store = cache ?? ServiceRegistry.generatedImageCache;
     return SessionImagePrefetcher(
       cache: store,
+      maxPrefetchFiles: maxPrefetchFiles,
+      maxPrefetchBytes: maxPrefetchBytes,
       load: (item) async {
         final source = await resolveSessionImageSource(
           item: item,
@@ -42,6 +52,8 @@ class SessionImagePrefetcher {
 
   final SessionImagePrefetch load;
   final GeneratedImageCacheService cache;
+  final int? maxPrefetchFiles;
+  final int? maxPrefetchBytes;
   final _pending = Queue<SessionImageItem>();
   final _seen = <String>{};
   int _workers = 0;
@@ -50,7 +62,8 @@ class SessionImagePrefetcher {
   bool _active = true;
   bool _disposed = false;
   bool get budgetReached =>
-      _bytes >= cache.maxBytes || _files >= cache.maxFiles;
+      _bytes >= (maxPrefetchBytes ?? cache.maxBytes) ||
+      _files >= (maxPrefetchFiles ?? cache.maxFiles);
 
   void update(List<SessionImageItem> images) {
     if (_disposed) return;

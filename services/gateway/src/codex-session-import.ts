@@ -23,7 +23,9 @@ import { MAX_PROVIDER_CONFIGS } from "./provider-config.js";
 
 export interface ImportableThreadSummary {
   id: string;
-  provider: "codex" | "claude-code" | "pi-agent" | "deepseek-harness";
+  /** 向后兼容别名，与 id 保持一致（供旧/新客户端统一读取 threadId）。 */
+  threadId?: string;
+  provider: "codex" | "claude-code" | "pi-agent" | "deepseek-harness" | "antigravity";
   title: string;
   preview: string;
   workspacePath: string;

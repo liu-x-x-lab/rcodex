@@ -126,6 +126,16 @@ test("buildClaudeCodeProcessEnv 注入 Claude Code 运行时环境", () => {
   assert.equal(env.PATH, "/bin");
 });
 
+test("buildClaudeCodeProcessEnv 主目录留空时不传 CLAUDE_CONFIG_DIR", () => {
+  for (const homePath of ["", "  ", undefined as unknown as string]) {
+    const env = buildClaudeCodeProcessEnv({
+      enabled: true, command: "claude", homePath, defaultModel: "", models: [],
+      permissionMode: "default", autoApprove: false,
+    }, { PATH: "/bin", CLAUDE_CONFIG_DIR: "/tmp/old-claude" });
+    assert.equal("CLAUDE_CONFIG_DIR" in env, false);
+  }
+});
+
 test("buildClaudeCodeProcessEnv 不继承未配置的 Anthropic Provider 环境", () => {
   const env = buildClaudeCodeProcessEnv(
     {

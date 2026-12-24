@@ -66,6 +66,7 @@ test("setup 不再把 Gateway 版本写入用户 env", async () => {
 
     const envContent = await readFile(path.join(configDir, "gateway.env"), "utf8");
     assert.match(envContent, /^GATEWAY_HOST=0\.0\.0\.0$/m);
+    assert.match(envContent, /^GATEWAY_ENABLE_CLAUDE_CODE=true$/m);
     assert.match(envContent, /^GATEWAY_APP_RELEASE_DIR=/m);
     assert.match(envContent, /^GATEWAY_UPDATE_MANIFEST_FILE=/m);
     assert.match(envContent, /^CODEX_HOME=\/.+\/\.codex$/m);
@@ -81,7 +82,128 @@ test("setup 不再把 Gateway 版本写入用户 env", async () => {
     assert.doesNotMatch(envContent, /^CODEX_COMMAND=/m);
     assert.doesNotMatch(envContent, /^GATEWAY_VERSION=/m);
     assert.match(result.stdout, /rCodex Gateway config is ready/);
+    assert.match(result.stdout, /Get login token: rcodex-gateway token/);
     assert.doesNotMatch(result.stdout, /[\u4e00-\u9fff]/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("help 与 token 命令支持输出明文 Token、--raw、--url 及缺失配置校验，start 日志不打印 Token", async () => {
+  const helpResult = await execFileAsync(
+    process.execPath,
+    ["--import", "tsx", "src/cli.ts", "help"],
+  );
+  assert.match(helpResult.stdout, /Get login token: rcodex-gateway token/);
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "rcodex-gateway-token-"));
+  const homeDirectory = path.join(tempRoot, "home");
+  const configDir = path.join(tempRoot, "config");
+  const dataDir = path.join(tempRoot, "data");
+  const envPath = path.join(configDir, "gateway.env");
+
+  try {
+    // 1. Missing env file exits 1 with Chinese setup guidance on stderr
+    await assert.rejects(
+      () =>
+        execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "token"], {
+          env: {
+            ...process.env,
+            HOME: homeDirectory,
+            RCODEX_GATEWAY_CONFIG_DIR: configDir,
+            RCODEX_GATEWAY_DATA_DIR: dataDir,
+          },
+        }),
+      (error: unknown) => {
+        const stderr = String(
+          error && typeof error === "object" && "stderr" in error
+            ? (error as { stderr?: unknown }).stderr
+            : error,
+        );
+        const code = error && typeof error === "object" && "code" in error
+          ? (error as { code?: unknown }).code
+          : undefined;
+        assert.equal(code, 1);
+        assert.match(stderr, /未找到 Gateway 配置，请先执行: rcodex-gateway setup/);
+        return true;
+      },
+    );
+
+    // 2. Valid config without Relay public URL
+    await mkdir(configDir, { recursive: true });
+    await writeFile(
+      envPath,
+      [
+        "GATEWAY_PORT=18787",
+        "GATEWAY_AUTH_TOKEN=tok+abc/def=",
+        "GATEWAY_RELAY_PUBLIC_BASE_URL=",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const rawRes = await execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "token", "--raw"], {
+      env: {
+        ...process.env,
+        HOME: homeDirectory,
+        RCODEX_GATEWAY_CONFIG_DIR: configDir,
+        RCODEX_GATEWAY_DATA_DIR: dataDir,
+      },
+    });
+    assert.equal(rawRes.stdout.trim(), "tok+abc/def=");
+    assert.doesNotMatch(rawRes.stdout, /Access Token:/);
+
+    const localUrlRes = await execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "token", "--url"], {
+      env: {
+        ...process.env,
+        HOME: homeDirectory,
+        RCODEX_GATEWAY_CONFIG_DIR: configDir,
+        RCODEX_GATEWAY_DATA_DIR: dataDir,
+      },
+    });
+    assert.equal(localUrlRes.stdout.trim(), "http://127.0.0.1:18787/console/#token=tok%2Babc%2Fdef%3D");
+
+    // 3. Valid config with Relay public base URL
+    await writeFile(
+      envPath,
+      [
+        "GATEWAY_PORT=18787",
+        "GATEWAY_AUTH_TOKEN=tok+abc/def=",
+        "GATEWAY_RELAY_PUBLIC_BASE_URL=https://relay.example.com/gw-123/",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const publicUrlRes = await execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "token", "--url"], {
+      env: {
+        ...process.env,
+        HOME: homeDirectory,
+        RCODEX_GATEWAY_CONFIG_DIR: configDir,
+        RCODEX_GATEWAY_DATA_DIR: dataDir,
+      },
+    });
+    assert.equal(
+      publicUrlRes.stdout.trim(),
+      "https://relay.example.com/gw-123/console/#token=tok%2Babc%2Fdef%3D",
+    );
+
+    const summaryRes = await execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "token"], {
+      env: {
+        ...process.env,
+        HOME: homeDirectory,
+        RCODEX_GATEWAY_CONFIG_DIR: configDir,
+        RCODEX_GATEWAY_DATA_DIR: dataDir,
+      },
+    });
+    assert.match(summaryRes.stdout, /^Access Token: tok\+abc\/def=$/m);
+    assert.match(summaryRes.stdout, /^Local Console: http:\/\/127\.0\.0\.1:18787\/console\/#token=tok%2Babc%2Fdef%3D$/m);
+    assert.match(summaryRes.stdout, /^Public Console: https:\/\/relay\.example\.com\/gw-123\/console\/#token=tok%2Babc%2Fdef%3D$/m);
+
+    // 4. Verify index.ts startup banner does not log config.authToken
+    const indexSource = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+    const bannerBlock = indexSource.match(/function printStartupBanner[\s\S]*?\n\}/)?.[0] ?? "";
+    assert.ok(bannerBlock.length > 0);
+    assert.doesNotMatch(bannerBlock, /authToken/);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
@@ -216,7 +338,8 @@ test("config 输出生效配置并隐藏认证密钥", async () => {
   }
 });
 
-test("Linux service install 生成无引号绝对 WorkingDirectory", async () => {
+// 非 Linux 上不会走 systemctl 测试替身，不能让此用例注册真实后台服务（其他平台执行各自安装分支）。
+test("Linux service install 生成无引号绝对 WorkingDirectory", { skip: process.platform !== "linux" }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "rcodex-gateway-systemd-"));
   const homeDirectory = path.join(tempRoot, "home");
   const configDir = path.join(tempRoot, "config");
@@ -269,6 +392,36 @@ test("Linux service install 生成无引号绝对 WorkingDirectory", async () =>
         "m",
       ),
     );
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("OpenHarmony service install 就绪配置并提示手动启动", { skip: process.platform !== "openharmony" }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "rcodex-gateway-ohos-"));
+  const homeDirectory = path.join(tempRoot, "home");
+  const configDir = path.join(tempRoot, "config");
+  const dataDir = path.join(tempRoot, "data");
+
+  try {
+    await mkdir(homeDirectory, { recursive: true });
+    const result = await execFileAsync(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", "service", "install"],
+      {
+        env: {
+          ...process.env,
+          HOME: homeDirectory,
+          RCODEX_GATEWAY_CONFIG_DIR: configDir,
+          RCODEX_GATEWAY_DATA_DIR: dataDir,
+        },
+      },
+    );
+
+    assert.match(result.stdout, /OpenHarmony 后台服务已就绪/);
+    assert.match(result.stdout, /service start/);
+    const envContent = await readFile(path.join(configDir, "gateway.env"), "utf8");
+    assert.match(envContent, /^GATEWAY_HOST=/m);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

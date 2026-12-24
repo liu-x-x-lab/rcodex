@@ -1,3 +1,5 @@
+import '../features/workspace/state/inline_visualization_controller.dart';
+import '../widgets/target_controller_state.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -6,22 +8,9 @@ import '../widgets/app_floating_scaffold.dart';
 import '../l10n/app_text.dart';
 import '../models/assistant_content_block.dart';
 import '../models/auth_config.dart';
-import '../services/gateway_api.dart';
 
-class InlineVisualizationNavigationPolicy {
-  const InlineVisualizationNavigationPolicy._();
-
-  static bool allows(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) {
-      return false;
-    }
-    if (uri.scheme == 'data') {
-      return true;
-    }
-    return uri.scheme == 'about' && uri.path == 'blank';
-  }
-}
+export '../features/workspace/state/inline_visualization_controller.dart'
+    show InlineVisualizationNavigationPolicy;
 
 class InlineVisualizationScreen extends StatefulWidget {
   const InlineVisualizationScreen({
@@ -42,90 +31,26 @@ class InlineVisualizationScreen extends StatefulWidget {
       _InlineVisualizationScreenState();
 }
 
-class _InlineVisualizationScreenState extends State<InlineVisualizationScreen> {
-  WebViewController? _controller;
-  String? _errorMessage;
-  bool _isLoading = true;
-  int _progress = 0;
-
+class _InlineVisualizationScreenState extends State<InlineVisualizationScreen>
+    with
+        TargetControllerState<
+          InlineVisualizationScreen,
+          InlineVisualizationController
+        > {
+  InlineVisualizationController get c => controller;
   @override
-  void initState() {
-    super.initState();
-    _loadVisualization();
-  }
-
-  Future<void> _loadVisualization() async {
-    setState(() {
-      _controller = null;
-      _errorMessage = null;
-      _isLoading = true;
-      _progress = 0;
-    });
-
-    try {
-      final document = await widget.gatewayApi.fetchInlineVisualization(
-        widget.config,
+  Object identityOf(InlineVisualizationScreen page) =>
+      (page.config, page.gatewayApi, page.sessionId, page.block.file);
+  @override
+  InlineVisualizationController createController() =>
+      InlineVisualizationController(
+        config: widget.config,
+        gatewayApi: widget.gatewayApi,
         sessionId: widget.sessionId,
-        relativePath: widget.block.file,
+        file: widget.block.file,
       );
-      if (!mounted) {
-        return;
-      }
-
-      final controller = WebViewController()
-        ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setBackgroundColor(Colors.white)
-        ..setNavigationDelegate(
-          NavigationDelegate(
-            onNavigationRequest: (request) =>
-                InlineVisualizationNavigationPolicy.allows(request.url)
-                ? NavigationDecision.navigate
-                : NavigationDecision.prevent,
-            onProgress: (progress) {
-              if (mounted) {
-                setState(() => _progress = progress);
-              }
-            },
-            onPageFinished: (_) {
-              if (mounted) {
-                setState(() {
-                  _isLoading = false;
-                  _progress = 100;
-                });
-              }
-            },
-            onWebResourceError: (error) {
-              if (error.isForMainFrame == false || !mounted) {
-                return;
-              }
-              setState(() {
-                _errorMessage = AppText.current('可视化页面加载失败。');
-                _isLoading = false;
-              });
-            },
-          ),
-        );
-      await controller.loadHtmlString(document.html);
-      if (!mounted) {
-        return;
-      }
-      setState(() => _controller = controller);
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _errorMessage = error.toString().replaceFirst(
-          RegExp(r'^Exception:\s*'),
-          '',
-        );
-        _isLoading = false;
-      });
-    }
-  }
-
   @override
-  Widget build(BuildContext context) {
+  Widget buildPage(BuildContext context, InlineVisualizationController c) {
     return AppFloatingScaffold(
       appBar: AppFloatingAppBar(
         title: Text(
@@ -135,7 +60,7 @@ class _InlineVisualizationScreenState extends State<InlineVisualizationScreen> {
         ),
         actions: [
           IconButton(
-            onPressed: _isLoading ? null : _loadVisualization,
+            onPressed: c.isLoading ? null : c.loadVisualization,
             tooltip: context.tr('重新加载'),
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -146,7 +71,7 @@ class _InlineVisualizationScreenState extends State<InlineVisualizationScreen> {
   }
 
   Widget _buildBody(BuildContext context) {
-    if (_errorMessage != null) {
+    if (c.errorMessage != null) {
       return Center(
         child: SingleChildScrollView(
           child: ConstrainedBox(
@@ -163,13 +88,13 @@ class _InlineVisualizationScreenState extends State<InlineVisualizationScreen> {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    _errorMessage!,
+                    c.errorMessage!,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
-                    onPressed: _loadVisualization,
+                    onPressed: c.loadVisualization,
                     icon: const Icon(Icons.refresh_rounded),
                     label: Text(context.tr('重试')),
                   ),
@@ -181,7 +106,7 @@ class _InlineVisualizationScreenState extends State<InlineVisualizationScreen> {
       );
     }
 
-    final controller = _controller;
+    final controller = c.webView;
     if (controller == null) {
       return Center(
         child: Column(
@@ -198,10 +123,10 @@ class _InlineVisualizationScreenState extends State<InlineVisualizationScreen> {
     return Stack(
       children: [
         Positioned.fill(child: WebViewWidget(controller: controller)),
-        if (_isLoading || _progress < 100)
+        if (c.isLoading || c.progress < 100)
           Align(
             alignment: Alignment.topCenter,
-            child: LinearProgressIndicator(value: _progress / 100),
+            child: LinearProgressIndicator(value: c.progress / 100),
           ),
       ],
     );

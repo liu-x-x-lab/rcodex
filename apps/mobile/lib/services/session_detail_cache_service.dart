@@ -29,8 +29,6 @@ class SessionDetailCacheService {
   }) : _sessionLimit = sessionLimit < 1 ? 1 : sessionLimit,
        _cacheByteLimit = cacheByteLimit < 1 ? 1 : cacheByteLimit;
 
-  static final SessionDetailCacheService instance = SessionDetailCacheService();
-
   static const int maxSessions = 5;
   static const int maxCacheBytes = 48 * 1024 * 1024;
 

@@ -18,7 +18,7 @@ const versionNamespace = GatewayNamespace(
   name: '当前工作空间',
   config: updateConfig,
 );
-const releaseNotesUrl = 'https://example.test/releases/latest.html';
+const releaseNotesUrl = 'https://dl.rcodex.org/rcodex/releases/latest.html';
 const upgradeGuideUrl = 'https://example.test/deploy.html';
 const versionDocument = RemoteDocumentModel(
   title: '版本说明',
@@ -70,10 +70,12 @@ class VersionTestApi extends UpdateTestApi {
 class VersionTestManifestApi extends UpdateManifestApi {
   Completer<UpdateManifestModel>? gate;
   Object? error;
+  final urls = <String>[];
   int reads = 0;
 
   @override
   Future<UpdateManifestModel> fetchManifest(String url) async {
+    urls.add(url);
     reads++;
     if (error != null) throw error!;
     return gate == null ? UpdateManifestModel.fromJson({}) : gate!.future;

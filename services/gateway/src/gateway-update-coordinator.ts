@@ -1,3 +1,4 @@
+import { UpdateCheckError } from "./update-network.js";
 export type GatewayUpdatePhase = "idle" | "installing" | "ready" | "restarting" | "failed";
 export type GatewayUpdateStage = GatewayUpdatePhase | "checking" | "verifying";
 
@@ -12,6 +13,8 @@ export interface GatewayUpdateStatus {
   supported?: boolean;
   unsupportedReason?: string;
   errorCode?: string;
+  sourceUrl?: string;
+  hint?: string;
   startedAt?: string;
   updatedAt?: string;
 }
@@ -47,6 +50,7 @@ export class GatewayUpdateCoordinator {
   getStatus(): GatewayUpdateStatus { return { ...this.status }; }
 
   private patch(patch: Partial<GatewayUpdateStatus>): void {
+    if (patch.stage === "checking") { delete this.status.sourceUrl; delete this.status.hint; }
     this.status = { ...this.status, ...patch, updatedAt: new Date().toISOString() };
   }
 
@@ -101,6 +105,11 @@ export class GatewayUpdateCoordinator {
       if (result.currentVersion !== targetVersion) throw new Error("installed_version_mismatch");
       this.patch({ phase: "ready", stage: "ready", installedVersion: result.currentVersion });
     } catch (error) {
+      if (this.status.stage === "checking" && error instanceof UpdateCheckError) {
+        this.patch({ phase: "failed", stage: "failed", installedVersion: "", errorCode: error.errorCode,
+          errorMessage: error.message, sourceUrl: error.sourceUrl, hint: error.hint });
+        return;
+      }
       const detail = error instanceof Error ? error.message : "";
       const [errorCode, errorMessage] = this.status.stage === "checking"
         ? ["check_failed", "无法获取可用更新，请稍后重新检查。"]

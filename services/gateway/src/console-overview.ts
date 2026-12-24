@@ -2,7 +2,7 @@ import {
   buildConsoleQualityAnalytics,
   type ConsoleQualityTone,
 } from "./console-quality-analytics.js";
-import type { RemoteSession } from "./session.js";
+import { isVisibleUserSession, type RemoteSession } from "./session.js";
 import type { SessionSummary } from "./session-summary.js";
 import type { ServerHealthSnapshot, ServerHealthTone } from "./server-health.js";
 import type { UsageLedgerSummary } from "./usage-ledger.js";
@@ -80,7 +80,7 @@ export function buildConsoleOverview(
   input: BuildConsoleOverviewInput,
 ): ConsoleOverview {
   const now = input.now ?? new Date();
-  const visibleSessions = input.sessions.filter((session) => !session.hiddenAt);
+  const visibleSessions = input.sessions.filter((session) => isVisibleUserSession(session));
   const quality = buildConsoleQualityAnalytics({
     now,
     sessions: visibleSessions,

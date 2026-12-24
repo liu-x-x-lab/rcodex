@@ -1,9 +1,8 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SoundCueSettingsService {
-  SoundCueSettingsService._();
+  SoundCueSettingsService();
 
-  static final SoundCueSettingsService instance = SoundCueSettingsService._();
   static const String _soundCuesEnabledKey = 'sound_cues_enabled';
 
   // 关键状态提示音默认开启，让首次安装的用户也能即时收到提醒。

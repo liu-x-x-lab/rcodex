@@ -2,6 +2,7 @@ import path from "node:path";
 import type { GatewayMemoryService } from "./gateway-memory-service.js";
 import type { MemoryJobState, MemoryKind, MemoryScope } from "./gateway-memory-types.js";
 import { MemoryValidationError, memoryInteger, memoryRecord, memoryString } from "./gateway-memory-validation.js";
+import type { LegacyMemoryMode } from "./memory-bridge/memory-governance-types.js";
 
 interface MemoryRouteInput {
   method: string; pathname: string; searchParams: URLSearchParams; authorized: boolean;
@@ -12,11 +13,19 @@ function queryNumber(params: URLSearchParams, name: string, fallback: number, mi
   return raw === null ? fallback : memoryInteger(Number(raw), min, max);
 }
 export async function handleGatewayMemoryRoute(request: MemoryRouteInput, service: GatewayMemoryService,
-  deps: { sessionExists?(id: string): boolean; workspaceAllowed?(value: string): boolean } = {},
-): Promise<{ status: number; body: unknown } | undefined> {
+  deps: { sessionExists?(id: string): boolean; workspaceAllowed?(value: string): boolean; legacyMode?: LegacyMemoryMode } = {},
+): Promise<{ status: number; body: unknown; headers?: Record<string, string> } | undefined> {
   const { pathname, method, searchParams } = request;
   if (pathname !== "/memory" && !pathname.startsWith("/memory/")) return undefined;
+  if (pathname === "/memory/v2" || pathname.startsWith("/memory/v2/")) return undefined;
   if (!request.authorized) return { status: 401, body: { error: "unauthorized", message: "缺少有效认证信息" } };
+  const legacyMode = deps.legacyMode ?? "legacy";
+  if (legacyMode === "disabled") {
+    return { status: 410, body: { error: "legacy_memory_retired", message: "旧版记忆接口已停用，请使用新版记忆共治接口 (/memory/v2/*)。" } };
+  }
+  if (legacyMode === "readonly" && method !== "GET") {
+    return { status: 410, body: { error: "legacy_memory_retired", message: "旧版记忆写入已停用，请使用新版记忆共治接口 (/memory/v2/*)。" } };
+  }
   try {
     if (pathname === "/memory/config") {
       if (method === "GET") return { status: 200, body: await service.configuration() };

@@ -2,6 +2,57 @@ import '../l10n/app_text.dart';
 import '../models/chat_message.dart';
 import '../models/gateway_event.dart';
 
+/// 解析统一账号切号提示事件（覆盖 Codex 与 Antigravity，绝不弹窗打断）。
+ChatMessageModel? accountFailoverEventMessage(
+  GatewayEvent event,
+  Map<String, dynamic> payload,
+) {
+  if (payload['eventType']?.toString() != 'account/failover') return null;
+  final data = payload['jsonPayload'];
+  if (data is! Map) return null;
+  final explicit = data['message']?.toString().trim() ?? '';
+  final fromLabel =
+      (data['fromAccountLabel'] ?? data['fromAccountId'])?.toString().trim() ??
+      '';
+  final toLabel =
+      (data['toAccountLabel'] ?? data['toAccountId'])?.toString().trim() ?? '';
+  final exhausted = data['exhausted'] == true;
+  final retried = data['retried'] != false;
+
+  var text = explicit;
+  if (text.isEmpty) {
+    if (exhausted) {
+      final provider = data['provider']?.toString() == 'antigravity'
+          ? 'Antigravity'
+          : 'Codex';
+      final nextLabel =
+          data['nextAvailableAccountLabel']?.toString().trim() ?? '';
+      final nextAt = data['nextAvailableAt']?.toString().trim() ?? '';
+      text = nextLabel.isNotEmpty
+          ? (nextAt.isNotEmpty
+                ? '当前所有 $provider 账号均已达额度上限，最快可用账号「$nextLabel」预计 $nextAt 恢复'
+                : '当前所有 $provider 账号均已达额度上限，最快可用账号「$nextLabel」待恢复')
+          : '当前所有 $provider 账号均已达额度上限，请稍后再试';
+    } else if (fromLabel.isNotEmpty && toLabel.isNotEmpty) {
+      text = retried
+          ? '账号「$fromLabel」额度受限，已自动切换至「$toLabel」继续'
+          : '账号「$fromLabel」额度受限，已切换默认账号为「$toLabel」';
+    }
+  }
+  if (text.isEmpty) return null;
+
+  return ChatMessageModel(
+    id: 'account-failover-${event.timestamp}-${text.hashCode}',
+    type: 'system',
+    tag: AppText.current('提示'),
+    eventType: 'notice',
+    isComplete: true,
+    text: text,
+    timestamp: event.timestamp,
+    turnId: data['turnId'] as String?,
+  );
+}
+
 ChatMessageModel? antigravityEventMessage(
   GatewayEvent event,
   Map<String, dynamic> payload,

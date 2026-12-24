@@ -5,6 +5,7 @@ import type { SessionTimelineEntry } from "./session-history.js";
 import { InputRequestStore } from "./input-request-store.js";
 import { buildInputAnswerPrompt, InputRequestError, parseAsyncQuestions, parseRpcQuestions,
   redactInputAnswers, validateInputAnswers } from "./structured-input.js";
+import { buildCodexElicitationResponse, clearCodexElicitationMeta } from "./session/runtimes/codex-mcp-approval.js";
 
 interface InputSession { id: string; threadId: string; activeTurnId?: string; status: string }
 export interface SubmitInputOptions {
@@ -141,7 +142,8 @@ export class SessionInputService {
     if (!request || request.sessionId !== sessionId || !session) throw new InputRequestError("input_request_not_found", "这条问题已不存在", 404);
     const cancel = options.cancel === true;
     const isInProcessCallback = request.transport === "claude-tool" || request.transport === "acp-elicitation";
-    if (cancel && !isInProcessCallback) throw new InputRequestError("input_cancel_unsupported", "此问题不支持取消", 400);
+    const supportsCancel = isInProcessCallback || request.transport === "codex-elicitation";
+    if (cancel && !supportsCancel) throw new InputRequestError("input_cancel_unsupported", "此问题不支持取消", 400);
     const { answers, skippedQuestionIds } = cancel ? { answers: {}, skippedQuestionIds: [] }
       : validateInputAnswers(request.questions, rawAnswers, options.skippedQuestionIds ?? []);
     if (cancel && request.status === "cancelled") return request;
@@ -202,23 +204,46 @@ export class SessionInputService {
     const previousStatus = request.status;
     this.change(requestId, { status: "sending", submissionId, answerFingerprint: fingerprint,
       answers: redactInputAnswers(request.questions, answers), skippedQuestionIds });
-    const send = this.deliver(request, answers, skippedQuestionIds, submissionId, followUp, previousStatus);
+    const send = this.deliver(request, answers, skippedQuestionIds, submissionId, followUp, previousStatus, cancel);
     this.submissions.set(requestId, send);
     try { return await send; } finally { this.submissions.delete(requestId); }
   }
 
   private async deliver(request: InputRequest, answers: Record<string, string[]>, skipped: string[], submissionId: string,
-    followUp: boolean, previousStatus: InputRequest["status"]): Promise<InputRequest> {
+    followUp: boolean, previousStatus: InputRequest["status"], cancel = false): Promise<InputRequest> {
     try {
       if (request.transport === "async-message") {
         await this.deps.sendAnswer(request.sessionId, buildInputAnswerPrompt(request.questions, answers, skipped), followUp, submissionId);
         return this.change(request.id, { status: "submitted", resolvedAt: new Date().toISOString(), closedReason: undefined })!;
+      }
+      if (request.transport === "codex-elicitation") {
+        const result = buildCodexElicitationResponse(request, answers, skipped, cancel);
+        await this.deps.respond(request.backendRequestId!, result);
+        clearCodexElicitationMeta(request.id);
+        const resolved = this.change(request.id, {
+          status: cancel ? "cancelled" : "submitted",
+          resolvedAt: new Date().toISOString(),
+          closedReason: cancel ? "user-cancelled" : undefined,
+        })!;
+        // 同步恢复 waiting-approval 会话到 running（仅在无其它阻塞审批/提问时）。
+        this.deps.onRpcCompleted(resolved);
+        return resolved;
       }
       await this.deps.respond(request.backendRequestId!, { answers: Object.fromEntries(
         request.questions.map((q) => [q.id, { answers: answers[q.id] ?? [] }])) });
       // JSON-RPC response 没有响应回包；原生 resolved 才确认，不能把 socket 写入当作消费完成。
       return this.store.getById(request.id)!;
     } catch (error) {
+      if (error instanceof InputRequestError) {
+        this.change(request.id, {
+          status: previousStatus,
+          submissionId: undefined,
+          answerFingerprint: undefined,
+          answers: undefined,
+          skippedQuestionIds: undefined,
+        });
+        throw error;
+      }
       const current = this.store.getById(request.id)!;
       if (current.status === "submitted") return current;
       const definitelyUnsent = error instanceof CodexAppServerRequestError || error instanceof CodexAppServerTransientError && !error.requestSent;
@@ -231,7 +256,12 @@ export class SessionInputService {
   }
   private change(id: string, patch: Partial<InputRequest>): InputRequest | undefined {
     const request = this.store.update(id, patch);
-    if (request) this.deps.onChanged(request);
+    if (request) {
+      if (["submitted", "cancelled", "expired"].includes(request.status)) {
+        clearCodexElicitationMeta(request.id);
+      }
+      this.deps.onChanged(request);
+    }
     return request;
   }
 }

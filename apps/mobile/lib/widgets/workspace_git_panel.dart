@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../di/app_scope.dart';
+import '../features/workspace/state/document_access.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
-import '../services/gateway_api.dart';
-import '../services/workspace_git_controller.dart';
 import 'workspace_git_rows.dart';
 import 'workspace_git_list_state.dart';
 import 'workspace_git_summary.dart';
@@ -86,7 +86,7 @@ class _WorkspaceGitPanelState extends State<WorkspaceGitPanel>
           active: widget.active,
         );
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppScope.read(context).binding.addPostFrameCallback((_) {
         if (mounted) _jumpToTop();
       });
     } else {

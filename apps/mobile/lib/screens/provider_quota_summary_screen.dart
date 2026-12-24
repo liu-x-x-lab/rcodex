@@ -1,3 +1,5 @@
+import '../features/providers/state/provider_quota_controller.dart'
+    show GatewayApi;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -5,7 +7,6 @@ import 'package:flutter/material.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
 import '../models/provider_quota_summary.dart';
-import '../services/gateway_api.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/provider_quota_card.dart';
 import '../widgets/settings_scaffold.dart';
@@ -29,7 +30,7 @@ class ProviderQuotaSummaryScreen extends StatefulWidget {
 
 class _ProviderQuotaSummaryScreenState
     extends State<ProviderQuotaSummaryScreen> {
-  late final ProviderQuotaSummaryController _controller =
+  late ProviderQuotaSummaryController _controller =
       ProviderQuotaSummaryController(
         config: widget.config,
         gatewayApi: widget.gatewayApi,
@@ -38,7 +39,20 @@ class _ProviderQuotaSummaryScreenState
   @override
   void initState() {
     super.initState();
-    unawaited(_controller.load(refresh: true));
+    unawaited(_controller.load(refresh: false));
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderQuotaSummaryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.config != oldWidget.config ||
+        widget.gatewayApi != oldWidget.gatewayApi) {
+      _controller.dispose();
+      _controller = ProviderQuotaSummaryController(
+        config: widget.config,
+        gatewayApi: widget.gatewayApi,
+      )..load();
+    }
   }
 
   @override
@@ -108,17 +122,23 @@ class _ProviderQuotaSummaryScreenState
           SettingsNotice(
             title: context.tr('模型额度'),
             message: context.tr(
-              rawItems.isEmpty
-                  ? '当前没有可查询额度的已启用 Provider'
-                  : '当前没有有限额度的 Provider',
+              rawItems.isEmpty ? '暂无可查询额度的模型服务' : '当前启用的模型服务无额度限制',
             ),
             icon: Icons.account_balance_wallet_outlined,
           )
         else
           for (var i = 0; i < visibleItems.length; i++)
             Padding(
+              key: ValueKey(visibleItems[i].itemKey),
               padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
-              child: ProviderQuotaCard(item: visibleItems[i]),
+              child: ProviderQuotaCard(
+                controller: _controller,
+                item: visibleItems[i],
+                config: widget.config,
+                gatewayApi: widget.gatewayApi,
+                onCooldownCleared: () =>
+                    unawaited(_controller.load(refresh: false)),
+              ),
             ),
       ],
     );

@@ -1,214 +1,219 @@
-import 'dart:math' as math;
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
-
+import '../di/app_scope.dart';
+import '../features/settings/state/chat_background_settings_controller.dart'
+    show ChatBackgroundConfig;
+import '../shared/background/ambient_background_painter.dart';
+import '../shared/background/dynamic_glow_effects_painter.dart';
+import '../shared/background/wallpaper_layer.dart';
 import '../theme/app_theme_tokens.dart';
 import 'running_mascot_indicator.dart';
 
-/// 静态环境氛围背景：铺在 Scaffold 底层全屏绘制，不随键盘缩尺寸，
-/// 通过 RepaintBoundary 隔离重绘，兼顾空间氛围感与正文阅读清晰度。
-class AppAmbientBackground extends StatelessWidget {
+export '../shared/background/dynamic_glow_effects_painter.dart' show MathHelper;
+
+/// 环境氛围背景：铺在 Scaffold 底层全屏绘制，不随键盘缩尺寸。
+/// 仅当激活高饱和动态特效（`ChatBackgroundKind.dynamicGlow` 且未传 `staticPhase`）时按预设周期驱动动画，
+/// 默认光晕与静态/相册壁纸均保持零 Ticker 开销，并通过 RepaintBoundary 隔离重绘。
+class AppAmbientBackground extends StatefulWidget {
   const AppAmbientBackground({
     super.key,
     this.mascotState,
     this.showDotGrid = true,
+    this.configOverride,
+    this.staticPhase,
   });
 
   final SessionMascotState? mascotState;
   final bool showDotGrid;
+  final ChatBackgroundConfig? configOverride;
+
+  /// 非空时直接按给定相位（0.0 ~ 1.0）定格静态帧，用于设置页网格缩略图（零 Ticker 开销）。
+  final double? staticPhase;
+
+  @override
+  State<AppAmbientBackground> createState() => _AppAmbientBackgroundState();
+}
+
+class _AppAmbientBackgroundState extends State<AppAmbientBackground>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _glowController;
+  bool _appResumed = true;
+  late final WidgetsBinding _binding;
+  Listenable? _settings;
+  late AppDependencies _dependencies;
+
+  @override
+  void initState() {
+    super.initState();
+    _binding = AppScope.read(context).binding..addObserver(this);
+    _glowController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 8500),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dependencies = AppScope.of(context);
+    _updateServiceSubscription();
+    _syncGlowAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant AppAmbientBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.configOverride != widget.configOverride) {
+      _updateServiceSubscription();
+    }
+    _syncGlowAnimation();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) {
+      return;
+    }
+    _appResumed = resumed;
+    _syncGlowAnimation();
+  }
+
+  void _updateServiceSubscription() {
+    // 弹层预览不订阅全局配置；依赖替换时用上次捕获的对象解除监听。
+    final next = widget.configOverride == null
+        ? _dependencies.chatBackgroundSettings
+        : null;
+    if (identical(_settings, next)) return;
+    _settings?.removeListener(_handleServiceChange);
+    _settings = next;
+    next?.addListener(_handleServiceChange);
+  }
+
+  void _handleServiceChange() {
+    if (!mounted) {
+      return;
+    }
+    setState(() {});
+    _syncGlowAnimation();
+  }
+
+  ChatBackgroundConfig _resolveActiveConfig(BuildContext context) {
+    if (widget.configOverride != null) {
+      return widget.configOverride!;
+    }
+    return _dependencies.chatBackgroundSettings.configFor(
+      Theme.of(context).brightness,
+    );
+  }
+
+  bool _shouldAnimateGlow(BuildContext context, ChatBackgroundConfig bgConfig) {
+    if (widget.staticPhase != null) {
+      return false;
+    }
+    if (bgConfig.resolveDynamicGlowPreset() == null) {
+      return false;
+    }
+    if (!_appResumed) {
+      return false;
+    }
+    if (!TickerMode.valuesOf(context).enabled) {
+      return false;
+    }
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      return false;
+    }
+    return true;
+  }
+
+  void _syncGlowAnimation() {
+    if (!mounted) {
+      return;
+    }
+    final bgConfig = _resolveActiveConfig(context);
+    final preset = bgConfig.resolveDynamicGlowPreset();
+    final shouldAnimate = _shouldAnimateGlow(context, bgConfig);
+    if (shouldAnimate && preset != null) {
+      final isWorking = widget.mascotState == SessionMascotState.working;
+      final speedScale = isWorking ? 1.35 : 1.0;
+      final effectiveMs = ((preset.cycleSeconds * 1000) / speedScale)
+          .round()
+          .clamp(1000, 30000);
+      final targetDuration = Duration(milliseconds: effectiveMs);
+      final durationChanged = _glowController.duration != targetDuration;
+      if (durationChanged) {
+        _glowController.duration = targetDuration;
+      }
+      if (!_glowController.isAnimating || durationChanged) {
+        _glowController.repeat();
+      }
+    } else if (_glowController.isAnimating) {
+      _glowController.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _settings?.removeListener(_handleServiceChange);
+    _binding.removeObserver(this);
+    _glowController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final bgConfig = _resolveActiveConfig(context);
     final tokens = context.appThemeTokens;
     final brightness = Theme.of(context).brightness;
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: SizedBox.expand(
-          child: CustomPaint(
-            isComplex: false,
-            willChange: false,
-            painter: _AmbientBackgroundPainter(
-              tokens: tokens,
-              brightness: brightness,
-              mascotState: mascotState,
-              showDotGrid: showDotGrid,
-            ),
-          ),
+    final dynamicGlow = bgConfig.resolveDynamicGlowPreset();
+    final builtin = bgConfig.resolveBuiltinWallpaper();
+    final hasCustom = bgConfig.hasValidCustomPhoto;
+
+    Widget buildDefaultAmbientLayer() {
+      return CustomPaint(
+        isComplex: false,
+        willChange: false,
+        painter: AmbientBackgroundPainter(
+          tokens: tokens,
+          brightness: brightness,
+          mascotState: widget.mascotState,
+          showDotGrid: widget.showDotGrid,
         ),
-      ),
+      );
+    }
+
+    Widget content;
+    if (dynamicGlow != null) {
+      final isAnimating = _shouldAnimateGlow(context, bgConfig);
+      final fixedPhase = widget.staticPhase ?? (isAnimating ? null : 0.25);
+      content = CustomPaint(
+        isComplex: false,
+        willChange: isAnimating,
+        painter: DynamicGlowPainter(
+          preset: dynamicGlow,
+          brightness: brightness,
+          intensityMultiplier: bgConfig.dynamicGlowIntensityMultiplier(),
+          mascotState: widget.mascotState,
+          animation: isAnimating ? _glowController : null,
+          staticPhase: fixedPhase,
+        ),
+      );
+    } else if (builtin != null || hasCustom) {
+      content = buildWallpaperLayer(
+        context,
+        assetPath: builtin?.assetPath,
+        photoPath: bgConfig.customPhotoPath,
+        scrimAlpha: bgConfig.scrimAlphaFor(
+          isDark: brightness == Brightness.dark,
+        ),
+        preview: widget.configOverride != null,
+        fallback: buildDefaultAmbientLayer,
+      );
+    } else {
+      content = buildDefaultAmbientLayer();
+    }
+
+    return IgnorePointer(
+      child: RepaintBoundary(child: SizedBox.expand(child: content)),
     );
-  }
-}
-
-class _AmbientBackgroundPainter extends CustomPainter {
-  _AmbientBackgroundPainter({
-    required this.tokens,
-    required this.brightness,
-    required this.mascotState,
-    required this.showDotGrid,
-  });
-
-  final AppThemeTokens tokens;
-  final Brightness brightness;
-  final SessionMascotState? mascotState;
-  final bool showDotGrid;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) {
-      return;
-    }
-
-    // 铺满主题页面底色，让上层透明 Scaffold 在键盘缩放时不再牵动背景重绘。
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..color = tokens.pageBackground,
-    );
-
-    final isDark = brightness == Brightness.dark;
-    final maxDim = math.max(size.width, size.height);
-    // Paseo 暖浅色的主色为深墨色，搭配温暖杏金与鼠尾草青光晕更有纸感层次。
-    final isNeutralWarmLight = !isDark && tokens.primary.toARGB32() == 0xFF20201E;
-
-    // 1. 右上角环境主光晕
-    final topRightCenter = Offset(size.width * 0.90, size.height * 0.08);
-    final topRightRadius = maxDim * 0.66;
-    final topRightColor = isDark
-        ? tokens.primary.withValues(alpha: 0.22)
-        : isNeutralWarmLight
-        ? const Color(0xFFDFA763).withValues(alpha: 0.28)
-        : const Color(0xFF3B82F6).withValues(alpha: 0.16);
-    _drawRadialGlow(canvas, topRightCenter, topRightRadius, topRightColor);
-
-    // 2. 左下角对角线辅光晕
-    final bottomLeftCenter = Offset(size.width * 0.08, size.height * 0.88);
-    final bottomLeftRadius = maxDim * 0.60;
-    final bottomLeftColor = isDark
-        ? const Color(0xFF818CF8).withValues(alpha: 0.18)
-        : isNeutralWarmLight
-        ? const Color(0xFF6DC2A5).withValues(alpha: 0.24)
-        : const Color(0xFF14B8A6).withValues(alpha: 0.14);
-    _drawRadialGlow(canvas, bottomLeftCenter, bottomLeftRadius, bottomLeftColor);
-
-    // 3. 中部边缘柔光过渡，避免大面积空白过平
-    final midLeftCenter = Offset(-size.width * 0.06, size.height * 0.42);
-    final midLeftRadius = maxDim * 0.42;
-    final midLeftColor = isDark
-        ? tokens.accent.withValues(alpha: 0.10)
-        : isNeutralWarmLight
-        ? const Color(0xFFC9B496).withValues(alpha: 0.15)
-        : tokens.primarySoft.withValues(alpha: 0.35);
-    _drawRadialGlow(canvas, midLeftCenter, midLeftRadius, midLeftColor);
-
-    // 4. 顶部状态感知微光：随会话运行状态变化顶部色温
-    if (mascotState != null) {
-      final auraColor = _resolveStatusAuraColor(
-        mascotState!,
-        isDark: isDark,
-        isNeutralWarmLight: isNeutralWarmLight,
-      );
-      final auraCenter = Offset(size.width * 0.50, -size.height * 0.03);
-      final auraRadius = maxDim * 0.46;
-      _drawRadialGlow(canvas, auraCenter, auraRadius, auraColor);
-    }
-
-    // 5. 极细装饰几何弧线：强化工程工具空间感，不进入正中密集阅读区
-    _drawAccentArcs(canvas, size, isDark);
-
-    // 6. 渐隐工程点阵
-    if (showDotGrid) {
-      _drawDotGrid(canvas, size, isDark);
-    }
-  }
-
-  Color _resolveStatusAuraColor(
-    SessionMascotState state, {
-    required bool isDark,
-    required bool isNeutralWarmLight,
-  }) {
-    final halo = switch (state) {
-      SessionMascotState.idle => tokens.mascotIdle.halo,
-      SessionMascotState.working =>
-        isNeutralWarmLight ? const Color(0xFFD5A05A) : tokens.mascotWorking.halo,
-      SessionMascotState.waiting => tokens.mascotWaiting.halo,
-      SessionMascotState.blocked => tokens.mascotError.halo,
-    };
-    return halo.withValues(alpha: isDark ? 0.18 : 0.22);
-  }
-
-  void _drawRadialGlow(
-    Canvas canvas,
-    Offset center,
-    double radius,
-    Color innerColor,
-  ) {
-    final paint = Paint()
-      ..shader = ui.Gradient.radial(
-        center,
-        radius,
-        [
-          innerColor,
-          innerColor.withValues(alpha: innerColor.a * 0.42),
-          innerColor.withValues(alpha: 0),
-        ],
-        const [0.0, 0.46, 1.0],
-      );
-    canvas.drawCircle(center, radius, paint);
-  }
-
-  void _drawAccentArcs(Canvas canvas, Size size, bool isDark) {
-    final linePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
-      ..color = tokens.textMuted.withValues(alpha: isDark ? 0.09 : 0.08);
-    final topRight = Offset(size.width * 1.04, size.height * 0.02);
-    canvas.drawCircle(topRight, size.width * 0.42, linePaint);
-    canvas.drawCircle(topRight, size.width * 0.62, linePaint);
-
-    final bottomLeft = Offset(-size.width * 0.06, size.height * 0.96);
-    canvas.drawCircle(bottomLeft, size.width * 0.46, linePaint);
-  }
-
-  void _drawDotGrid(Canvas canvas, Size size, bool isDark) {
-    const spacing = 22.0;
-    final center = Offset(size.width * 0.5, size.height * 0.5);
-    final fadeRadius = math.max(size.width, size.height) * 0.62;
-    final edgeAlpha = isDark ? 0.16 : 0.18;
-    final centerAlpha = isDark ? 0.05 : 0.055;
-
-    // 径向渐变着色器让正中阅读区点阵更轻、四周清晰可感，单次 drawPoints 完成绘制。
-    final paint = Paint()
-      ..strokeWidth = 2.0
-      ..strokeCap = StrokeCap.round
-      ..shader = ui.Gradient.radial(
-        center,
-        fadeRadius,
-        [
-          tokens.textMuted.withValues(alpha: centerAlpha),
-          tokens.textMuted.withValues(alpha: edgeAlpha),
-        ],
-        const [0.18, 1.0],
-      );
-
-    final startX = (size.width % spacing) * 0.5;
-    final startY = (size.height % spacing) * 0.5;
-    final points = <Offset>[];
-    for (var y = startY; y <= size.height; y += spacing) {
-      for (var x = startX; x <= size.width; x += spacing) {
-        points.add(Offset(x, y));
-      }
-    }
-    if (points.isNotEmpty) {
-      canvas.drawPoints(ui.PointMode.points, points, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _AmbientBackgroundPainter oldDelegate) {
-    return oldDelegate.tokens != tokens ||
-        oldDelegate.brightness != brightness ||
-        oldDelegate.mascotState != mascotState ||
-        oldDelegate.showDotGrid != showDotGrid;
   }
 }

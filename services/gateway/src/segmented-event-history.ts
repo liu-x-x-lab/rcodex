@@ -22,6 +22,7 @@ import {
   type EventHistoryRetentionPolicy,
 } from "./event-history-retention.js";
 import {
+  parseAfterCursor,
   shareSessionTimelineTimestamp,
   trimSessionTimelineEntriesToRecentRounds,
   type SessionTimelineEntry,
@@ -367,19 +368,27 @@ export class SegmentedEventHistoryStore {
     if (maxEntries <= 0) {
       return [];
     }
-    const afterMs = Date.parse(afterTimestamp);
-    if (!Number.isFinite(afterMs)) {
+    const parsedAfter = parseAfterCursor(afterTimestamp);
+    if (!parsedAfter) {
       return this.loadRecentEntries(sessionId, maxEntries);
     }
+    const afterMs = parsedAfter.timestampMs;
+    const includeBoundary = parsedAfter.sameMsOffset !== undefined;
     return this.readActiveEntriesBackward(
       sessionId,
       (entry) => {
         const timestamp = Date.parse(entry.message.timestamp);
-        return Number.isFinite(timestamp) && timestamp <= afterMs;
+        if (!Number.isFinite(timestamp)) {
+          return false;
+        }
+        return includeBoundary ? timestamp < afterMs : timestamp <= afterMs;
       },
       (entry) => {
         const timestamp = Date.parse(entry.message.timestamp);
-        return Number.isFinite(timestamp) && timestamp > afterMs;
+        if (!Number.isFinite(timestamp)) {
+          return false;
+        }
+        return includeBoundary ? timestamp >= afterMs : timestamp > afterMs;
       },
       maxEntries,
     );

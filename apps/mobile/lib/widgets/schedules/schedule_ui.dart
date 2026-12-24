@@ -1,3 +1,4 @@
+export '../../features/schedules/state/schedule_access.dart' show scheduleError;
 import '../../l10n/app_text.dart';
 import 'package:flutter/material.dart';
 import '../app_dialog.dart';
@@ -85,19 +86,6 @@ String scheduleRule(Map<String, dynamic> trigger) {
   return 'Cron $expression · ${trigger['timezone']}';
 }
 
-String scheduleError(Object error, {bool writing = false}) {
-  final text = error.toString().replaceFirst('Exception: ', '');
-  if (text.contains('SocketException') ||
-      text.contains('TimeoutException') ||
-      text.contains('连接超时') ||
-      text.contains('请求超时')) {
-    return writing
-        ? AppText.current('尚未收到操作结果。请先刷新任务或查看执行记录，确认后再操作。')
-        : AppText.current('暂时无法连接 Gateway，请检查连接后重试。');
-  }
-  return text;
-}
-
 class ScheduleHint extends StatelessWidget {
   const ScheduleHint(this.text, {super.key, this.error = false, this.onRetry});
   final String text;
@@ -119,7 +107,7 @@ class ScheduleHint extends StatelessWidget {
           ),
         ),
         if (onRetry != null)
-          TextButton(onPressed: onRetry, child: Text(AppText.current('重新加载'))),
+          TextButton(onPressed: onRetry, child: Text(AppText.current('重试'))),
       ],
     ),
   );

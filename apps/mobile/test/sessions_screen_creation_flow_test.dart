@@ -13,6 +13,8 @@ import 'package:remote_vibecoding_mobile/services/gateway_namespace_repository.d
 import 'package:remote_vibecoding_mobile/services/local_storage_service.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_conversation_pane.dart';
 
+import 'support/composer_selection.dart';
+
 Finder _key(String key) => find.byKey(ValueKey(key));
 Future<void> _waitFor(WidgetTester tester, bool Function() ready) async {
   for (var i = 0; i < 100; i++) {
@@ -114,6 +116,13 @@ void main() {
             _key('session-create-prompt').evaluate().isNotEmpty &&
             find.text('Fixture Provider').evaluate().isNotEmpty,
       );
+      for (final size in const [Size(320,640), Size(760,780), Size(840,680), Size(390,844)]) {
+        tester.view.physicalSize = size;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(tester.takeException(), isNull);
+        expect(_key('session-create-prompt'), findsOneWidget);
+      }
       final type = tester.getRect(_key('session-type-selector'));
       final controls = tester.getRect(_key('session-creation-controls'));
       final provider = tester.getRect(_key('session-provider-selector'));
@@ -141,12 +150,18 @@ void main() {
       expect(promptField.maxLines, 8);
       expect(promptField.textInputAction, TextInputAction.newline);
       final emptyHeight = tester.getSize(_key('session-create-prompt')).height;
+      await verifyComposerSelection(tester, _key('session-create-prompt'));
       await tester.enterText(_key('session-create-prompt'), '第一行\n第二行\n第三行');
       await tester.pump();
       expect(
         tester.getSize(_key('session-create-prompt')).height,
         greaterThan(emptyHeight),
       );
+        // 换行后发送按钮应贴近底部，而非停在多行文本正中央。
+        final promptRect = tester.getRect(_key('session-create-prompt'));
+        final sendRect = tester.getRect(_key('session-create-send'));
+        expect(sendRect.center.dy, greaterThan(promptRect.center.dy));
+        expect((promptRect.bottom - sendRect.bottom).abs(), lessThanOrEqualTo(2));
       await tester.enterText(_key('session-create-prompt'), '');
       await tester.pump();
       await tester.tap(find.byTooltip('选择模型、速度和推理强度'));
@@ -207,6 +222,44 @@ void main() {
         tester,
         () => find.byType(SessionConversationPane).evaluate().isNotEmpty,
       );
+      final hapticCalls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'HapticFeedback.vibrate') {
+              hapticCalls.add(call.arguments?.toString() ?? 'default');
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding
+            .instance
+            .defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.tap(find.byTooltip('会话列表').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(hapticCalls, ['HapticFeedbackType.lightImpact']);
+      // 重复同态回调不双震
+      final hostScaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
+      hostScaffold.onDrawerChanged?.call(true);
+      expect(hapticCalls, ['HapticFeedbackType.lightImpact']);
+      // 点右侧遮罩关闭抽屉触发 selectionClick，再次同态回调不双震
+      await tester.tapAt(const Offset(380, 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(hapticCalls, [
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.selectionClick',
+      ]);
+      hostScaffold.onDrawerChanged?.call(false);
+      expect(hapticCalls, [
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.selectionClick',
+      ]);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+
       await _openDraft(tester);
       expect(
         tester

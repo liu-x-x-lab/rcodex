@@ -576,3 +576,99 @@ test("统一模型目录明确标识未设置，不从名单或运行时猜默�
     ],
   );
 });
+
+test("antigravity 目录按常用 models 裁剪并保留 label/reasoning，空列表回退全部 ACP 模型", () => {
+  const acpDiscovered = [
+    {
+      id: "gemini-2.5-pro",
+      label: "Gemini 2.5 Pro",
+      source: "config" as const,
+      supportedReasoningEfforts: ["low", "high"],
+      reasoning: {
+        status: "supported" as const,
+        source: "antigravity-acp" as const,
+        efforts: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+      },
+    },
+    {
+      id: "gemini-2.5-flash",
+      label: "Gemini 2.5 Flash",
+      source: "config" as const,
+      supportedReasoningEfforts: [],
+      reasoning: {
+        status: "unsupported" as const,
+        source: "antigravity-acp" as const,
+        efforts: [],
+      },
+    },
+    {
+      id: "claude-sonnet-4-5",
+      label: "Claude Sonnet 4.5",
+      source: "config" as const,
+      supportedReasoningEfforts: ["medium"],
+      reasoning: {
+        status: "supported" as const,
+        source: "antigravity-acp" as const,
+        efforts: [{ id: "medium", label: "Medium" }],
+      },
+    },
+  ];
+
+  // 非空 models 裁剪为配置子集 + 默认模型，并保留友好 label 与 antigravity-acp reasoning
+  const trimmedCatalog = buildRuntimeModelCatalogFromProviders(
+    [
+      {
+        id: "agy-1",
+        type: "antigravity",
+        displayName: "Antigravity CLI",
+        enabled: true,
+        models: ["claude-sonnet-4-5", "gemini-2.5-pro"],
+        defaultModel: "gemini-2.5-pro",
+        modelsSource: "remote",
+        updatedAt: "2026-12-14T00:00:00.000Z",
+        order: 0,
+      },
+    ],
+    config(),
+    { providerModelOptions: new Map([["agy-1", acpDiscovered]]) },
+  );
+  const trimmedAgy = trimmedCatalog.providers.find((p) => p.providerConfigId === "agy-1")!;
+  assert.equal(trimmedAgy.defaultModel, "gemini-2.5-pro");
+  assert.equal(trimmedAgy.defaultModelSource, "provider-default");
+  assert.deepEqual(
+    trimmedAgy.models.map((m) => ({ id: m.id, label: m.label, efforts: m.supportedReasoningEfforts })),
+    [
+      { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", efforts: ["medium"] },
+      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", efforts: ["low", "high"] },
+    ],
+  );
+
+  // 空 models + 空 defaultModel（老配置兼容）：展示全部已发现/缓存 ACP 模型，defaultModelSource 为 runtime-default
+  const fallbackCatalog = buildRuntimeModelCatalogFromProviders(
+    [
+      {
+        id: "agy-legacy",
+        type: "antigravity",
+        displayName: "Antigravity CLI",
+        enabled: true,
+        models: [],
+        defaultModel: "",
+        modelsSource: "manual",
+        updatedAt: "2026-12-14T00:00:00.000Z",
+        order: 0,
+      },
+    ],
+    config(),
+    { providerModelOptions: new Map([["agy-legacy", acpDiscovered]]) },
+  );
+  const fallbackAgy = fallbackCatalog.providers.find((p) => p.providerConfigId === "agy-legacy")!;
+  assert.equal(fallbackAgy.defaultModel, undefined);
+  assert.equal(fallbackAgy.defaultModelSource, "runtime-default");
+  assert.deepEqual(
+    fallbackAgy.models.map((m) => m.id),
+    ["gemini-2.5-pro", "gemini-2.5-flash", "claude-sonnet-4-5"],
+  );
+});

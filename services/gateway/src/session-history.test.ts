@@ -560,3 +560,31 @@ test("SessionHistoryStore 按估算字节淘汰旧缓存并保留最新超大事
   assert.equal(events.length, 1);
   assert.equal(events[0]?.message.timestamp, "2026-06-01T00:02:30.000Z");
 });
+
+test("SessionHistoryStore.listRecentEntriesAfter 复合游标在缓存截断同毫秒组时仍会合并磁盘避免漏读", () => {
+  const sameMs = "2026-06-01T00:05:00.500Z";
+  const e1 = outputAt("s1", sameMs, "chunk-1");
+  const e2 = outputAt("s1", sameMs, "chunk-2");
+  const e3 = outputAt("s1", sameMs, "chunk-3");
+  let persistedReads = 0;
+
+  const store = new SessionHistoryStore({
+    maxCachedEntries: 2,
+    loadRecentSessionHistoryEntriesAfter: (_sessionId, _maxEntries, afterCursor) => {
+      persistedReads += 1;
+      assert.equal(afterCursor, `${sameMs}|1`);
+      return [entry(e1), entry(e2)];
+    },
+  });
+  // e1 已被内存淘汰，仅剩 e2、e3 在运行期缓存中
+  store.append("s1", e1);
+  store.append("s1", e2);
+  store.append("s1", e3);
+
+  const events = store.listRecentEntriesAfter("s1", 10, `${sameMs}|1`);
+  assert.equal(persistedReads, 1);
+  assert.deepEqual(
+    events.map((item) => (item.message.payload as { chunk?: string }).chunk),
+    ["chunk-2", "chunk-3"],
+  );
+});

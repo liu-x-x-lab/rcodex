@@ -2,14 +2,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
-const source = readFileSync(new URL('./console-assets/console.js', import.meta.url), 'utf8');
+const source = readConsoleCoreJs();
 const functions = source.slice(source.indexOf('function syncCompactSessionLayout('), source.indexOf('function handleTabKeydown('));
 
 test('调整视口不替用户切换、关闭或重新打开浮窗', () => {
   for (const panel of [null, 'files', 'details', 'usage', 'pending', 'git']) {
     const state = { view: 'sessions', sessionSidePanel: panel, sessionListCompactOpen: true };
     const context = vm.createContext({ state, renderSessionWorkbench() {} });
+    context.ctx = context;
     vm.runInContext('let compactSessionViewportActive = false;\n' + functions, context);
     vm.runInContext('syncCompactSessionLayout(true); syncCompactSessionLayout(true);', context);
     assert.equal(state.sessionSidePanel, panel);

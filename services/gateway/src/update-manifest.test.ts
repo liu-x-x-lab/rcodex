@@ -162,3 +162,66 @@ test("UpdateManifestService 在远端地址缺失时会回退到本地版本清�
     localManifest.compatibility.minAppVersion,
   );
 });
+
+test("更新检查展开嵌套原因、隐藏代理凭据和 URL 参数", async () => {
+  for(const [code, expected] of Object.entries({
+    ENOTFOUND:"update_dns", ETIMEDOUT:"update_timeout", ECONNREFUSED:"update_refused",
+    CERT_HAS_EXPIRED:"update_tls", ProxyError:"update_proxy", ECONNRESET:"update_network",
+  })) {
+    const service = new UpdateManifestService({
+      manifestUrl:"https://example.org/version?key=private", currentGatewayVersion:"1.0.0",
+      fetchFn:async (_,options)=>{
+        assert.ok(options?.signal && "dispatcher" in options);
+        throw new TypeError("fetch failed",{cause:new AggregateError([{cause:{code,message:"private"}}])});
+      },
+    });
+    const result=await service.getSnapshot();
+    assert.equal(result.gatewayUpdate?.errorCode,expected);
+    assert.equal(result.gatewayUpdate?.sourceUrl,"https://example.org/version");
+    assert.ok(result.gatewayUpdate?.hint);
+    assert.doesNotMatch(JSON.stringify(result),/fetch failed|private/);
+  }
+});
+
+test("PATROL-31-续：无代理直连遇 IPv6 ECONNRESET 自动降级 IPv4 重试成功；证书与代理错误不降级重试", async () => {
+  const dispatchers: unknown[] = [];
+  let calls = 0;
+  const service = new UpdateManifestService({
+    manifestUrl: "https://dl.rcodex.org/rcodex/version.json",
+    currentGatewayVersion: "1.0.0",
+    fetchFn: async (_url, options) => {
+      calls += 1;
+      dispatchers.push((options as { dispatcher?: unknown } | undefined)?.dispatcher);
+      if (calls === 1) {
+        throw new TypeError("fetch failed", { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) });
+      }
+      return new Response(
+        JSON.stringify({
+          gateway: { latestVersion: "1.0.2" },
+          app: { latestVersion: "1.0.2" },
+          compatibility: { minAppVersion: "1.0.0", minGatewayVersion: "1.0.0" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  });
+  const ok = await service.getSnapshot();
+  assert.equal(calls, 2);
+  assert.notEqual(dispatchers[0], dispatchers[1]);
+  assert.equal(ok.gatewayUpdate?.hasUpdate, true);
+  assert.equal(ok.gatewayUpdate?.latestVersion, "1.0.2");
+
+  // 证书校验错误严禁触发降级重试。
+  let tlsCalls = 0;
+  const tlsService = new UpdateManifestService({
+    manifestUrl: "https://dl.rcodex.org/rcodex/version.json",
+    currentGatewayVersion: "1.0.0",
+    fetchFn: async () => {
+      tlsCalls += 1;
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("cert"), { code: "CERT_HAS_EXPIRED" }) });
+    },
+  });
+  const tlsRes = await tlsService.getSnapshot();
+  assert.equal(tlsCalls, 1);
+  assert.equal(tlsRes.gatewayUpdate?.errorCode, "update_tls");
+});

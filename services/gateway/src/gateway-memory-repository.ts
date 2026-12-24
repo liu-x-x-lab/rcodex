@@ -7,10 +7,35 @@ import { initializeMemorySchema, memoryTokens, memoryMatch, memoryFingerprint, p
 import { GatewayMemoryJobRepository } from "./gateway-memory-repository-jobs.js";
 import { cancelEvidence, indexProjectEvidence } from "./project-memory-repository.js";
 
+const READONLY_DEFAULT_SETTINGS: MemorySettings = {
+  mode: "off",
+  providerId: null,
+  model: null,
+  maxContextTokens: 1200,
+  maxSessionTokens: 4000,
+  monthlyTokenBudget: 0,
+  maxInputTokens: 6000,
+  maxOutputTokens: 1000,
+  revision: 1,
+};
+
 export class GatewayMemoryRepository {
   private readonly db: DatabaseSync;
   private readonly jobs: GatewayMemoryJobRepository;
-  constructor(databasePath: string) {
+  private readonly readOnly: boolean;
+  constructor(databasePath: string, options?: { readOnly?: boolean }) {
+    this.readOnly = Boolean(options?.readOnly);
+    if (this.readOnly) {
+      this.db = new DatabaseSync(databasePath, { readOnly: true });
+      this.jobs = new GatewayMemoryJobRepository(this.db, {
+        settings: () => this.getSettings(),
+        save: () => {
+          throw new Error("legacy_memory_readonly");
+        },
+        suppressed: () => false,
+      });
+      return;
+    }
     if (databasePath !== ":memory:") fs.mkdirSync(path.dirname(databasePath), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(databasePath);
     if (databasePath !== ":memory:") fs.chmodSync(databasePath,0o600);
@@ -24,11 +49,22 @@ export class GatewayMemoryRepository {
   }
   close(): void { this.db.close(); }
   private transaction<T>(run: () => T): T {
+    if (this.readOnly) throw new Error("legacy_memory_readonly");
     this.db.exec("BEGIN IMMEDIATE");
     try { const result = run(); this.db.exec("COMMIT"); return result; }
     catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
-  getSettings(): MemorySettings { return JSON.parse(this.db.prepare("SELECT json FROM settings WHERE id=1").get()!.json as string); }
+  getSettings(): MemorySettings {
+    if (this.readOnly) {
+      try {
+        const row = this.db.prepare("SELECT json FROM settings WHERE id=1").get() as { json?: string } | undefined;
+        return row?.json ? JSON.parse(row.json) : { ...READONLY_DEFAULT_SETTINGS };
+      } catch {
+        return { ...READONLY_DEFAULT_SETTINGS };
+      }
+    }
+    return JSON.parse(this.db.prepare("SELECT json FROM settings WHERE id=1").get()!.json as string);
+  }
   private bumpRevision(): void {
     const current = this.getSettings();
     current.revision++;

@@ -1,17 +1,28 @@
-import type { AntigravityAccountStatus, AntigravityPendingLogin } from "./antigravity-account-service.js";
-import { AntigravityError } from "./antigravity-acp-process.js";
+import { AcpError } from "./acp/acp-profile.js";
+import type {
+  AntigravityAccountStatus,
+  AntigravityPendingLogin,
+  StartAntigravityLoginOptions,
+} from "./antigravity-account-service.js";
+
+const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 interface AntigravityAccountHandler {
   getStatus(forceRefresh?: boolean): Promise<AntigravityAccountStatus>;
-  startLogin(): Promise<AntigravityPendingLogin>;
+  startLogin(options?: StartAntigravityLoginOptions): Promise<AntigravityPendingLogin>;
   submitLoginCode(
     loginId: string,
     code: string,
     accountLabel?: string,
-  ): Promise<{ ok: true; loggedIn: true; accountLabel?: string }>;
-  setAccountLabel?(label: string): string | undefined;
+  ): Promise<{ ok: true; loggedIn: true; accountLabel?: string; accountId?: string }>;
+  setAccountLabel?(label: string, accountId?: string): string | undefined;
   cancelLogin(loginId?: string): Promise<void>;
-  logout(): Promise<void>;
+  switchAccount?(accountId: string): Promise<AntigravityAccountStatus>;
+  removeAccount?(accountId: string): Promise<AntigravityAccountStatus>;
+  refreshQuotas?(accountId?: string): Promise<AntigravityAccountStatus>;
+  setAutoFailoverEnabled?(enabled: boolean): Promise<AntigravityAccountStatus>;
+  clearAccountCooldown?(accountId: string, scopeKey?: string): Promise<AntigravityAccountStatus>;
+  logout(accountId?: string): Promise<void>;
 }
 
 const ANTIGRAVITY_ACCOUNT_ERRORS: Array<{
@@ -31,6 +42,36 @@ const ANTIGRAVITY_ACCOUNT_ERRORS: Array<{
     statusCode: 409,
     error: "antigravity_runtime_busy",
     message: "Antigravity CLI 正在执行任务，请结束当前任务后再修改登录状态。",
+  },
+  {
+    pattern: /antigravity_account_limit_reached/,
+    statusCode: 409,
+    error: "antigravity_account_limit_reached",
+    message: "Antigravity 账号槽位已达上限（最多 12 个），请先移除闲置账号后再试。",
+  },
+  {
+    pattern: /antigravity_account_not_found/,
+    statusCode: 404,
+    error: "antigravity_account_not_found",
+    message: "指定的 Antigravity 账号槽位不存在。",
+  },
+  {
+    pattern: /antigravity_default_account_cannot_remove/,
+    statusCode: 400,
+    error: "antigravity_default_account_cannot_remove",
+    message: "默认账号槽位不可移除，请使用退出登录清理凭据。",
+  },
+  {
+    pattern: /antigravity_account_id_invalid/,
+    statusCode: 400,
+    error: "antigravity_account_id_invalid",
+    message: "账号 ID 无效。",
+  },
+  {
+    pattern: /antigravity_login_mode_invalid/,
+    statusCode: 400,
+    error: "antigravity_login_mode_invalid",
+    message: "登录模式无效，仅支持 current 或 new。",
   },
   {
     pattern: /antigravity_not_installed/,
@@ -77,7 +118,7 @@ const ANTIGRAVITY_ACCOUNT_ERRORS: Array<{
 ];
 
 function mapAntigravityAccountError(error: unknown): { statusCode: number; body: Record<string, unknown> } {
-  if (error instanceof AntigravityError) {
+  if (error instanceof AcpError) {
     const statusCode = error.code === "missing"
       ? 503
       : error.code === "busy"
@@ -99,6 +140,20 @@ function mapAntigravityAccountError(error: unknown): { statusCode: number; body:
   };
 }
 
+function parseOptionalAccountId(value: unknown): { ok: true; accountId?: string } | { ok: false } {
+  if (value === undefined) return { ok: true };
+  if (typeof value !== "string") return { ok: false };
+  const trimmed = value.trim();
+  if (!trimmed || !ACCOUNT_ID_PATTERN.test(trimmed)) return { ok: false };
+  return { ok: true, accountId: trimmed };
+}
+
+function parseRequiredAccountId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return ACCOUNT_ID_PATTERN.test(trimmed) ? trimmed : undefined;
+}
+
 export async function handleAntigravityAccountRoute(
   input: {
     method: string;
@@ -111,7 +166,9 @@ export async function handleAntigravityAccountRoute(
     accountService: AntigravityAccountHandler;
   },
 ): Promise<{ statusCode: number; body: Record<string, unknown> } | undefined> {
-  const match = input.pathname.match(/^\/providers\/([^/]+)\/antigravity-account(?:\/(login|submit|cancel|logout|label))?$/);
+  const match = input.pathname.match(
+    /^\/providers\/([^/]+)\/antigravity-account(?:\/(login|submit|cancel|logout|label|switch|remove|refresh-quotas|auto-failover|clear-cooldown))?$/,
+  );
   if (!match) return undefined;
 
   let id: string;
@@ -145,7 +202,29 @@ export async function handleAntigravityAccountRoute(
     }
 
     if (action === "login") {
-      const login = await dependencies.accountService.startLogin();
+      const body = await input.readBody?.() as {
+        mode?: unknown;
+        accountId?: unknown;
+        accountLabel?: unknown;
+      } | undefined;
+      if (body?.mode !== undefined && body.mode !== "current" && body.mode !== "active" && body.mode !== "new") {
+        throw new Error("antigravity_login_mode_invalid");
+      }
+      const normalizedMode = body?.mode === "active" ? "current" : body?.mode;
+      const parsedId = parseOptionalAccountId(body?.accountId);
+      if (!parsedId.ok) {
+        throw new Error("antigravity_account_id_invalid");
+      }
+      const hasOptions = normalizedMode !== undefined
+        || parsedId.accountId !== undefined
+        || typeof body?.accountLabel === "string";
+      const login = hasOptions
+        ? await dependencies.accountService.startLogin({
+            ...(normalizedMode ? { mode: normalizedMode } : {}),
+            ...(parsedId.accountId ? { accountId: parsedId.accountId } : {}),
+            ...(typeof body?.accountLabel === "string" ? { accountLabel: body.accountLabel } : {}),
+          })
+        : await dependencies.accountService.startLogin();
       return { statusCode: 200, body: login as unknown as Record<string, unknown> };
     }
     if (action === "submit") {
@@ -169,10 +248,87 @@ export async function handleAntigravityAccountRoute(
       return { statusCode: 200, body: result };
     }
     if (action === "label") {
-      const body = await input.readBody?.() as { accountLabel?: unknown } | undefined;
+      const body = await input.readBody?.() as { accountLabel?: unknown; accountId?: unknown } | undefined;
       const raw = typeof body?.accountLabel === "string" ? body.accountLabel : "";
-      const saved = dependencies.accountService.setAccountLabel?.(raw);
-      return { statusCode: 200, body: { ok: true, ...(saved ? { accountLabel: saved } : {}) } };
+      const parsedId = parseOptionalAccountId(body?.accountId);
+      if (!parsedId.ok) {
+        throw new Error("antigravity_account_id_invalid");
+      }
+      const saved = parsedId.accountId !== undefined
+        ? dependencies.accountService.setAccountLabel?.(raw, parsedId.accountId)
+        : dependencies.accountService.setAccountLabel?.(raw);
+      return {
+        statusCode: 200,
+        body: {
+          ok: true,
+          ...(saved ? { accountLabel: saved } : {}),
+          ...(parsedId.accountId ? { accountId: parsedId.accountId } : {}),
+        },
+      };
+    }
+    if (action === "switch") {
+      const body = await input.readBody?.() as { accountId?: unknown } | undefined;
+      const accountId = parseRequiredAccountId(body?.accountId);
+      if (!accountId) {
+        throw new Error("antigravity_account_id_invalid");
+      }
+      if (!dependencies.accountService.switchAccount) {
+        return { statusCode: 501, body: { error: "antigravity_switch_unsupported" } };
+      }
+      const status = await dependencies.accountService.switchAccount(accountId);
+      return { statusCode: 200, body: { ok: true, ...(status as unknown as Record<string, unknown>) } };
+    }
+    if (action === "remove") {
+      const body = await input.readBody?.() as { accountId?: unknown } | undefined;
+      const accountId = parseRequiredAccountId(body?.accountId);
+      if (!accountId) {
+        throw new Error("antigravity_account_id_invalid");
+      }
+      if (!dependencies.accountService.removeAccount) {
+        return { statusCode: 501, body: { error: "antigravity_remove_unsupported" } };
+      }
+      const status = await dependencies.accountService.removeAccount(accountId);
+      return { statusCode: 200, body: { ok: true, ...(status as unknown as Record<string, unknown>) } };
+    }
+    if (action === "refresh-quotas") {
+      const body = await input.readBody?.() as { accountId?: unknown } | undefined;
+      const parsedId = parseOptionalAccountId(body?.accountId);
+      if (!parsedId.ok) {
+        throw new Error("antigravity_account_id_invalid");
+      }
+      if (!dependencies.accountService.refreshQuotas) {
+        return { statusCode: 501, body: { error: "antigravity_refresh_quotas_unsupported" } };
+      }
+      const status = parsedId.accountId !== undefined
+        ? await dependencies.accountService.refreshQuotas(parsedId.accountId)
+        : await dependencies.accountService.refreshQuotas();
+      return { statusCode: 200, body: status as unknown as Record<string, unknown> };
+    }
+    if (action === "auto-failover") {
+      if (!dependencies.accountService.setAutoFailoverEnabled) {
+        return { statusCode: 501, body: { error: "antigravity_auto_failover_unsupported" } };
+      }
+      const body = await input.readBody?.() as { enabled?: unknown } | undefined;
+      if (typeof body?.enabled !== "boolean") {
+        return { statusCode: 400, body: { error: "invalid_request", message: "enabled 必须为布尔值。" } };
+      }
+      const status = await dependencies.accountService.setAutoFailoverEnabled(body.enabled);
+      return { statusCode: 200, body: { ok: true, ...(status as unknown as Record<string, unknown>) } };
+    }
+    if (action === "clear-cooldown") {
+      if (!dependencies.accountService.clearAccountCooldown) {
+        return { statusCode: 501, body: { error: "antigravity_clear_cooldown_unsupported" } };
+      }
+      const body = await input.readBody?.() as { accountId?: unknown; scopeKey?: unknown } | undefined;
+      const accountId = parseRequiredAccountId(body?.accountId);
+      if (!accountId) {
+        throw new Error("antigravity_account_id_invalid");
+      }
+      const scopeKey = typeof body?.scopeKey === "string" && body.scopeKey.trim()
+        ? body.scopeKey.trim().slice(0, 64)
+        : undefined;
+      const status = await dependencies.accountService.clearAccountCooldown(accountId, scopeKey);
+      return { statusCode: 200, body: { ok: true, ...(status as unknown as Record<string, unknown>) } };
     }
     if (action === "cancel") {
       const body = await input.readBody?.() as { loginId?: unknown } | undefined;
@@ -182,7 +338,16 @@ export async function handleAntigravityAccountRoute(
       await dependencies.accountService.cancelLogin(loginId);
       return { statusCode: 200, body: { ok: true } };
     }
-    await dependencies.accountService.logout();
+    const body = await input.readBody?.() as { accountId?: unknown } | undefined;
+    const parsedId = parseOptionalAccountId(body?.accountId);
+    if (!parsedId.ok) {
+      throw new Error("antigravity_account_id_invalid");
+    }
+    if (parsedId.accountId !== undefined) {
+      await dependencies.accountService.logout(parsedId.accountId);
+    } else {
+      await dependencies.accountService.logout();
+    }
     return { statusCode: 200, body: { ok: true } };
   } catch (error) {
     return mapAntigravityAccountError(error);

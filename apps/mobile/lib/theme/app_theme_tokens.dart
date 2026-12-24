@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'app_motion_and_mascot_tokens.dart';
+export 'app_motion_and_mascot_tokens.dart';
+
 @immutable
 class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
   const AppThemeTokens({
@@ -12,11 +15,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     required this.primarySoft,
     required this.accent,
     required this.accentSoft,
+    this.info = const Color(0xFF1D4ED8),
+    this.infoSoft = const Color(0xFFEFF6FF),
+    this.infoBorder = const Color(0xFFBFDBFE),
     required this.warning,
     required this.warningSoft,
     required this.warningBorder,
     required this.success,
     required this.successSoft,
+    this.successBorder = const Color(0xFFBBF7D0),
     required this.danger,
     required this.dangerSoft,
     required this.dangerBorder,
@@ -35,6 +42,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     required this.mascotWorking,
     required this.mascotWaiting,
     required this.mascotError,
+    this.motion = AppMotionVisualTokens.professionalLight,
   });
 
   final Color pageBackground;
@@ -46,11 +54,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
   final Color primarySoft;
   final Color accent;
   final Color accentSoft;
+  final Color info;
+  final Color infoSoft;
+  final Color infoBorder;
   final Color warning;
   final Color warningSoft;
   final Color warningBorder;
   final Color success;
   final Color successSoft;
+  final Color successBorder;
   final Color danger;
   final Color dangerSoft;
   final Color dangerBorder;
@@ -69,6 +81,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
   final AppMascotTokens mascotWorking;
   final AppMascotTokens mascotWaiting;
   final AppMascotTokens mascotError;
+  final AppMotionVisualTokens motion;
 
   static const professionalLight = AppThemeTokens(
     pageBackground: Color(0xFFF5F7FA),
@@ -80,11 +93,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     primarySoft: Color(0xFFEAF2FF),
     accent: Color(0xFF334155),
     accentSoft: Color(0xFFE8EEF6),
+    info: Color(0xFF1D4ED8),
+    infoSoft: Color(0xFFEFF6FF),
+    infoBorder: Color(0xFFBFDBFE),
     warning: Color(0xFFD97706),
     warningSoft: Color(0xFFFFF7ED),
     warningBorder: Color(0xFFFED7AA),
     success: Color(0xFF16A34A),
     successSoft: Color(0xFFECFDF3),
+    successBorder: Color(0xFFBBF7D0),
     danger: Color(0xFFDC2626),
     dangerSoft: Color(0xFFFEF2F2),
     dangerBorder: Color(0xFFFECACA),
@@ -135,6 +152,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       badge: Color(0xFFFFD0CC),
       eye: Color(0xFF6B1A14),
     ),
+    motion: AppMotionVisualTokens.professionalLight,
   );
 
   static const developerDark = AppThemeTokens(
@@ -147,11 +165,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     primarySoft: Color(0xFF102A3A),
     accent: Color(0xFF22D3EE),
     accentSoft: Color(0xFF123B49),
+    info: Color(0xFF38BDF8),
+    infoSoft: Color(0xFF102A3A),
+    infoBorder: Color(0xFF1E4E68),
     warning: Color(0xFFF59E0B),
     warningSoft: Color(0xFF3A2A10),
     warningBorder: Color(0xFF7C4A03),
     success: Color(0xFF34D399),
     successSoft: Color(0xFF123629),
+    successBorder: Color(0xFF1B5E43),
     danger: Color(0xFFFB7185),
     dangerSoft: Color(0xFF421820),
     dangerBorder: Color(0xFF7F1D1D),
@@ -202,6 +224,81 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       badge: Color(0xFF7F1D1D),
       eye: Color(0xFFFFE4E6),
     ),
+    motion: AppMotionVisualTokens.developerDark,
+  );
+
+  /// 暖炭深色：与 Console v2 暗色同源，明确区分画布 / 卡片 / 浮层三阶层级。
+  static const warmCharcoal = AppThemeTokens(
+    pageBackground: Color(0xFF141413),
+    pageBackgroundAlt: Color(0xFF1A1A18),
+    surface: Color(0xFF1F1F1D),
+    surfaceSoft: Color(0xFF282825),
+    surfaceRaised: Color(0xFF262624),
+    primary: Color(0xFFECECE8),
+    primarySoft: Color(0xFF2C2C29),
+    accent: Color(0xFFB4B3AE),
+    accentSoft: Color(0xFF262624),
+    info: Color(0xFF60A5FA),
+    infoSoft: Color(0x2460A5FA),
+    infoBorder: Color(0x4760A5FA),
+    warning: Color(0xFFFBBF24),
+    warningSoft: Color(0x26FBBF24),
+    warningBorder: Color(0x57FBBF24),
+    success: Color(0xFF4ADE80),
+    successSoft: Color(0x244ADE80),
+    successBorder: Color(0x474ADE80),
+    danger: Color(0xFFF87171),
+    dangerSoft: Color(0x26F87171),
+    dangerBorder: Color(0x57F87171),
+    textPrimary: Color(0xFFF2F2EF),
+    textSecondary: Color(0xFFB4B3AE),
+    // 兼顾 surfaceSoft (#282825) 上的 WCAG AA ≥ 4.5:1 小字号可读性
+    textMuted: Color(0xFF93928D),
+    border: Color(0xFF2C2C2A),
+    shadow: Color(0xFF000000),
+    neutral: Color(0xFF93928D),
+    neutralSoft: Color(0xFF282825),
+    commandGit: Color(0xFFB4B3AE),
+    commandShell: Color(0xFFECECE8),
+    commandDiff: Color(0xFF4ADE80),
+    onDarkAction: Color(0xFF181816),
+    mascotIdle: AppMascotTokens(
+      halo: Color(0xFF2D4A3C),
+      start: Color(0xFF1B2E24),
+      middle: Color(0xFF4ADE80),
+      end: Color(0xFF1F7A4D),
+      shadow: Color(0xFF0F1E16),
+      badge: Color(0xFF1F382B),
+      eye: Color(0xFFF2F2EF),
+    ),
+    mascotWorking: AppMascotTokens(
+      halo: Color(0xFF3A3A36),
+      start: Color(0xFF2C2C29),
+      middle: Color(0xFFB4B3AE),
+      end: Color(0xFFECECE8),
+      shadow: Color(0xFF141413),
+      badge: Color(0xFF282825),
+      eye: Color(0xFF181816),
+    ),
+    mascotWaiting: AppMascotTokens(
+      halo: Color(0xFF6B4C16),
+      start: Color(0xFF382B14),
+      middle: Color(0xFFFBBF24),
+      end: Color(0xFFD97706),
+      shadow: Color(0xFF261A07),
+      badge: Color(0xFF473312),
+      eye: Color(0xFFFFFBEB),
+    ),
+    mascotError: AppMascotTokens(
+      halo: Color(0xFF702828),
+      start: Color(0xFF3B1A1A),
+      middle: Color(0xFFF87171),
+      end: Color(0xFFC23B32),
+      shadow: Color(0xFF291010),
+      badge: Color(0xFF522020),
+      eye: Color(0xFFFEF2F2),
+    ),
+    motion: AppMotionVisualTokens.warmCharcoal,
   );
 
   @override
@@ -215,11 +312,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     Color? primarySoft,
     Color? accent,
     Color? accentSoft,
+    Color? info,
+    Color? infoSoft,
+    Color? infoBorder,
     Color? warning,
     Color? warningSoft,
     Color? warningBorder,
     Color? success,
     Color? successSoft,
+    Color? successBorder,
     Color? danger,
     Color? dangerSoft,
     Color? dangerBorder,
@@ -238,6 +339,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     AppMascotTokens? mascotWorking,
     AppMascotTokens? mascotWaiting,
     AppMascotTokens? mascotError,
+    AppMotionVisualTokens? motion,
   }) {
     return AppThemeTokens(
       pageBackground: pageBackground ?? this.pageBackground,
@@ -249,11 +351,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       primarySoft: primarySoft ?? this.primarySoft,
       accent: accent ?? this.accent,
       accentSoft: accentSoft ?? this.accentSoft,
+      info: info ?? this.info,
+      infoSoft: infoSoft ?? this.infoSoft,
+      infoBorder: infoBorder ?? this.infoBorder,
       warning: warning ?? this.warning,
       warningSoft: warningSoft ?? this.warningSoft,
       warningBorder: warningBorder ?? this.warningBorder,
       success: success ?? this.success,
       successSoft: successSoft ?? this.successSoft,
+      successBorder: successBorder ?? this.successBorder,
       danger: danger ?? this.danger,
       dangerSoft: dangerSoft ?? this.dangerSoft,
       dangerBorder: dangerBorder ?? this.dangerBorder,
@@ -272,6 +378,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       mascotWorking: mascotWorking ?? this.mascotWorking,
       mascotWaiting: mascotWaiting ?? this.mascotWaiting,
       mascotError: mascotError ?? this.mascotError,
+      motion: motion ?? this.motion,
     );
   }
 
@@ -293,11 +400,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       primarySoft: blend(primarySoft, other.primarySoft),
       accent: blend(accent, other.accent),
       accentSoft: blend(accentSoft, other.accentSoft),
+      info: blend(info, other.info),
+      infoSoft: blend(infoSoft, other.infoSoft),
+      infoBorder: blend(infoBorder, other.infoBorder),
       warning: blend(warning, other.warning),
       warningSoft: blend(warningSoft, other.warningSoft),
       warningBorder: blend(warningBorder, other.warningBorder),
       success: blend(success, other.success),
       successSoft: blend(successSoft, other.successSoft),
+      successBorder: blend(successBorder, other.successBorder),
       danger: blend(danger, other.danger),
       dangerSoft: blend(dangerSoft, other.dangerSoft),
       dangerBorder: blend(dangerBorder, other.dangerBorder),
@@ -316,41 +427,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       mascotWorking: mascotWorking.lerp(other.mascotWorking, t),
       mascotWaiting: mascotWaiting.lerp(other.mascotWaiting, t),
       mascotError: mascotError.lerp(other.mascotError, t),
-    );
-  }
-}
-
-@immutable
-class AppMascotTokens {
-  const AppMascotTokens({
-    required this.halo,
-    required this.start,
-    required this.middle,
-    required this.end,
-    required this.shadow,
-    required this.badge,
-    required this.eye,
-  });
-
-  final Color halo;
-  final Color start;
-  final Color middle;
-  final Color end;
-  final Color shadow;
-  final Color badge;
-  final Color eye;
-
-  AppMascotTokens lerp(AppMascotTokens other, double t) {
-    Color blend(Color a, Color b) => Color.lerp(a, b, t) ?? a;
-
-    return AppMascotTokens(
-      halo: blend(halo, other.halo),
-      start: blend(start, other.start),
-      middle: blend(middle, other.middle),
-      end: blend(end, other.end),
-      shadow: blend(shadow, other.shadow),
-      badge: blend(badge, other.badge),
-      eye: blend(eye, other.eye),
+      motion: motion.lerp(other.motion, t),
     );
   }
 }

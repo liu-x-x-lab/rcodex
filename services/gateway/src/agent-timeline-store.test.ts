@@ -381,3 +381,33 @@ test("v3 活跃分段异常半行会在继续追加前截断", async () => {
       ["message-1", "message-2"]);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
+
+test("after 按 lastSequence 增量返回更新项与新增项并感知超限回落", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rcodex-agent-after-"));
+  try {
+    const store = new AgentTimelineStore(root, { maxSegmentBytes: 1_024 });
+    store.append({ sessionId: "session-1", sequence: 1, item: item("message-1", 1, "first") }, { terminal: true });
+    const msg2 = item("message-2", 2, "initial");
+    store.append({ sessionId: "session-1", sequence: 2, item: msg2 });
+    await store.flush();
+
+    assert.deepEqual(store.after("session-1", 2, 50), { items: [], hasMore: false });
+
+    store.append({
+      sessionId: "session-1",
+      sequence: 4,
+      item: { ...msg2, text: "updated", lastSequence: 4, status: "completed" },
+    }, { terminal: true });
+    store.append({ sessionId: "session-1", sequence: 5, item: item("message-3", 5, "third") }, { terminal: true });
+
+    const delta = store.after("session-1", 2, 50);
+    assert.equal(delta.hasMore, false);
+    assert.deepEqual(delta.items.map((entry) => entry.itemId), ["message-2", "message-3"]);
+    assert.equal(delta.items[0]?.text, "updated");
+
+    const capped = store.after("session-1", 2, 1);
+    assert.equal(capped.hasMore, true);
+    assert.deepEqual(capped.items.map((entry) => entry.itemId), ["message-2"]);
+    await store.close();
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

@@ -62,6 +62,12 @@ export class ApprovalStore {
     }
   }
 
+  pendingSessionIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const approval of this.approvals.values()) if (approval.status === "pending") ids.add(approval.sessionId);
+    return ids;
+  }
+
   listApprovalsBySession(sessionId: string): ApprovalRequest[] {
     return Array.from(this.approvals.values()).filter((approval) => approval.sessionId === sessionId);
   }

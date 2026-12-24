@@ -394,7 +394,30 @@ export class PiAgentExtensionCatalog {
       } catch {
         continue;
       }
-      if (info.isSymbolicLink()) continue;
+      if (info.isSymbolicLink()) {
+        // 仅允许识别 Gateway 技能中心投影的顶层 rcodex-skill--<id> 软链，用于去重标注；其余软链一律拦截。
+        if (
+          depth === 0
+          && category === "skills"
+          && entry.name.startsWith("rcodex-skill--")
+        ) {
+          const gatewaySkillId = entry.name.slice("rcodex-skill--".length).trim();
+          const targetDir = await realpath(entryPath).catch(() => undefined);
+          if (gatewaySkillId && targetDir) {
+            const skillFile = path.join(targetDir, "SKILL.md");
+            const skillInfo = await lstat(skillFile).catch(() => undefined);
+            if (
+              skillInfo
+              && skillInfo.isFile()
+              && !skillInfo.isSymbolicLink()
+              && skillInfo.size <= MAX_RESOURCE_FILE_BYTES
+            ) {
+              rememberCandidate(state, { filePath: skillFile, scope, gatewaySkillId });
+            }
+          }
+        }
+        continue;
+      }
       const resolved = await realpath(entryPath).catch(() => undefined);
       if (!resolved || !isPathInside(root, resolved)) continue;
       if (info.isDirectory()) {
@@ -491,6 +514,9 @@ export class PiAgentExtensionCatalog {
         scope: candidate.scope,
         enabled: true,
         modelInvocable: metadata.disableModelInvocation !== "true",
+        ...(candidate.gatewaySkillId
+          ? { managedBy: "gateway" as const, gatewaySkillId: candidate.gatewaySkillId }
+          : {}),
       };
     }
 

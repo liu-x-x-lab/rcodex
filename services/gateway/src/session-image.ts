@@ -3,7 +3,11 @@ import path from "node:path";
 import { sessionTypeOf, type RemoteSession } from "./session.js";
 import type { AssistantSessionRuntime } from "./assistant-session-runtime.js";
 import { isPathWithinAllowedRoots, normalizeWorkspacePath } from "./workspace-path.js";
-import { MAX_SESSION_FILE_PREVIEW_BYTES, resolveSessionDownloadFile } from "./session-file-access.js";
+import {
+  MAX_SESSION_FILE_PREVIEW_BYTES,
+  resolveSessionDownloadFile,
+  sessionFileETag,
+} from "./session-file-access.js";
 
 const IMAGE_MIME_TYPES = new Map<string, string>([
   [".png", "image/png"],
@@ -17,6 +21,18 @@ export interface SessionImageFile {
   absolutePath: string;
   mimeType: string;
   size: number;
+  etag: string;
+  lastModified: string;
+  /** `.rcodex/generated-images/` 与 `.rcodex/attachments/` 属不可变会话图片，允许 30 天强缓存；其余工作区图片按 ETag 弱校验。 */
+  immutable: boolean;
+}
+
+function isImmutableSessionImageRelativePath(relativePath: string): boolean {
+  const normalized = relativePath.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
+  return (
+    normalized.startsWith(".rcodex/generated-images/")
+    || normalized.startsWith(".rcodex/attachments/")
+  );
 }
 
 export async function resolveSessionImageFile(input: {
@@ -42,7 +58,11 @@ export async function resolveSessionImageFile(input: {
   const assistant = sessionTypeOf(input.session) === "assistant";
   if (assistant && input.worktreePath) throw new Error("workspace_not_allowed");
   const runtimeWorkspace = assistant
-    ? input.assistantRuntime?.workspacePath(input.session.id) : input.session.workspacePath;
+    ? input.assistantRuntime?.workspacePath(
+        input.session.id,
+        { existingSession: true, persistedWorkspacePath: input.session.assistantWorkspacePath },
+      )
+    : input.session.workspacePath;
   if (!runtimeWorkspace) throw new Error("workspace_not_allowed");
   const workspacePath = normalizeWorkspacePath(runtimeWorkspace);
   if (!assistant && !isPathWithinAllowedRoots(workspacePath, input.allowedFilesystemRoots)) {
@@ -57,7 +77,14 @@ export async function resolveSessionImageFile(input: {
       throw error;
     });
     if (input.preview && file.size > MAX_SESSION_FILE_PREVIEW_BYTES) throw new Error("session_file_preview_too_large");
-    return { absolutePath: file.absolutePath, size: file.size, mimeType };
+    return {
+      absolutePath: file.absolutePath,
+      size: file.size,
+      mimeType,
+      etag: file.etag,
+      lastModified: file.modifiedAt,
+      immutable: isImmutableSessionImageRelativePath(requestedPath),
+    };
   }
 
   const absolutePath = normalizeWorkspacePath(path.resolve(workspacePath, requestedPath));
@@ -76,5 +103,8 @@ export async function resolveSessionImageFile(input: {
     absolutePath,
     mimeType,
     size: stats.size,
+    etag: sessionFileETag(stats),
+    lastModified: stats.mtime.toISOString(),
+    immutable: isImmutableSessionImageRelativePath(requestedPath),
   };
 }

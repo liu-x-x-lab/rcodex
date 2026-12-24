@@ -1,2 +1,4 @@
 #include "Generated.xcconfig"
 #include? "LocalSigning.xcconfig"
+// 从 Xcode 直接归档也使用独立入口，防止默认入口引入纯 Dart 加密库。
+FLUTTER_TARGET=lib/main_ios.dart

@@ -41,7 +41,7 @@ test("私有 Codex home 配置与模型目录分离且不读写用户全局认�
     await fs.writeFile(path.join(globalHome, "auth.json"), '{"OPENAI_API_KEY":"global-secret"}');
     await fs.writeFile(path.join(globalHome, "config.toml"), 'model_provider = "old"\n');
     const service = new CodexProviderRuntimeConfig({ dataDir: root, codexConfigPath: path.join(globalHome, "config.toml") } as GatewayConfig,
-      { loadBundledCatalog: async () => ({ models: [{ slug: "gpt-5.6" }] }) });
+      { loadBundledCatalog: async () => ({ models: [{ slug: "gpt-5.6", apply_patch_tool_type: "freeform", supports_search_tool: true, supports_image_detail_original: true }] }) });
     const official = await service.prepare(provider("official", true));
     const a = await service.prepare(provider("compatible_a"));
     const b = await service.prepare(provider("compatible_b"));
@@ -51,12 +51,20 @@ test("私有 Codex home 配置与模型目录分离且不读写用户全局认�
     assert.match(officialToml, /model_provider = "openai"/);
     assert.match(officialToml, /cli_auth_credentials_store = "file"/);
     assert.doesNotMatch(officialToml, /base_url|env_key|secret/);
-    assert.match(officialToml, /model_catalog_json = /);
-    assert.deepEqual(JSON.parse(await fs.readFile(path.join(official.homePath, "rcodex-model-catalog.json"), "utf8")).models.map((x: { slug: string }) => x.slug), ["gpt-5.6"]);
-    assert.match(await fs.readFile(a.configPath, "utf8"), /requires_openai_auth = false/);
+    assert.doesNotMatch(officialToml, /^web_search\s*=/m);
+    assert.doesNotMatch(officialToml, /model_catalog_json/);
+    assert.equal(official.commandOverrides.some((arg) => arg.includes("model_catalog_json")), false);
+    await assert.rejects(fs.stat(path.join(official.homePath, "rcodex-model-catalog.json")), { code: "ENOENT" });
+    const compatibleToml = await fs.readFile(a.configPath, "utf8");
+    assert.match(compatibleToml, /requires_openai_auth = false/);
+    assert.match(compatibleToml, /^web_search = "disabled"$/m);
     assert.equal(Object.values(a.environment).includes("compatible_a-secret"), true);
     assert.equal(Object.values(b.environment).includes("compatible_a-secret"), false);
-    assert.deepEqual(JSON.parse(await fs.readFile(path.join(a.homePath, "rcodex-model-catalog.json"), "utf8")).models.map((x: {slug:string}) => x.slug), ["compatible_a"]);
+    const compatibleCatalog = JSON.parse(await fs.readFile(path.join(a.homePath, "rcodex-model-catalog.json"), "utf8"));
+    assert.deepEqual(compatibleCatalog.models.map((x: {slug:string}) => x.slug), ["compatible_a"]);
+    assert.equal(compatibleCatalog.models[0]?.apply_patch_tool_type, null);
+    assert.equal(compatibleCatalog.models[0]?.supports_search_tool, false);
+    assert.equal(compatibleCatalog.models[0]?.supports_image_detail_original, false);
     await assert.rejects(fs.stat(path.join(official.homePath, "auth.json")), { code: "ENOENT" });
     await assert.rejects(fs.stat(path.join(a.homePath, "auth.json")), { code: "ENOENT" });
     assert.equal(await fs.readFile(path.join(globalHome, "config.toml"), "utf8"), 'model_provider = "old"\n');
@@ -137,7 +145,11 @@ for (const official of [false, true]) {
       const prepared = await service.prepare(config);
       await assert.rejects(fs.lstat(target), { code: "ENOENT" });
       assert.equal(prepared.environment.CODEX_HOME, prepared.homePath);
-      assert.match(await fs.readFile(prepared.configPath, "utf8"), /model_catalog_json = /);
+      if (official) {
+        assert.doesNotMatch(await fs.readFile(prepared.configPath, "utf8"), /model_catalog_json/);
+      } else {
+        assert.match(await fs.readFile(prepared.configPath, "utf8"), /model_catalog_json = /);
+      }
     } finally { await fs.rm(root, { recursive: true, force: true }); }
   });
 }

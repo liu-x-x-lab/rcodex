@@ -1,0 +1,3 @@
+#include "Generated.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER_MAIN = com.liuwei.remoteVibecodingMobile
+#include? "LocalLiveActivitySigning.xcconfig"

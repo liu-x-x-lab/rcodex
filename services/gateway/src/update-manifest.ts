@@ -1,3 +1,4 @@
+import { requestManifest, diagnoseUpdateFailure, publicManifestUrl, UpdateCheckError } from "./update-network.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -33,6 +34,9 @@ export interface GatewayUpdateStatus {
   releaseHighlights: string[];
   lastCheckedAt: string;
   errorMessage?: string;
+  errorCode?: string;
+  sourceUrl?: string;
+  hint?: string;
 }
 
 export interface AppCompatibilityStatus {
@@ -205,22 +209,13 @@ export async function fetchUpdateSnapshot({
     };
   }
 
-  const response = await fetchFn(manifestUrl, {
-    headers: {
-      Accept: "application/json",
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`版本清单请求失败: HTTP ${response.status}`);
-  }
-
-  const payload = await response.json();
+  const payload = await requestManifest(manifestUrl, fetchFn);
   const manifest = parseUpdateManifest(payload);
   if (!manifest) {
-    throw new Error("版本清单格式不合法");
+    throw new UpdateCheckError("update_invalid", "版本清单格式不合法", publicManifestUrl(manifestUrl), "请核对更新源地址。");
   }
 
-  return buildUpdateSnapshot(manifest, currentGatewayVersion, manifestUrl);
+  return buildUpdateSnapshot(manifest, currentGatewayVersion, publicManifestUrl(manifestUrl));
 }
 
 export class UpdateManifestService {
@@ -291,8 +286,9 @@ export class UpdateManifestService {
       fetchFn: this.fetchFn,
     })
       .catch((error) => {
+        const diagnostic = diagnoseUpdateFailure(error, this.manifestUrl);
         return {
-          updateSourceUrl: this.manifestUrl,
+          updateSourceUrl: diagnostic.sourceUrl,
           gatewayUpdate: {
             latestVersion: "",
             hasUpdate: false,
@@ -300,7 +296,10 @@ export class UpdateManifestService {
             upgradeDocUrl: "",
             releaseHighlights: [],
             lastCheckedAt: new Date().toISOString(),
-            errorMessage: error instanceof Error ? error.message : "版本检查失败",
+            errorMessage: diagnostic.message,
+            errorCode: diagnostic.errorCode,
+            sourceUrl: diagnostic.sourceUrl,
+            hint: diagnostic.hint,
           },
           appCompatibility: null,
         } satisfies UpdateSnapshot;

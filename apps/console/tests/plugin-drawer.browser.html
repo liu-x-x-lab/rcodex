@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id="root"></div>
+<output id="result">pending</output>
+<script type="module">
+import React from "react"
+import { createRoot } from "react-dom/client"
+import { ThemeProvider } from "/src/lib/theme.tsx"
+import { TooltipProvider } from "/src/components/ui/tooltip.tsx"
+import { PluginHostProvider } from "/src/components/plugins/plugin-host-provider.tsx"
+import { usePluginHost } from "/src/lib/plugin-slot-registry.ts"
+import { pluginsApi } from "/src/lib/plugins-api.ts"
+
+const panels = ["A", "B", "C", "D"].map(id => ({ id, title: id, location: "workspace-drawer" }))
+pluginsApi.list = async () => ({ plugins: [{
+  id: "test.drawer", name: "Drawer", enabled: true, capabilities: { panels },
+  approvedCapabilities: [], missingRequiredSettings: [], settings: {}, configuredSecrets: [],
+}] })
+// 不增加同源权限。每次文档加载生成新标记，宿主通过消息同时核验窗口与页面状态。
+pluginsApi.getPanelBundleHtml = async () => `<script>
+  window.qaMarker = Math.random().toString(36)
+  onmessage = e => {
+    if (e.data.type === "bridge:init" || e.data === "probe") parent.postMessage({ marker: window.qaMarker }, "*")
+  }
+  parent.postMessage({ protocol: "rcodex-host-bridge/v1", type: "bridge:hello" }, "*")
+<\/script>`
+const markers = new Map()
+addEventListener("message", e => {
+  if (e.origin === "null" && e.data?.marker) markers.set(e.source, e.data.marker)
+})
+const h = React.createElement
+function Controls() {
+  const host = usePluginHost()
+  return host.drawerPanels.map(({ panel }) => h("button", {
+    key: panel.id, id: "open" + panel.id, onClick: () => host.openPanel("test.drawer", panel.id),
+  }, panel.id))
+}
+const root = createRoot(document.querySelector("#root"))
+root.render(h(ThemeProvider, null, h(TooltipProvider, null,
+  h(PluginHostProvider, { activeView: "sessions", onNavigateView() {} }, h(Controls)))))
+const frame = id => document.querySelector('aside iframe[title="' + id + '"]')
+async function waitFor(check, label) {
+  for (let i = 0; i < 100; i++) {
+    if (check()) return
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  throw Error(label)
+}
+async function open(id) {
+  document.querySelector("#open" + id).click()
+  await waitFor(() => markers.has(frame(id)?.contentWindow), "open " + id)
+  if (frame(id).sandbox.value !== "allow-scripts allow-forms") throw Error("sandbox")
+  const win = frame(id).contentWindow
+  return { id, win, marker: markers.get(win) }
+}
+async function retained({ id, win, marker }) {
+  if (frame(id)?.contentWindow !== win) throw Error(id + " window detached")
+  markers.delete(win)
+  win.postMessage("probe", "*")
+  await waitFor(() => markers.has(win), id + " no reply")
+  if (markers.get(win) !== marker) throw Error(id + " page reloaded")
+}
+try {
+  await waitFor(() => document.querySelector("#openA"), "plugins")
+  const a = await open("A"), b = await open("B"), c = await open("C")
+  Array.from(document.querySelectorAll("aside button")).find(el => el.textContent === "A").click()
+  await waitFor(() => frame("A")?.closest('[aria-hidden]')?.getAttribute("aria-hidden") === "false", "select A")
+  for (const item of [a, b, c]) await retained(item)
+  await open("D")
+  if (frame("B") || document.querySelectorAll("aside iframe").length !== 3) throw Error("LRU")
+  await retained(a)
+  await retained(c)
+  document.querySelector("#result").textContent = "PASS"
+} catch (err) {
+  document.querySelector("#result").textContent = String(err)
+}
+fetch("/__drawer_result?result=" + encodeURIComponent(document.querySelector("#result").textContent))
+</script>

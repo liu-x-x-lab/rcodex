@@ -113,7 +113,7 @@ void main() {
   for (final theme in {
     'light': AppThemeFactory.professionalLight(),
     'dark': AppThemeFactory.developerDark(),
-    'paseo': AppThemeFactory.paseoLight(),
+    'warmPaper': AppThemeFactory.warmPaper(),
   }.entries) {
     for (final size in [const Size(390, 844), const Size(320, 640)]) {
       testWidgets('浮图不改变流水几何、滚轮中间大且吸附 ${theme.key} $size', (tester) async {

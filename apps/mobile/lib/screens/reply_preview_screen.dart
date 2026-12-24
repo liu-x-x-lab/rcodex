@@ -1,27 +1,29 @@
+import '../routing/app_router.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../l10n/app_text.dart';
 import '../models/reply_html.dart';
+import '../utils/navigation_guard.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/app_floating_scaffold.dart';
 
-bool _previewOpen = false;
+final AsyncActionGate _replyPreviewGate = AsyncActionGate();
 
 Future<void> openReplyPreview(BuildContext context, String source) async {
-  if (_previewOpen || !withinHtmlBudget(source)) return;
-  _previewOpen = true;
-  try {
+  if (!withinHtmlBudget(source) || !isCurrentRouteActive(context)) return;
+  await _replyPreviewGate.run(() async {
+    if (!isCurrentRouteActive(context)) return;
     final html = buildReplyPreviewHtml(
       source,
       dark: Theme.of(context).brightness == Brightness.dark,
       english: AppText.isCurrentEnglish,
     );
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => ReplyPreviewScreen(html: html)),
+    unawaited(
+      AppRouter.pushPage<void>(context, (_) => ReplyPreviewScreen(html: html)),
     );
-  } finally {
-    _previewOpen = false;
-  }
+  });
 }
 
 class ReplyPreviewScreen extends StatefulWidget {

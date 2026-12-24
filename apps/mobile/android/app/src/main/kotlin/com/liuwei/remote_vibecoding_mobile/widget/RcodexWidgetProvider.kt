@@ -5,14 +5,10 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RadialGradient
-import android.graphics.Shader
+import android.content.res.Configuration
+import android.util.TypedValue
+import android.view.View
+import android.os.Bundle
 import android.widget.RemoteViews
 import com.liuwei.remote_vibecoding_mobile.MainActivity
 import com.liuwei.remote_vibecoding_mobile.R
@@ -24,16 +20,17 @@ class RcodexWidgetProvider : AppWidgetProvider() {
         updateWidgets(context, appWidgetManager, appWidgetIds)
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+    }
+
     companion object {
-        private val brandPrimary = Color.rgb(39, 103, 241)
-        private val brandHighlight = Color.rgb(55, 117, 255)
-        private val brandDeep = Color.rgb(17, 80, 207)
-        private val brandNavy = Color.rgb(37, 59, 91)
-        private val brandInk = Color.rgb(8, 21, 42)
-        private val brandPrimarySoft = Color.rgb(234, 241, 255)
-        private val brandAccentSoft = Color.rgb(232, 238, 247)
-        private val warningColor = Color.rgb(217, 119, 6)
-        private val dangerColor = Color.rgb(220, 38, 38)
         private val refreshPolicy = SingleFlightRefreshPolicy()
 
         fun requestRefresh(context: Context) {
@@ -62,6 +59,7 @@ class RcodexWidgetProvider : AppWidgetProvider() {
                 appWidgetManager,
                 widgetIds,
                 presentation,
+                config,
                 cached,
             )
         }
@@ -80,6 +78,7 @@ class RcodexWidgetProvider : AppWidgetProvider() {
                 appWidgetManager,
                 appWidgetIds,
                 presentation,
+                config,
                 cached,
             )
             if (config == null || !refreshPolicy.requestRefresh()) {
@@ -91,20 +90,24 @@ class RcodexWidgetProvider : AppWidgetProvider() {
             Thread {
                 var refreshCurrentConfig = false
                 try {
-                    val buildViews: (Int) -> RemoteViews = try {
+                    val buildViews: (Int, Int) -> RemoteViews = try {
                         val summary = client.fetchSummary(config)
-                        val summaryBuilder: (Int) -> RemoteViews = { layoutId: Int ->
-                            summaryViews(context, summary, layoutId)
+                        val renderer: (Int, Int) -> RemoteViews = { layoutId, minWidthDp ->
+                            summaryViews(context, config, summary, layoutId, minWidthDp)
                         }
-                        summaryBuilder
+                        renderer
                     } catch (error: WidgetSummaryException) {
                         if (error.message == "unauthorized") {
-                            { layoutId: Int -> signedOutViews(context, layoutId) }
+                            { layoutId: Int, _ -> signedOutViews(context, layoutId) }
                         } else {
-                            { layoutId: Int -> cachedOrOfflineViews(context, client, config, layoutId) }
+                            { layoutId: Int, minWidthDp: Int ->
+                                cachedOrOfflineViews(context, client, config, layoutId, minWidthDp)
+                            }
                         }
                     } catch (_: Exception) {
-                        { layoutId: Int -> cachedOrOfflineViews(context, client, config, layoutId) }
+                        { layoutId: Int, minWidthDp: Int ->
+                            cachedOrOfflineViews(context, client, config, layoutId, minWidthDp)
+                        }
                     }
 
                     val currentConfig = client.loadAuthConfig()
@@ -113,9 +116,10 @@ class RcodexWidgetProvider : AppWidgetProvider() {
                         refreshCurrentConfig = true
                     } else {
                         for (widgetId in appWidgetIds) {
+                            val spec = widgetSpec(appWidgetManager, widgetId)
                             appWidgetManager.updateAppWidget(
                                 widgetId,
-                                buildViews(layoutForWidget(appWidgetManager, widgetId)),
+                                buildViews(spec.first, spec.second),
                             )
                         }
                     }
@@ -133,16 +137,19 @@ class RcodexWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray,
             presentation: WidgetInitialPresentation,
+            config: WidgetAuthConfig?,
             cached: WidgetCachedSummary?,
         ) {
             for (widgetId in appWidgetIds) {
-                val layoutId = layoutForWidget(appWidgetManager, widgetId)
+                val (layoutId, minWidthDp) = widgetSpec(appWidgetManager, widgetId)
                 val views = when (presentation) {
                     WidgetInitialPresentation.SIGNED_OUT -> signedOutViews(context, layoutId)
                     WidgetInitialPresentation.CACHED -> summaryViews(
                         context,
+                        config,
                         requireNotNull(cached).summary,
                         layoutId,
+                        minWidthDp,
                         cached.savedAtMillis,
                     )
                     WidgetInitialPresentation.INITIALIZING -> loadingViews(context, layoutId)
@@ -151,16 +158,19 @@ class RcodexWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun layoutForWidget(appWidgetManager: AppWidgetManager, widgetId: Int): Int {
+        private fun widgetSpec(appWidgetManager: AppWidgetManager, widgetId: Int): Pair<Int, Int> {
             val options = appWidgetManager.getAppWidgetOptions(widgetId)
             val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
             val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+            val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
+                .takeIf { it > 0 } ?: 250
             // 2 行桌面小组件的可用高度很低，完整布局会把 token / 计数裁掉；低高度优先展示核心状态。
-            return if ((minHeight in 1..140) || (maxHeight in 1..150)) {
+            val layoutId = if (WidgetPresentationFormatter.compact(minWidth, minHeight, maxHeight)) {
                 R.layout.rcodex_widget_compact
             } else {
                 R.layout.rcodex_widget
             }
+            return layoutId to minWidth
         }
 
         private fun cachedOrOfflineViews(
@@ -168,133 +178,124 @@ class RcodexWidgetProvider : AppWidgetProvider() {
             client: WidgetSummaryClient,
             config: WidgetAuthConfig,
             layoutId: Int,
+            minWidthDp: Int,
         ): RemoteViews {
             val cached = client.loadCachedSummary(config)
             return if (cached == null) {
                 offlineViews(context, layoutId)
             } else {
-                summaryViews(context, cached.summary, layoutId, cached.savedAtMillis)
+                summaryViews(context, config, cached.summary, layoutId, minWidthDp, cached.savedAtMillis)
             }
         }
 
-        private fun loadingViews(context: Context, layoutId: Int): RemoteViews {
-            return baseViews(context, layoutId).apply {
-                setTextViewText(R.id.widget_status, "刷新中")
-                setTextViewText(R.id.widget_title, "正在同步 rCodex")
-                setTextViewText(R.id.widget_subtitle, "读取网关状态...")
-                setTextViewText(R.id.widget_meta, "请稍候")
-                setTextViewText(R.id.widget_counts, "")
-                setImageViewBitmap(R.id.widget_mascot, mascotBitmap("loading"))
-                setImageViewBitmap(R.id.widget_chart, chartBitmap(emptyList(), "loading"))
-            }
-        }
+        private fun loadingViews(context: Context, layoutId: Int) =
+            render(context, layoutId, WidgetRenderedContent("idle", "同步中", "正在同步动态", "稍候即显示最新进展"))
 
-        private fun signedOutViews(context: Context, layoutId: Int): RemoteViews {
-            return baseViews(context, layoutId).apply {
-                setTextViewText(R.id.widget_status, "未登录")
-                setTextColor(R.id.widget_status, Color.rgb(180, 35, 24))
-                setTextViewText(R.id.widget_title, "需要登录")
-                setTextViewText(R.id.widget_subtitle, "打开 App 连接你的 Gateway")
-                setTextViewText(R.id.widget_meta, "点按进入 rCodex")
-                setTextViewText(R.id.widget_counts, "授权 0 · 执行 0")
-                setImageViewBitmap(R.id.widget_mascot, mascotBitmap("blocked"))
-                setImageViewBitmap(R.id.widget_chart, chartBitmap(emptyList(), "blocked"))
-            }
-        }
+        private fun signedOutViews(context: Context, layoutId: Int) =
+            render(context, layoutId, WidgetRenderedContent("idle", "未连接", "连接你的 AI 团队", "轻点打开 rCodex 完成登录"))
 
-        private fun offlineViews(context: Context, layoutId: Int): RemoteViews {
-            return baseViews(context, layoutId).apply {
-                setTextViewText(R.id.widget_status, "离线")
-                setTextColor(R.id.widget_status, Color.rgb(180, 35, 24))
-                setTextViewText(R.id.widget_title, "网关不可达")
-                setTextViewText(R.id.widget_subtitle, "检查网络、CF Tunnel 或 Gateway 服务")
-                setTextViewText(R.id.widget_meta, "点按打开 App 诊断")
-                setTextViewText(R.id.widget_counts, "状态未知")
-                setImageViewBitmap(R.id.widget_mascot, mascotBitmap("blocked"))
-                setImageViewBitmap(R.id.widget_chart, chartBitmap(emptyList(), "blocked"))
-            }
-        }
+        private fun offlineViews(context: Context, layoutId: Int) =
+            render(context, layoutId, WidgetRenderedContent("idle", "暂离线", "暂时无法同步状态", "请检查网络连接，轻点打开重试"))
 
         private fun summaryViews(
             context: Context,
+            config: WidgetAuthConfig?,
             summary: WidgetSummary,
             layoutId: Int,
+            minWidthDp: Int,
             staleSavedAtMillis: Long? = null,
         ): RemoteViews {
-            val session = summary.primarySession
-            return baseViews(context, layoutId).apply {
-                val pendingTotal = summary.counts.waitingApproval + summary.counts.pendingInput
-                // 桌面首屏只表达下一步动作，不把完整会话列表塞进 RemoteViews。
-                val status = when {
-                    pendingTotal > 0 -> "待处理 $pendingTotal"
-                    summary.counts.running > 0 -> "执行中"
-                    session != null -> session.statusLabel
-                    else -> "空闲"
+            val rendered = WidgetPresentationFormatter.format(
+                summary = summary,
+                compact = layoutId == R.layout.rcodex_widget_compact,
+                minWidthDp = minWidthDp,
+                staleSavedAtMillis = staleSavedAtMillis,
+                relativeLocalTimeFn = ::relativeLocalTime,
+                relativeIsoTimeFn = ::relativeTime,
+            )
+            return render(context, layoutId, rendered, config, minWidthDp, summary.tokenTrend.points)
+        }
+
+        private fun render(
+            context: Context,
+            layoutId: Int,
+            content: WidgetRenderedContent,
+            config: WidgetAuthConfig? = null,
+            width: Int = 0,
+            points: List<WidgetTokenPoint> = emptyList(),
+        ): RemoteViews {
+            val compact = layoutId == R.layout.rcodex_widget_compact
+            val style = WidgetStyle.forState(content.visualState)
+            val narrow = !compact && width in 210..269
+            val series = if (compact) emptyList() else WidgetTrend.series(width, points)
+            return baseViews(context, layoutId, config, content.targetKind, content.targetId).apply {
+                // 桌面可能复用上一次的布局，空值和可见性均需双向更新。
+                fun text(id: Int, value: String) {
+                    setTextViewText(id, value)
+                    setViewVisibility(id, if (value.isBlank()) View.GONE else View.VISIBLE)
                 }
-                setTextViewText(R.id.widget_status, status)
-                setTextColor(R.id.widget_status, statusColor(status))
-                val state = widgetState(status)
-                setTextViewText(R.id.widget_title, session?.title?.takeIf { it.isNotBlank() } ?: "暂无任务")
-                setTextViewText(
-                    R.id.widget_subtitle,
-                    session?.activitySummary?.takeIf { it.isNotBlank() }
-                        ?: session?.pendingSummary?.takeIf { it.isNotBlank() }
-                        ?: session?.workspaceName?.takeIf { it.isNotBlank() }
-                        ?: "打开 App 创建新的 coding 会话",
-                )
-                setTextViewText(R.id.widget_meta, metaText(summary, session, staleSavedAtMillis))
-                setTextViewText(
-                    R.id.widget_counts,
-                    "授权 ${summary.counts.waitingApproval} · 输入 ${summary.counts.pendingInput} · 执行 ${summary.counts.running}",
-                )
-                setImageViewBitmap(R.id.widget_mascot, mascotBitmap(state))
-                setImageViewBitmap(R.id.widget_chart, chartBitmap(summary.tokenTrend.points, state))
+                setContentDescription(R.id.widget_root, content.description)
+                setImageViewResource(R.id.widget_branch, style.branch)
+                setImageViewResource(R.id.widget_dot, style.dot)
+                setInt(R.id.widget_guide, "setBackgroundResource", style.guide)
+                setInt(R.id.widget_pill, "setBackgroundResource", style.pill)
+                setTextColor(R.id.widget_status, context.getColor(style.text))
+                text(R.id.widget_status, content.statusText)
+                // 来源为空时仍保留 weight 占位，状态胶囊始终靠右。
+                setTextViewText(R.id.widget_source, content.source.takeIf { it.isNotEmpty() }?.let { "· $it" }.orEmpty())
+                text(R.id.widget_title, content.rawTitle)
+                text(R.id.widget_subtitle, content.subtitle)
+                text(R.id.widget_meta, content.metaText)
+                if (!compact) {
+                    val pad = ((if (narrow) 12 else 14) * context.resources.displayMetrics.density + 0.5f).toInt()
+                    setViewPadding(R.id.widget_root, pad, pad, pad, pad)
+                    setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (narrow) 15f else 16f)
+                    setTextViewTextSize(R.id.widget_subtitle, TypedValue.COMPLEX_UNIT_SP, if (narrow) 12f else 12.5f)
+                    text(R.id.widget_counts, content.countsText)
+                    setViewVisibility(R.id.widget_chart, if (series.isEmpty()) View.GONE else View.VISIBLE)
+                    if (series.isNotEmpty()) {
+                        val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                            Configuration.UI_MODE_NIGHT_YES
+                        setImageViewBitmap(R.id.widget_chart, WidgetTrend.draw(series, context.getColor(style.accent), night))
+                    } else {
+                        setImageViewResource(R.id.widget_chart, 0)
+                    }
+                }
+                val dock = content.metaText.isNotBlank() || content.countsText.isNotBlank() || series.isNotEmpty()
+                setViewVisibility(R.id.widget_dock, if (dock) View.VISIBLE else View.GONE)
             }
         }
 
-        private fun baseViews(context: Context, layoutId: Int): RemoteViews {
-            val intent = MainActivity.openAppIntent(context)
+        private fun baseViews(
+            context: Context,
+            layoutId: Int,
+            config: WidgetAuthConfig? = null,
+            targetKind: String? = null,
+            targetId: String? = null,
+        ): RemoteViews {
+            val intent = if (config != null && !targetKind.isNullOrBlank() && !targetId.isNullOrBlank()) {
+                MainActivity.openTargetIntent(
+                    context = context,
+                    namespaceId = widgetNamespaceId(config),
+                    targetKind = targetKind,
+                    targetId = targetId,
+                )
+            } else {
+                MainActivity.openAppIntent(context)
+            }
+            val requestCode = if (!targetKind.isNullOrBlank() && !targetId.isNullOrBlank()) {
+                ("$targetKind:$targetId").hashCode()
+            } else {
+                0
+            }
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                0,
+                requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             return RemoteViews(context.packageName, layoutId).apply {
                 setOnClickPendingIntent(R.id.widget_root, pendingIntent)
-            }
-        }
-
-        private fun metaText(
-            summary: WidgetSummary,
-            session: WidgetSessionSummary?,
-            staleSavedAtMillis: Long?,
-        ): String {
-            val staleText = staleSavedAtMillis?.let { "上次同步 ${relativeLocalTime(it)}" }
-            if (summary.tokenTrend.totalTokens > 0) {
-                return "总 ${formatTokens(summary.tokenTrend.totalTokens)} · 7日 ${formatTokens(summary.tokenTrend.sevenDayTokens)} · 今日 ${formatTokens(summary.tokenTrend.todayTokens)}"
-            }
-            val usage = session?.tokenUsage
-            if (usage != null && usage.totalTokens > 0) {
-                if (staleText != null) {
-                    return "当前 ${formatTokens(usage.totalTokens)} · $staleText"
-                }
-                return "当前 ${formatTokens(usage.totalTokens)} · 本轮 ${formatTokens(usage.lastTokens)} · ${relativeTime(session.lastActivityAt)}"
-            }
-            if (staleText != null) {
-                return "$staleText · 自动重试中"
-            }
-            if (summary.tokenTrend.todayTokens > 0) {
-                return "今日 ${formatTokens(summary.tokenTrend.todayTokens)} · 峰值 ${formatTokens(summary.tokenTrend.peakHourlyTokens)}/h"
-            }
-            return "更新 ${relativeTime(summary.timestamp)}"
-        }
-
-        private fun formatTokens(value: Long): String {
-            return when {
-                value >= 1_000_000 -> String.format("%.1fM", value / 1_000_000.0)
-                value >= 1_000 -> String.format("%.1fK", value / 1_000.0)
-                else -> value.toString()
             }
         }
 
@@ -320,133 +321,6 @@ class RcodexWidgetProvider : AppWidgetProvider() {
                 minutes < 24 * 60 -> "${minutes / 60}小时前"
                 else -> "${minutes / (24 * 60)}天前"
             }
-        }
-
-        private fun statusColor(status: String): Int {
-            return when {
-                status.startsWith("待处理") -> warningColor
-                status == "执行中" -> brandPrimary
-                status == "执行失败" || status == "离线" || status == "未登录" -> dangerColor
-                else -> brandNavy
-            }
-        }
-
-        private fun widgetState(status: String): String {
-            return when {
-                status.startsWith("待处理") -> "waiting"
-                status == "执行中" -> "working"
-                status == "执行失败" || status == "离线" || status == "未登录" -> "blocked"
-                else -> "idle"
-            }
-        }
-
-        private fun mascotBitmap(state: String): Bitmap {
-            val size = 152
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val center = size / 2f
-            val palette = when (state) {
-                "working" -> intArrayOf(brandPrimarySoft, brandHighlight, brandPrimary)
-                "waiting" -> intArrayOf(Color.rgb(255, 242, 204), Color.rgb(255, 198, 90), Color.rgb(183, 107, 0))
-                "blocked" -> intArrayOf(Color.rgb(255, 232, 229), Color.rgb(255, 156, 143), Color.rgb(180, 35, 24))
-                else -> intArrayOf(Color.rgb(246, 248, 252), Color.rgb(191, 211, 255), brandNavy)
-            }
-
-            paint.shader = RadialGradient(center, center, 68f, palette[1], Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            paint.alpha = if (state == "idle") 70 else 105
-            canvas.drawCircle(center, center, 68f, paint)
-
-            paint.alpha = 255
-            paint.shader = LinearGradient(34f, 24f, 112f, 124f, palette, null, Shader.TileMode.CLAMP)
-            canvas.drawOval(34f, 34f, 118f, 122f, paint)
-
-            paint.shader = null
-            paint.color = Color.argb(42, Color.red(brandNavy), Color.green(brandNavy), Color.blue(brandNavy))
-            canvas.drawOval(50f, 112f, 110f, 126f, paint)
-
-            paint.color = brandInk
-            canvas.drawCircle(62f, 75f, 5.8f, paint)
-            canvas.drawCircle(92f, 75f, 5.8f, paint)
-            paint.strokeWidth = 5f
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            canvas.drawArc(64f, 78f, 92f, 100f, 12f, 156f, false, paint)
-            paint.style = Paint.Style.FILL
-
-            val badgeColor = when (state) {
-                "working" -> brandAccentSoft
-                "waiting" -> Color.rgb(255, 247, 237)
-                "blocked" -> Color.rgb(255, 208, 204)
-                else -> brandPrimarySoft
-            }
-            paint.color = badgeColor
-            canvas.drawCircle(110f, 42f, 17f, paint)
-            paint.color = when (state) {
-                "waiting" -> warningColor
-                "blocked" -> dangerColor
-                else -> brandDeep
-            }
-            paint.textAlign = Paint.Align.CENTER
-            paint.textSize = 22f
-            paint.isFakeBoldText = true
-            val mark = when (state) {
-                "working" -> "⚡"
-                "waiting" -> "!"
-                "blocked" -> "×"
-                else -> "•"
-            }
-            canvas.drawText(mark, 110f, 50f, paint)
-            paint.isFakeBoldText = false
-            paint.textAlign = Paint.Align.LEFT
-            return bitmap
-        }
-
-        private fun chartBitmap(points: List<WidgetTokenPoint>, state: String): Bitmap {
-            val width = 520
-            val height = 84
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val lineColor = when (state) {
-                "waiting" -> warningColor
-                "working" -> brandPrimary
-                "blocked" -> dangerColor
-                else -> brandNavy
-            }
-            val values = points.map { it.tokens }.takeLast(12)
-            if (values.size < 2 || values.maxOrNull() == 0L) {
-                paint.color = Color.argb(42, Color.red(lineColor), Color.green(lineColor), Color.blue(lineColor))
-                paint.strokeWidth = 4f
-                canvas.drawLine(12f, height * 0.62f, width - 12f, height * 0.62f, paint)
-                return bitmap
-            }
-
-            val max = values.maxOrNull()?.coerceAtLeast(1L) ?: 1L
-            val step = (width - 24f) / (values.size - 1)
-            val path = Path()
-            values.forEachIndexed { index, value ->
-                val x = 12f + step * index
-                val y = 12f + (height - 24f) * (1f - value.toFloat() / max.toFloat())
-                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-
-            val fill = Path(path)
-            fill.lineTo(width - 12f, height - 8f)
-            fill.lineTo(12f, height - 8f)
-            fill.close()
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(34, Color.red(lineColor), Color.green(lineColor), Color.blue(lineColor))
-            canvas.drawPath(fill, paint)
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 5f
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.color = Color.argb(130, Color.red(lineColor), Color.green(lineColor), Color.blue(lineColor))
-            canvas.drawPath(path, paint)
-            paint.style = Paint.Style.FILL
-            return bitmap
         }
     }
 }

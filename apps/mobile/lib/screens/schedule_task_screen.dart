@@ -1,8 +1,9 @@
+import '../routing/app_router.dart';
+import '../features/schedules/state/schedule_task_detail_controller.dart';
+import '../widgets/target_controller_state.dart';
 import '../l10n/app_text.dart';
 import 'package:flutter/material.dart';
 import '../models/scheduled_task.dart';
-import '../models/scheduled_run.dart';
-import '../services/schedule_repository.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/settings_scaffold.dart';
 import '../widgets/settings_ui.dart';
@@ -25,135 +26,63 @@ class ScheduleTaskScreen extends StatefulWidget {
   State<ScheduleTaskScreen> createState() => _ScheduleTaskScreenState();
 }
 
-class _ScheduleTaskScreenState extends State<ScheduleTaskScreen> {
-  ScheduledTask? _task;
-  List<ScheduledRun> _runs = [];
-  bool _loading = false;
-  bool _acting = false;
-  String? _error;
-  int _offset = 0;
-  int _total = 0;
-  int _generation = 0;
+class _ScheduleTaskScreenState extends State<ScheduleTaskScreen>
+    with
+        TargetControllerState<
+          ScheduleTaskScreen,
+          ScheduleTaskDetailController
+        > {
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
+  Object identityOf(ScheduleTaskScreen page) => (page.repository, page.taskId);
   @override
-  void didUpdateWidget(covariant ScheduleTaskScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.taskId != widget.taskId ||
-        oldWidget.repository != widget.repository) {
-      _generation++;
-      _task = null;
-      _runs = [];
-      _loading = false;
-      _acting = false;
-      _load();
-    }
-  }
-
-  Future<void> _load({bool more = false}) async {
-    if (_loading || _acting) return;
-    final generation = _generation;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final task = more ? _task! : await widget.repository.task(widget.taskId);
-      final page = await widget.repository.runs(
-        scheduleId: widget.taskId,
-        offset: more ? _offset : 0,
+  ScheduleTaskDetailController createController() =>
+      ScheduleTaskDetailController(
+        repository: widget.repository,
+        taskId: widget.taskId,
       );
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _task = task;
-        _runs = more
-            ? [
-                ..._runs,
-                ...page.items.where((r) => !_runs.any((p) => p.id == r.id)),
-              ]
-            : page.items;
-        _offset = page.offset + page.items.length;
-        _total = page.total;
-      });
-    } catch (error) {
-      if (mounted && generation == _generation) {
-        setState(() => _error = scheduleError(error));
-      }
-    } finally {
-      if (mounted && generation == _generation) {
-        setState(() => _loading = false);
-      }
-    }
-  }
-
   Future<void> _act(String action) async {
-    if (_acting || _loading || _task == null) return;
-    final task = _task!;
-    setState(() => _acting = true);
-    try {
-      if (action == 'delete' || action == 'run-once') {
-        final ok = await confirmSchedule(
-          context,
-          action == 'delete'
-              ? AppText.current('删除任务？')
-              : AppText.current('立即执行？'),
-          action == 'delete'
-              ? AppText.current('后续不再定时执行。正在执行的会话不会因此中断，历史结果仍可查看。')
-              : scheduleLocalized(
-                  '将额外执行一次「${task.name}」，不会改变原定时规则。',
-                  'Run “${task.name}” once now without changing its schedule.',
-                ),
-          destructive: action == 'delete',
-        );
-        if (!ok || !mounted) return;
-      }
-      if (action == 'run-once') {
-        final run = await widget.repository.runNow(task);
-        if (!mounted) return;
-        await Navigator.push<void>(
-          context,
-          MaterialPageRoute(
-            builder: (_) =>
-                ScheduleRunScreen(repository: widget.repository, runId: run.id),
-          ),
-        );
-      } else {
-        await widget.repository.change(task, action);
-        if (!mounted) return;
-        if (action == 'delete') {
-          Navigator.pop(context);
-          return;
-        }
-      }
-      if (mounted) {
-        setState(() => _acting = false);
-        await _load();
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = scheduleError(error, writing: true));
-    } finally {
-      if (mounted) setState(() => _acting = false);
-    }
+    final controller = this.controller;
+    final task = controller.task;
+    if (task == null) return;
+    await controller.act(
+      action,
+      confirm: () => confirmSchedule(
+        context,
+        action == 'delete'
+            ? AppText.current('删除任务？')
+            : AppText.current('立即执行？'),
+        action == 'delete'
+            ? AppText.current('后续不再定时执行。正在执行的会话不会因此中断，历史结果仍可查看。')
+            : scheduleLocalized(
+                '将额外执行一次「${task.name}」，不会改变原定时规则。',
+                'Run “${task.name}” once now without changing its schedule.',
+              ),
+        destructive: action == 'delete',
+      ),
+      deleted: () => Navigator.pop(context),
+      openRun: (id) => AppRouter.pushPage<void>(
+        context,
+        (_) => ScheduleRunScreen(repository: controller.repository, runId: id),
+      ),
+    );
   }
 
   Future<void> _edit() async {
-    await Navigator.push<ScheduledTask>(
+    final controller = this.controller;
+    await AppRouter.pushPage<ScheduledTask>(
       context,
-      MaterialPageRoute(
-        builder: (_) =>
-            ScheduleEditorScreen(repository: widget.repository, task: _task),
+      (_) => ScheduleEditorScreen(
+        repository: controller.repository,
+        task: controller.task,
       ),
     );
-    if (mounted) await _load();
+    if (mounted && controller.active) await controller.load();
   }
 
   Future<void> _showActions() async {
-    final task = _task;
-    if (task == null || _acting || _loading) return;
+    final controller = this.controller;
+    final task = controller.task;
+    if (task == null || controller.acting || controller.loading) return;
     final action = await chooseScheduleValue(
       context,
       title: AppText.current('任务操作'),
@@ -167,17 +96,20 @@ class _ScheduleTaskScreenState extends State<ScheduleTaskScreen> {
       selected: '',
       destructiveValues: const {'delete'},
     );
-    if (!mounted || action == null) return;
+    if (!mounted || !controller.active || action == null) return;
     if (action == 'refresh') {
-      await _load();
+      await controller.load();
     } else {
       await _act(action);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final task = _task;
+  Widget buildPage(
+    BuildContext context,
+    ScheduleTaskDetailController controller,
+  ) {
+    final task = controller.task;
     final input = task?.editableInput() ?? {};
     return SettingsScaffold(
       appBar: AppFloatingAppBar(
@@ -185,12 +117,14 @@ class _ScheduleTaskScreenState extends State<ScheduleTaskScreen> {
         actions: [
           IconButton(
             tooltip: AppText.current('编辑任务'),
-            onPressed: task == null || _loading || _acting ? null : _edit,
+            onPressed: task == null || controller.loading || controller.acting
+                ? null
+                : _edit,
             icon: const Icon(Icons.edit_outlined),
           ),
           IconButton(
             tooltip: AppText.current('任务操作'),
-            onPressed: task == null || _loading || _acting
+            onPressed: task == null || controller.loading || controller.acting
                 ? null
                 : _showActions,
             icon: const Icon(Icons.more_horiz_rounded),
@@ -198,14 +132,18 @@ class _ScheduleTaskScreenState extends State<ScheduleTaskScreen> {
         ],
       ),
       body: ScheduleAutoRefresh(
-        enabled: _runs.length <= 50 && !_acting,
-        onRefresh: () => _load(),
+        enabled: controller.runs.length <= 50 && !controller.acting,
+        onRefresh: () => controller.load(),
         child: SettingsPageBody(
-          onRefresh: () => _load(),
+          onRefresh: () => controller.load(),
           children: [
-            if (_loading) const LinearProgressIndicator(minHeight: 2),
-            if (_error != null)
-              ScheduleHint(_error!, error: true, onRetry: () => _load()),
+            if (controller.loading) const LinearProgressIndicator(minHeight: 2),
+            if (controller.error != null)
+              ScheduleHint(
+                controller.error!,
+                error: true,
+                onRetry: () => controller.load(),
+              ),
             if (task != null) ...[
               ScheduleSection(
                 children: [
@@ -231,7 +169,7 @@ class _ScheduleTaskScreenState extends State<ScheduleTaskScreen> {
                     ScheduleHint(AppText.current('暂停只影响后续调度，正在执行的会话会继续。')),
                   const SizedBox(height: 20),
                   FilledButton.icon(
-                    onPressed: _acting || _loading
+                    onPressed: controller.acting || controller.loading
                         ? null
                         : () => _act('run-once'),
                     icon: const Icon(Icons.play_arrow_rounded, size: 20),
@@ -251,28 +189,30 @@ class _ScheduleTaskScreenState extends State<ScheduleTaskScreen> {
               ScheduleSection(
                 title: AppText.current('执行记录'),
                 children: [
-                  if (_runs.isEmpty && !_loading)
+                  if (controller.runs.isEmpty && !controller.loading)
                     ScheduleHint(AppText.current('这项任务还没有执行记录。')),
-                  for (final run in _runs)
+                  for (final run in controller.runs)
                     ScheduleRunTile(
                       run: run,
                       nested: true,
                       onTap: () async {
-                        await Navigator.push<void>(
+                        await AppRouter.pushPage<void>(
                           context,
-                          MaterialPageRoute(
-                            builder: (_) => ScheduleRunScreen(
-                              repository: widget.repository,
-                              runId: run.id,
-                            ),
+                          (_) => ScheduleRunScreen(
+                            repository: controller.repository,
+                            runId: run.id,
                           ),
                         );
-                        if (mounted) await _load();
+                        if (mounted && controller.active) {
+                          await controller.load();
+                        }
                       },
                     ),
-                  if (_offset < _total)
+                  if (controller.offset < controller.total)
                     TextButton(
-                      onPressed: _loading ? null : () => _load(more: true),
+                      onPressed: controller.loading
+                          ? null
+                          : () => controller.load(more: true),
                       child: Text(AppText.current('加载更多记录')),
                     ),
                 ],
@@ -283,13 +223,31 @@ class _ScheduleTaskScreenState extends State<ScheduleTaskScreen> {
                   Text(switch (task.mode) {
                     'development' => AppText.current('开发任务'),
                     'heartbeat' => AppText.current('会话巡检'),
+                    'taskbot' => AppText.current('智能体任务'),
+                    'botgroup' => AppText.current('协作群任务'),
                     _ => AppText.current('助手任务'),
                   }, style: ScheduleType.body(context)),
                   const SizedBox(height: 8),
                   Text(
-                    '${input['providerDisplayName'] ?? AppText.current('继承会话')} · ${input['model'] ?? AppText.current('继承会话')}',
+                    '${input['providerDisplayName'] ?? AppText.current('继承目标配置')} · ${input['model'] ?? AppText.current('继承目标配置')}',
                     style: ScheduleType.secondary(context),
                   ),
+                  if (input['targetBotName'] != null ||
+                      input['targetBotId'] != null)
+                    ScheduleHint(
+                      scheduleLocalized(
+                        '目标智能体 ${input['targetBotName'] ?? input['targetBotId']}',
+                        'Target agent ${input['targetBotName'] ?? input['targetBotId']}',
+                      ),
+                    ),
+                  if (input['targetGroupName'] != null ||
+                      input['targetGroupId'] != null)
+                    ScheduleHint(
+                      scheduleLocalized(
+                        '目标协作群 ${input['targetGroupName'] ?? input['targetGroupId']}',
+                        'Target group ${input['targetGroupName'] ?? input['targetGroupId']}',
+                      ),
+                    ),
                   if (input['workspacePath'] != null)
                     ScheduleHint(
                       scheduleLocalized(

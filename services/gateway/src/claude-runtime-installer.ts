@@ -4,8 +4,9 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { spawn as defaultSpawn, type ChildProcess, type spawn } from "node:child_process";
+import { type ChildProcess, type spawn } from "node:child_process";
 import type { query as ClaudeSdkQuery } from "@anthropic-ai/claude-agent-sdk";
+import { spawnPlatformCommand, type PlatformSpawn } from "./platform-command.js";
 
 export const CLAUDE_SDK_PACKAGE_NAME = "@anthropic-ai/claude-agent-sdk";
 export const CLAUDE_SDK_RECOMMENDED_VERSION = "0.3.311";
@@ -105,6 +106,8 @@ export class ClaudeRuntimeInstaller {
     readonly runtimeDir: string,
     private readonly options: ClaudeRuntimeInstallerOptions = {},
   ) {}
+
+  onVersionChanged?: () => Promise<void>;
 
   get installing(): boolean {
     return Boolean(this.installPromise);
@@ -232,6 +235,11 @@ export class ClaudeRuntimeInstaller {
     try {
       await writeFile(temporary, JSON.stringify({ version, installedAt: now }), { mode: 0o600 });
       await rename(temporary, path.join(this.runtimeDir, "current.json"));
+      try {
+        await this.onVersionChanged?.();
+      } catch (error) {
+        console.warn("[runtime] 旧版本裁剪失败", (error as NodeJS.ErrnoException).code);
+      }
     } finally {
       await rm(temporary, { force: true });
     }
@@ -239,15 +247,19 @@ export class ClaudeRuntimeInstaller {
 
   private async runNpm(args: string[], cwd: string, capture = false): Promise<string> {
     await mkdir(cwd, { recursive: true });
-    const spawnCommand = this.options.spawnCommand ?? defaultSpawn;
     const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
     let child: ChildProcess;
     try {
-      child = spawnCommand(npmCommand, args, {
-        cwd,
-        env: { ...process.env, npm_config_update_notifier: "false" },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      child = spawnPlatformCommand(
+        npmCommand,
+        args,
+        {
+          cwd,
+          env: { ...process.env, npm_config_update_notifier: "false" },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+        this.options.spawnCommand as PlatformSpawn | undefined,
+      );
     } catch (error) {
       throw new Error("claude_runtime_install_failed", { cause: error });
     }

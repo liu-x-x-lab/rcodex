@@ -14,6 +14,8 @@ Future<String?> showSessionDrawerActions({
   bool canBranch = false,
 }) => showAppAnchoredMenu<String>(
   context: context,
+  gap: 6,
+  maxWidth: double.infinity, // 与抽屉会话行保持等宽。
   menuKey: const ValueKey('session-drawer-actions-menu'),
   builder: (_) => SessionDrawerSessionActions(
     session: session,

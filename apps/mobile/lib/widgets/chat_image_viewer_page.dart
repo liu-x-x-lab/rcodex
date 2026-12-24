@@ -2,15 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../di/app_scope.dart';
+import '../features/session_detail/state/preview_access.dart';
 import '../l10n/app_text.dart';
+import '../theme/app_motion.dart';
 import '../models/chat_image.dart';
-import '../services/chat_image_loader.dart';
-import '../services/chat_image_save_service.dart';
-import '../services/generated_image_cache_service.dart';
 
 /// 只保存图片引用，创建可见页时才解析和加载，不提前解码整个会话。
 class ChatImageViewerItem {
-  const ChatImageViewerItem({required this.key, required this.resolveSource});
+  const ChatImageViewerItem({
+    required this.key,
+    required this.resolveSource,
+    this.localFile,
+  });
+  final ChatImageSaveSource? localFile;
 
   final String key;
   final Future<ChatImageSourceModel> Function(bool refresh) resolveSource;
@@ -23,12 +28,16 @@ class ChatImageViewerPage extends StatefulWidget {
     required this.active,
     required this.cache,
     required this.onChanged,
+    this.onToggle,
+    this.heroTag,
     this.initialProvider,
     this.initialSaveSource,
   });
 
   final ChatImageViewerItem item;
   final bool active;
+  final Object? heroTag;
+  final VoidCallback? onToggle;
   final GeneratedImageCacheService cache;
   final ImageProvider? initialProvider;
   final ChatImageSaveSource? initialSaveSource;
@@ -38,7 +47,27 @@ class ChatImageViewerPage extends StatefulWidget {
   State<ChatImageViewerPage> createState() => _ChatImageViewerPageState();
 }
 
-class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
+class _ChatImageViewerPageState extends State<ChatImageViewerPage>
+    with SingleTickerProviderStateMixin {
+  Offset anchor = Offset.zero;
+  late final AnimationController zoom;
+  late Matrix4Tween tween;
+  void toggleZoom() {
+    final end = Matrix4.identity();
+    if (!_zoomed) {
+      end.setEntry(0, 0, 2.5);
+      end.setEntry(1, 1, 2.5);
+      end.setTranslationRaw(-1.5 * anchor.dx, -1.5 * anchor.dy, 0);
+    }
+    zoom.stop();
+    if (AppMotion.isReduced(context)) {
+      _transform.value = end;
+      return;
+    }
+    tween = Matrix4Tween(begin: _transform.value.clone(), end: end);
+    zoom.forward(from: 0);
+  }
+
   final _transform = TransformationController();
   ImageProvider? _provider;
   ChatImageSaveSource? _saveSource;
@@ -48,6 +77,16 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
   @override
   void initState() {
     super.initState();
+    zoom =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 180),
+        )..addListener(() {
+          _transform.value = tween.transform(
+            Curves.easeOut.transform(zoom.value),
+          );
+        });
+
     _transform.addListener(_onTransform);
     _provider = widget.initialProvider;
     _saveSource = widget.initialSaveSource;
@@ -62,7 +101,11 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
   @override
   void didUpdateWidget(covariant ChatImageViewerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) _notify();
+    if (!identical(widget.cache, oldWidget.cache)) {
+      unawaited(_load());
+    } else if (widget.active && !oldWidget.active) {
+      _notify();
+    }
   }
 
   void _notify() => scheduleMicrotask(() {
@@ -86,8 +129,30 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
     _notify();
     ResolvedChatImage? image;
     try {
-      final source = await widget.item.resolveSource(refresh);
-      image = await resolveChatImage(source, widget.cache, refresh: refresh);
+      final local = widget.item.localFile;
+      if (local != null) {
+        image = ResolvedChatImage(
+          provider: FileImage(local.file!),
+          saveSource: local,
+        );
+      } else {
+        final source = await widget.item.resolveSource(refresh);
+        // 解析期间可能切换作用域，旧来源不能写入新缓存。
+        if (!mounted || revision != _revision) return;
+        image = await resolveChatImage(
+          source,
+          widget.cache,
+          refresh: refresh,
+          onRevalidated: (updated) {
+            if (!mounted || revision != _revision) return;
+            setState(() {
+              _provider = updated.provider;
+              _saveSource = updated.saveSource;
+            });
+            _notify();
+          },
+        );
+      }
     } catch (_) {
       // 单张解析失败不阻止左右切换；重试会同时重新解析来源与下载图片。
     }
@@ -101,7 +166,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
   }
 
   void _decodeFailed(ImageProvider provider) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    AppScope.read(context).binding.addPostFrameCallback((_) {
       if (!mounted || !identical(_provider, provider)) return;
       setState(() {
         _provider = null;
@@ -112,12 +177,22 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
   }
 
   Widget _failure() => Center(
-    child: TextButton.icon(
-      key: const ValueKey('chat-image-viewer-retry'),
-      onPressed: () => _load(refresh: true),
-      icon: const Icon(Icons.refresh_rounded),
-      label: Text(context.tr('图片加载失败，点击重试')),
-      style: TextButton.styleFrom(foregroundColor: Colors.white),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          context.tr('图片加载失败'),
+          style: const TextStyle(color: Colors.white70),
+        ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          key: const ValueKey('chat-image-viewer-retry'),
+          onPressed: () => _load(refresh: true),
+          icon: const Icon(Icons.refresh_rounded),
+          label: Text(context.tr('重试')),
+          style: TextButton.styleFrom(foregroundColor: Colors.white),
+        ),
+      ],
     ),
   );
 
@@ -133,19 +208,28 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
     }
     final provider = _provider;
     if (provider == null) return _failure();
-    return InteractiveViewer(
-      transformationController: _transform,
-      minScale: 1,
-      maxScale: 4,
-      panEnabled: _zoomed,
-      child: SizedBox.expand(
-        child: Image(
-          image: provider,
-          fit: BoxFit.contain,
-          errorBuilder: (context, error, stackTrace) {
-            _decodeFailed(provider);
-            return _failure();
-          },
+    final image = Image(
+      image: provider,
+      fit: BoxFit.contain,
+      errorBuilder: (context, error, stackTrace) {
+        _decodeFailed(provider);
+        return _failure();
+      },
+    );
+    return GestureDetector(
+      onTap: widget.onToggle,
+      onDoubleTapDown: (d) => anchor = d.localPosition,
+      onDoubleTap: toggleZoom,
+      child: InteractiveViewer(
+        onInteractionStart: (_) => zoom.stop(),
+        transformationController: _transform,
+        minScale: 1,
+        maxScale: 4,
+        panEnabled: _zoomed,
+        child: SizedBox.expand(
+          child: widget.heroTag == null
+              ? image
+              : Hero(tag: widget.heroTag!, child: image),
         ),
       ),
     );
@@ -153,6 +237,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
 
   @override
   void dispose() {
+    zoom.dispose();
     _transform.dispose();
     super.dispose();
   }

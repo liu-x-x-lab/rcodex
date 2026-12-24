@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../services/session_sync_scheduler.dart';
+import '../../di/app_scope.dart';
+import '../../features/session_detail/state/conversation_access.dart';
 import '../../theme/app_motion.dart';
 import 'older_events_load_header.dart';
 
@@ -95,7 +96,7 @@ class _SessionMessageLoadFeedbackState
         _minimumVisibilityTimer?.cancel();
         _minimumVisibilityElapsed = false;
         final generation = ++_presentationGeneration;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        AppScope.read(context).binding.addPostFrameCallback((_) {
           if (!mounted || generation != _presentationGeneration) {
             return;
           }

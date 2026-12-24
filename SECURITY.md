@@ -29,7 +29,7 @@
 3. **Relay Service (`services/relay`) / 中继服务边界**:
    - Relay 流量默认启用 **`rcodex-e2ee-v1` 端到端加密（E2EE）**（ECDH P-256 + ECDSA P-256 长期身份签名 + HKDF-SHA256 + AES-256-GCM）与双侧 `426`/`4426` 防降级策略；Relay 节点无法读取业务请求路径、`Authorization` Token、提示词、代码 Diff、文件内容或 WebSocket 实时流。
    - 信任锚定支持扫码带外 `e2eePk`、局域网直连自动 Pin 和首次手工核对 6 组安全码（Safety Number），公钥突变将触发硬拦截。
-   - 已知边界：通过公网 Relay 加载 Web Console 时，静态前端壳资源本身仍经 Relay 下发；具体部署与运行边界参见 [docs/deploy/relay-internal-beta.md](docs/deploy/relay-internal-beta.md)。
+   - 已知边界：通过公网 Relay 加载 Web Console 时，静态前端壳资源本身仍经 Relay 下发。
 4. **Desktop Client (`apps/desktop`) / 桌面客户端**:
    - Desktop 默认拒绝无效 HTTPS 证书，对本地标题栏与远程 Console 启用 `contextIsolation: true`、`sandbox: true` 与 `nodeIntegration: false`。
 5. **Credentials / 凭据安全**:

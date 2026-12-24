@@ -32,7 +32,7 @@ void main() {
 
   final themes = {
     'light': AppThemeFactory.professionalLight(),
-    'paseo': AppThemeFactory.paseoLight(),
+    'warmPaper': AppThemeFactory.warmPaper(),
     'dark': AppThemeFactory.developerDark(),
   };
   for (final entry in themes.entries) {

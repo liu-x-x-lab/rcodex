@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 import {
   createSessionWorkspaceSuggestionsController,
   normalizeSessionWorkspaceOptions,
@@ -9,7 +10,7 @@ import {
 } from "./console-assets/console-session-workspace-suggestions.js";
 
 function renderWorkspaceInput(value: string) {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const renderSource = source.slice(source.indexOf("function renderSessionCreatePanel()"), source.indexOf("function captureCreateDraftFields()"));
   const input = { value, selectionStart: value.length, selectionEnd: value.length };
   const node = () => ({ dataset: {}, classList: { toggle() {}, remove() {} }, setAttribute() {} });
@@ -38,6 +39,7 @@ function renderWorkspaceInput(value: string) {
     defaultCreateWorkspace: () => "/default/project",
     t: (text: string) => text,
   };
+  (context as Record<string, unknown>).ctx = context;
   runInNewContext(`${renderSource}\nrenderSessionCreatePanel()`, context);
   return input;
 }
@@ -228,7 +230,7 @@ test("用户先聚焦空目录框、工作区稍后到达时，候选自动显�
 });
 
 function openPanelFocus(manualFocus: boolean, closeBeforeFrame = false) {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const openSource = source.slice(source.indexOf("function openSessionCreatePanel("), source.indexOf("async function closeSessionCreatePanel("));
   const documentRef: any = { activeElement: null };
   const input = new FakeNode(documentRef), prompt = new FakeNode(documentRef), dialog = new FakeNode(documentRef);
@@ -238,7 +240,7 @@ function openPanelFocus(manualFocus: boolean, closeBeforeFrame = false) {
   const state: any = { sessionCreateOpen: false, sessionCreateLoading: false, sessionCreateType: "development", view: "sessions" };
   const noop = () => {};
   const draftTab = { id: "__create_session_draft__", kind: "draft" };
-  runInNewContext(`${openSource}\nopenSessionCreatePanel()`, {
+  const openCtx: Record<string, unknown> = {
     state, document: documentRef,
     elements: { sessionCreateWorkspace: input, sessionCreatePrompt: prompt, sessionCreateDialog: dialog,
       sessionCreatePermission: {}, sessionCreateAgentPreset: {}, sessionCreateError: {} },
@@ -251,7 +253,9 @@ function openPanelFocus(manualFocus: boolean, closeBeforeFrame = false) {
     defaultCreateWorkspace: () => "/default/project",
     sessionAgentPresetController: { sync: noop, reset: noop },
     requestAnimationFrame: (next: () => void) => { callback = next; },
-  });
+  };
+  openCtx.ctx = openCtx;
+  runInNewContext(`${openSource}\nopenSessionCreatePanel()`, openCtx);
   if (manualFocus) documentRef.activeElement = input;
   if (closeBeforeFrame) state.sessionCreateOpen = false;
   callback();

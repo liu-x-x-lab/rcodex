@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 const consoleAssetsDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -23,12 +24,15 @@ test("index.html 在会话样式之后引入统一工作台样式表", () => {
 
 test("openclaw 根色板与会话页中性灰白/炭灰体系统一，避免切页串色", () => {
   const clawCss = readAsset("console-claw.css");
+  const convCss = readAsset("console-claw-conversation.css");
   assert.match(clawCss, /--canvas:\s*#f8f8f8\b/);
   assert.match(clawCss, /--console-rail:\s*#f0f0f0\b/);
-  assert.match(clawCss, /--primary:\s*#bc4331\b/);
+  assert.match(clawCss, /--primary:\s*#2563eb\b/);
   assert.match(clawCss, /--canvas:\s*#1b1b1b\b/);
   assert.match(clawCss, /--console-rail:\s*#242424\b/);
-  assert.match(clawCss, /--primary:\s*#ee8a76\b/);
+  assert.match(clawCss, /--primary:\s*#60a5fa\b/);
+  assert.match(convCss, /--chat-accent:\s*#2563eb\b/);
+  assert.match(convCss, /--chat-accent:\s*#60a5fa\b/);
 });
 
 test("统一工作台样式定义 258px 同构侧栏、44px 页头与会话同款曲线纹理画布", () => {
@@ -43,14 +47,14 @@ test("统一工作台样式定义 258px 同构侧栏、44px 页头与会话同�
   assert.match(css, /prefers-reduced-transparency:\s*reduce/);
 });
 
-test("左侧一级导航精简为 5 项且合并路由在 console.js 中兼容映射", () => {
+test("左侧一级导航包含 7 项主视图且合并路由在 console.js 中兼容映射", () => {
   const html = readAsset("index.html");
   const navMatch = html.match(/<nav class="story-nav console-rail"[\s\S]*?<\/nav>/);
   assert.ok(navMatch, "缺少左侧主导航");
   const views = [...navMatch[0].matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(views, ["sessions", "providers", "automation", "memory", "system"]);
+  assert.deepEqual(views, ["sessions", "providers", "automation", "taskbots", "botgroups", "memory", "system"]);
 
-  const consoleJs = readAsset("console.js");
+  const consoleJs = readConsoleCoreJs();
   assert.match(consoleJs, /extensions:\s*"providers"/);
   assert.match(consoleJs, /notifications:\s*"automation"/);
   assert.match(consoleJs, /syncProviderTab\(/);
@@ -60,7 +64,7 @@ test("左侧一级导航精简为 5 项且合并路由在 console.js 中兼容�
 test("模型与扩展采用同构两栏工作台，合并原扩展中心并保留全部业务 ID", () => {
   const html = readAsset("index.html");
   assert.doesNotMatch(html, /<section id="view-extensions"/, "独立 #view-extensions 应合并入 #view-providers");
-  const providersSection = html.match(/<section id="view-providers"[\s\S]*?<\/section>\s*<section id="view-memory"/)?.[0] ?? "";
+  const providersSection = html.match(/<section id="view-providers"[\s\S]*?<\/section>\s*<section id="view-(?:taskbots|memory)"/)?.[0] ?? "";
   assert.match(providersSection, /class="[^"]*console-workbench-page/);
   assert.match(providersSection, /class="console-workbench provider-workbench"/);
   assert.match(providersSection, /id="providerConfigTab"[^>]*data-tool-tab="config"/);

@@ -1,9 +1,9 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/code_reader_test_support.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/models/agent_provider_config.dart';
 import 'package:remote_vibecoding_mobile/models/agent_timeline_item.dart';
 import 'package:remote_vibecoding_mobile/models/approval_request.dart';
@@ -573,7 +573,7 @@ void main() {
     api.releaseBlockedSession(_session(session.id, status: 'running'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byKey(const ValueKey('session-detail-loading')), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-skeleton')), findsOneWidget);
     expect(find.text('等待会话输出...'), findsNothing);
     api.releaseInitialEvents();
     await _pumpUntil(tester, () => find.text('首条正文').evaluate().isNotEmpty);
@@ -738,7 +738,7 @@ void main() {
       turnFileCounts: const {'turn-hot-cache': 1},
       turnFileChanges: {'turn-hot-cache': fileChanges},
     );
-    SessionDetailCacheService.instance.put(
+    ServiceRegistry.sessionDetailCache.put(
       'foreground-sync-space',
       session.id,
       SessionDetailCacheEntry(
@@ -786,14 +786,14 @@ void main() {
     expect(find.text('缓存中的 Timeline 回复'), findsOneWidget);
     expect(find.text('本轮改动 · 1'), findsOneWidget);
     expect(find.text('session_cache.dart'), findsOneWidget);
-    expect(find.byKey(const ValueKey('session-detail-loading')), findsNothing);
+    expect(find.byKey(const ValueKey('chat-skeleton')), findsNothing);
     await _disposeSession(tester, api);
   });
 
   testWidgets('Codex 空 Timeline 热快照仍恢复文件清单', (tester) async {
     final session = _session('codex-empty-timeline-file-list-session');
     final fileChanges = _turnFiles(['lib/codex_cache.dart']);
-    SessionDetailCacheService.instance.put(
+    ServiceRegistry.sessionDetailCache.put(
       'foreground-sync-space',
       session.id,
       SessionDetailCacheEntry(
@@ -2004,14 +2004,21 @@ void main() {
       blockFirstOlderEvents: true,
       timelineResponses: [
         AgentTimelinePage(
-          items: [_timelineItem(session.id, 2, text: '当前 Timeline 结果')],
+          items: [_timelineItem(session.id, 3, text: '当前 Timeline 结果')],
           hasMore: true,
-          nextCursor: 'timeline-before-2',
-          snapshotSequence: 2,
-          latestSequence: 2,
+          nextCursor: 'timeline-before-3',
+          snapshotSequence: 3,
+          latestSequence: 3,
         ),
       ],
       timelineCursorResponses: {
+        'timeline-before-3': AgentTimelinePage(
+          items: [_timelineItem(session.id, 2, text: '最近 Timeline 结果')],
+          hasMore: true,
+          nextCursor: 'timeline-before-2',
+          snapshotSequence: 3,
+          latestSequence: 3,
+        ),
         'timeline-before-2': AgentTimelinePage(
           items: [_timelineItem(session.id, 1, text: '更早 Timeline 结果')],
           snapshotSequence: 2,
@@ -3044,7 +3051,7 @@ Future<void> _pumpSession(
       hasMoreOlderEvents: true,
       nextEventsBefore: seed.events.firstOrNull?.timestamp,
     );
-    SessionDetailCacheService.instance.put(
+    ServiceRegistry.sessionDetailCache.put(
       'foreground-sync-space',
       api.session.id,
       SessionDetailCacheEntry(
@@ -3057,7 +3064,7 @@ Future<void> _pumpSession(
     );
   }
   api.warmStart =
-      SessionDetailCacheService.instance.get(
+      ServiceRegistry.sessionDetailCache.get(
         'foreground-sync-space',
         api.session.id,
       ) !=
@@ -3170,15 +3177,6 @@ Future<void> _waitForInitialLoad(
 ) async {
   await _pumpUntil(tester, () => api.initialEventRequestCount == 1);
   await tester.pump();
-  // SessionDetailScaffold 切出加载页采用纯淡出动画（AppMotion.standard），
-  // 需推进完成退场过渡，避免已进入退场的 SessionLoadingView 残留进度条干扰断言。
-  if (find
-      .byKey(const ValueKey('session-detail-loading'))
-      .evaluate()
-      .isNotEmpty) {
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.pump();
-  }
 }
 
 Future<void> _expandExecutionProcess(WidgetTester tester) async {
@@ -3887,6 +3885,7 @@ class _ForegroundSyncGatewayApi extends GatewayApi {
     String sessionId, {
     int limit = 200,
     String? cursor,
+    int? afterSequence,
   }) async {
     timelineRequestCount += 1;
     timelineCursors.add(cursor);

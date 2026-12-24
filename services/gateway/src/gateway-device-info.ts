@@ -16,7 +16,8 @@ export interface GatewayDeviceInfo {
 }
 
 export interface GatewayDeviceProbe {
-  platform: NodeJS.Platform;
+  // OpenHarmony 定制 Node 运行时 process.platform 为 "openharmony"，官方类型声明未收录，故放宽为 string
+  platform: NodeJS.Platform | string;
   release: string;
   arch: string;
   cpuModel: string;
@@ -41,7 +42,7 @@ export function probeGatewayDevice(): GatewayDeviceProbe {
 }
 
 export function describeGatewayDevice(probe: GatewayDeviceProbe = probeGatewayDevice()): GatewayDeviceInfo {
-  const platform = ["darwin", "linux", "win32", "freebsd"].includes(probe.platform)
+  const platform = ["darwin", "linux", "win32", "freebsd", "openharmony"].includes(probe.platform)
     ? probe.platform
     : "other";
   return {
@@ -74,6 +75,10 @@ function describeOsVersion(probe: GatewayDeviceProbe): string {
     const fields = parseOsRelease(probe.osReleaseText);
     const name = fields.NAME?.replace(/\s*(GNU\/)?Linux$/i, "") || "Linux";
     return fields.VERSION_ID ? `${name} ${fields.VERSION_ID}` : name;
+  }
+  // OpenHarmony 的 os.release() 形如 "HongMeng Kernel 1.13.0"，无数字版本号可解析
+  if (probe.platform === "openharmony") {
+    return "OpenHarmony";
   }
   return probe.platform === "linux" ? "Linux" : probe.platform;
 }

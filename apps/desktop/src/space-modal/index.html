@@ -11,89 +11,535 @@
   <link rel="stylesheet" href="./space-modal.css">
 </head>
 <body>
-  <main class="manager-shell" role="dialog" aria-modal="true" aria-labelledby="spaceModalTitle">
-    <header class="manager-header">
-      <div class="brand">
-        <img class="app-logo" src="../../assets/rcodex.png" alt="rCodex">
-        <div>
-          <h1 id="spaceModalTitle">空间管理</h1>
-          <p>管理要连接的 rCodex Gateway。</p>
+  <main class="workspace-screen" aria-label="rCodex 空间工作台">
+    <!-- 与 Console 登录页同款星盘，静态内嵌以供 Desktop 离线使用。 -->
+    <section class="brand-showcase" aria-label="rCodex">
+      <div class="brand-stage-center-glow" aria-hidden="true"></div>
+      <div class="brand-showcase__inner">
+        <div class="brand-stage-top-block">
+          <header class="brand-stage-header">
+            <div class="brand-stage-brand">
+              <svg
+                viewBox="0 0 64 64"
+                width="22"
+                height="22"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M 20 49 V 28 A 12 12 0 0 1 32 16 H 44"
+                  stroke="currentColor"
+                  stroke-width="8.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <circle cx="40" cy="40" r="7.2" fill="var(--brand-dot)" />
+              </svg>
+              <span>
+                <span class="brand-stage-brand__r">r</span>Codex
+              </span>
+            </div>
+            <span class="brand-stage-meta-mono">Desktop</span>
+          </header>
+          <div class="brand-hairline-rule" aria-hidden="true"></div>
+        </div>
+        <div class="brand-meridian-slot">
+          <svg
+            class="brand-meridian-svg"
+            viewBox="0 0 560 560"
+            fill="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient
+                id="desktop-r-sculpt-grad"
+                x1="15.33"
+                y1="9.38"
+                x2="42.71"
+                y2="47.48"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop offset="0%" stop-color="var(--sculpt-top)" />
+                <stop offset="52%" stop-color="var(--sculpt-mid)" />
+                <stop offset="100%" stop-color="var(--sculpt-edge)" />
+              </linearGradient>
+              <radialGradient
+                id="desktop-dot-sculpt-grad"
+                cx="0.34"
+                cy="0.30"
+                r="0.72"
+              >
+                <stop offset="0%" stop-color="var(--brand-dot-hi)" />
+                <stop offset="48%" stop-color="var(--brand-dot)" />
+                <stop offset="100%" stop-color="var(--brand-dot-deep)" />
+              </radialGradient>
+              <radialGradient
+                id="desktop-dot-ambient-glow"
+                cx="0.5"
+                cy="0.5"
+                r="0.5"
+              >
+                <stop
+                  offset="0%"
+                  stop-color="var(--brand-dot)"
+                  stop-opacity="0.34"
+                />
+                <stop
+                  offset="42%"
+                  stop-color="var(--brand-dot)"
+                  stop-opacity="0.11"
+                />
+                <stop
+                  offset="100%"
+                  stop-color="var(--brand-dot)"
+                  stop-opacity="0"
+                />
+              </radialGradient>
+              <filter
+                id="desktop-sculpt-shadow"
+                x="-60%"
+                y="-60%"
+                width="220%"
+                height="220%"
+              >
+                <feDropShadow
+                  dx="0"
+                  dy="10"
+                  stdDeviation="12"
+                  flood-color="#000000"
+                  flood-opacity="0.34"
+                />
+              </filter>
+            </defs>
+            <g stroke="var(--stage-ring-minor)" stroke-width="0.9">
+              <line x1="280" y1="46" x2="280" y2="514" />
+              <line x1="46" y1="280" x2="514" y2="280" />
+            </g>
+            <g
+              fill="var(--stage-muted)"
+              font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+              font-size="10.5"
+              letter-spacing="1.4"
+              text-anchor="middle"
+              opacity="0.78"
+            >
+              <text x="280" y="30">
+                090°
+              </text>
+              <text x="536" y="284" text-anchor="start">
+                000°
+              </text>
+              <text x="24" y="284" text-anchor="end">
+                180°
+              </text>
+            </g>
+            <circle
+              cx="280"
+              cy="280"
+              r="224"
+              stroke="var(--stage-ring-major)"
+              stroke-width="1"
+            />
+            <circle
+              cx="280"
+              cy="280"
+              r="196"
+              stroke="var(--stage-ring-minor)"
+              stroke-width="0.9"
+            />
+            <circle
+              cx="280"
+              cy="280"
+              r="164"
+              stroke="var(--stage-ring-minor)"
+              stroke-width="0.9"
+              stroke-dasharray="2.5 5.5"
+            />
+            <circle
+              cx="280"
+              cy="280"
+              r="128"
+              stroke="var(--stage-ring-faint)"
+              stroke-width="0.9"
+            />
+            <g stroke="var(--stage-tick)">
+              <line transform="rotate(0 280 280)" x1="494" x2="512" y1="280" y2="280" stroke-width="1.2" stroke-opacity="0.85" />
+              <line transform="rotate(7.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(15 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(22.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(30 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(37.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(45 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(52.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(60 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(67.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(75 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(82.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(90 280 280)" x1="494" x2="512" y1="280" y2="280" stroke-width="1.2" stroke-opacity="0.85" />
+              <line transform="rotate(97.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(105 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(112.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(120 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(127.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(135 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(142.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(150 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(157.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(165 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(172.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(180 280 280)" x1="494" x2="512" y1="280" y2="280" stroke-width="1.2" stroke-opacity="0.85" />
+              <line transform="rotate(187.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(195 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(202.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(210 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(217.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(225 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(232.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(240 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(247.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(255 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(262.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(270 280 280)" x1="494" x2="512" y1="280" y2="280" stroke-width="1.2" stroke-opacity="0.85" />
+              <line transform="rotate(277.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(285 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(292.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(300 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(307.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(315 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(322.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(330 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(337.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+              <line transform="rotate(345 280 280)" x1="498" x2="508" y1="280" y2="280" stroke-width="0.95" stroke-opacity="0.65" />
+              <line transform="rotate(352.5 280 280)" x1="501" x2="506" y1="280" y2="280" stroke-width="0.65" stroke-opacity="0.35" />
+            </g>
+            <g class="brand-orbit-spin-cw">
+              <ellipse
+                cx="280"
+                cy="280"
+                rx="206"
+                ry="74"
+                transform="rotate(-23.5 280 280)"
+                stroke="var(--stage-orbit)"
+                stroke-width="0.95"
+              />
+              <ellipse
+                cx="280"
+                cy="280"
+                rx="188"
+                ry="64"
+                transform="rotate(-23.5 280 280)"
+                stroke="var(--brand-dot)"
+                stroke-opacity="0.28"
+                stroke-width="0.9"
+                stroke-dasharray="4 6"
+              />
+              <circle cx="445" cy="183" r="3.4" fill="var(--brand-dot)" />
+              <circle
+                cx="114"
+                cy="368"
+                r="2.6"
+                fill="var(--stage-ink)"
+                fill-opacity="0.55"
+              />
+            </g>
+            <g>
+              <path
+                d="M 461.87 385 A 210 210 0 0 1 98.13 385"
+                stroke="var(--brand-dot)"
+                stroke-width="1.65"
+                stroke-linecap="round"
+              />
+              <circle
+                cx="461.87"
+                cy="385"
+                r="3.6"
+                fill="var(--stage-bg)"
+                stroke="var(--brand-dot)"
+                stroke-width="1.5"
+              />
+              <circle
+                cx="98.13"
+                cy="385"
+                r="3.6"
+                fill="var(--stage-bg)"
+                stroke="var(--brand-dot)"
+                stroke-width="1.5"
+              />
+              <line
+                x1="280"
+                y1="490"
+                x2="280"
+                y2="520"
+                stroke="var(--brand-dot)"
+                stroke-width="1.2"
+              />
+              <polygon
+                points="280,498 284,506 280,514 276,506"
+                fill="var(--brand-dot)"
+              />
+              <text
+                x="280"
+                y="542"
+                fill="var(--brand-dot)"
+                font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+                font-size="10.5"
+                letter-spacing="1.6"
+                text-anchor="middle"
+                opacity="0.92"
+              >
+                270° · GATEWAY
+              </text>
+            </g>
+            <g>
+              <circle
+                cx="313.6"
+                cy="313.6"
+                r="108"
+                fill="url(#desktop-dot-ambient-glow)"
+              />
+              <circle
+                class="brand-radar-ring-pulse"
+                cx="313.6"
+                cy="313.6"
+                r="56"
+                stroke="var(--brand-dot)"
+                stroke-opacity="0.34"
+                stroke-width="0.9"
+              />
+              <circle
+                cx="313.6"
+                cy="313.6"
+                r="42"
+                stroke="var(--brand-dot)"
+                stroke-opacity="0.45"
+                stroke-width="0.9"
+                stroke-dasharray="2 4"
+              />
+              <line
+                x1="262"
+                y1="313.6"
+                x2="365"
+                y2="313.6"
+                stroke="var(--brand-dot)"
+                stroke-opacity="0.22"
+                stroke-width="0.8"
+              />
+              <line
+                x1="313.6"
+                y1="262"
+                x2="313.6"
+                y2="365"
+                stroke="var(--brand-dot)"
+                stroke-opacity="0.22"
+                stroke-width="0.8"
+              />
+              <g filter="url(#desktop-sculpt-shadow)">
+                <g transform="translate(145.6 145.6) scale(4.2)">
+                  <path
+                    d="M 20 49 V 28 A 12 12 0 0 1 32 16 H 44"
+                    stroke="url(#desktop-r-sculpt-grad)"
+                    stroke-width="8.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M 19.3 48.2 V 28 A 11.4 11.4 0 0 1 31.4 15.3 H 43.4"
+                    stroke="#ffffff"
+                    stroke-opacity="0.26"
+                    stroke-width="2.1"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </g>
+              </g>
+              <circle
+                cx="313.6"
+                cy="313.6"
+                r="30.2"
+                fill="url(#desktop-dot-sculpt-grad)"
+                filter="url(#desktop-sculpt-shadow)"
+              />
+            </g>
+          </svg>
+          <div class="brand-meridian-caption">
+            <h2>
+              随时随地，指挥你的 AI 团队
+            </h2>
+            <span
+              class="brand-meridian-caption__bar"
+              aria-hidden="true"
+            ></span>
+            <p>
+              多场景适配 · 私有可控 · 多端直连
+            </p>
+          </div>
+        </div>
+        <div class="brand-stage-bottom-block">
+          <div class="brand-hairline-rule" aria-hidden="true"></div>
+          <footer class="brand-stage-bottom-meta">
+            <span>
+              开源自托管多智能体协作平台
+            </span>
+            <span class="brand-stage-domain">
+              <span
+                class="brand-stage-domain__dot"
+                aria-hidden="true"
+              ></span>
+              <span>rcodex.org</span>
+            </span>
+          </footer>
         </div>
       </div>
-      <div class="header-actions">
-        <button id="newGatewayButton" class="secondary-button" type="button">新增空间</button>
+    </section>
+
+    <!-- 右侧（42%）：空间管理工作区 -->
+    <section class="space-panel" aria-labelledby="spaceModalTitle">
+      <header class="panel-header">
+        <div class="panel-header-text">
+          <h1 id="spaceModalTitle" class="panel-title">空间管理</h1>
+        </div>
         <button
           id="spaceModalCloseButton"
-          class="icon-button"
+          class="back-console-btn"
           type="button"
-          aria-label="关闭空间管理"
-          title="关闭"
+          aria-label="返回工作台"
           hidden
         >
-          <span aria-hidden="true">×</span>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9.8 3.5L5.3 8l4.5 4.5"/>
+          </svg>
+          <span>返回工作台</span>
         </button>
-      </div>
-    </header>
+      </header>
 
-    <div class="manager-content">
-      <aside class="gateway-sidebar" aria-label="已保存的空间">
-        <div id="gatewayList" class="gateway-list" role="listbox" aria-label="空间列表"></div>
-        <p id="emptyState" class="empty-state" hidden>还没有保存空间。</p>
-      </aside>
-
-      <section class="gateway-editor" aria-labelledby="editorTitle">
-        <div class="editor-heading">
-          <h2 id="editorTitle">新增空间</h2>
-          <span id="activeBadge" class="active-badge" hidden>当前连接</span>
+      <div class="panel-body">
+        <!-- 已保存空间紧凑列表（0 空间自动隐藏） -->
+        <div id="savedSpacesBlock" class="saved-spaces-block" hidden>
+          <div class="section-row-head">
+            <span id="savedCountLabel" class="section-kicker">已保存空间 · 0 / 20</span>
+            <button id="newGatewayButton" class="add-inline-btn" type="button">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                <path d="M8 3.2v9.6M3.2 8h9.6"/>
+              </svg>
+              <span>新增空间</span>
+            </button>
+          </div>
+          <div id="gatewayList" class="space-list-rail" role="listbox" aria-label="空间列表"></div>
         </div>
 
-        <form id="gatewayForm" novalidate>
-          <div class="field-group">
-            <label for="gatewayName">名称</label>
-            <input
-              id="gatewayName"
-              name="gatewayName"
-              type="text"
-              autocomplete="off"
-              maxlength="60"
-              placeholder="例如：办公室"
-            >
+        <!-- 选中空间详情 / 首启表单 -->
+        <div id="editorSection" class="editor-section">
+          <div class="editor-heading">
+            <h2 id="editorTitle" class="editor-title">新增空间</h2>
+            <span id="editorStateBadge" class="state-badge idle" hidden>
+              <span id="editorStateDot" class="status-dot idle" aria-hidden="true"></span>
+              <span id="editorStateText">未连接</span>
+            </span>
           </div>
 
-          <div class="field-group">
-            <label for="gatewayOrigin">Gateway 地址</label>
-            <input
-              id="gatewayOrigin"
-              name="gatewayOrigin"
-              type="url"
-              inputmode="url"
-              autocomplete="url"
-              placeholder="http://192.168.1.10:8787"
-              spellcheck="false"
-              required
-            >
-          </div>
-
-          <p id="managerError" class="error-message" role="alert" aria-live="polite"></p>
-
-          <div class="editor-actions">
-            <button id="removeGatewayButton" class="danger-button" type="button">删除</button>
-            <div class="primary-actions">
-              <button id="switchGatewayButton" class="secondary-button" type="button">切换</button>
-              <button id="saveGatewayButton" class="primary-button" type="submit">
-                <span class="button-label">保存</span>
-                <span class="button-spinner" aria-hidden="true"></span>
-              </button>
+          <!-- 结构化错误条 -->
+          <div id="errorBanner" class="alert-banner" role="alert" aria-live="polite" hidden>
+            <div class="alert-left">
+              <svg class="alert-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.2"/>
+                <path d="M8 5v3.4M8 10.9h.01"/>
+              </svg>
+              <div class="alert-body">
+                <div id="errorBannerTitle" class="alert-title">无法加载 Gateway Console</div>
+                <div id="managerError" class="alert-desc"></div>
+              </div>
             </div>
+            <button id="inlineRetryBtn" class="alert-retry-btn" type="button">重试</button>
           </div>
-        </form>
-      </section>
-    </div>
 
-    <footer class="manager-footer">
-      <span id="gatewayCount"></span>
-      <span id="appVersion" aria-label="客户端版本"></span>
-    </footer>
+          <form id="gatewayForm" class="form-fields" novalidate>
+            <div class="field-group">
+              <label class="field-label" for="gatewayName">
+                <span>空间名称</span>
+                <span class="field-optional">选填</span>
+              </label>
+              <input
+                id="gatewayName"
+                name="gatewayName"
+                class="field-input"
+                type="text"
+                placeholder="例如：办公室、家里开发机"
+                autocomplete="off"
+                maxlength="60"
+              >
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="gatewayOrigin">
+                <span>主地址</span>
+              </label>
+              <input
+                id="gatewayOrigin"
+                name="gatewayOrigin"
+                class="field-input is-mono"
+                type="url"
+                inputmode="url"
+                autocomplete="url"
+                placeholder="https://gateway.example.com"
+                spellcheck="false"
+                required
+              >
+            </div>
+            <button id="addLan" type="button" aria-controls="lanField" hidden>+ 添加局域网地址（选填）</button>
+            <div class="field-group" id="lanField">
+              <label class="field-label" for="lanOrigin">局域网地址<span class="field-optional">选填</span></label>
+              <input id="lanOrigin" class="field-input is-mono" type="url" spellcheck="false"
+                placeholder="http://192.168.1.10:8787" autocomplete="off">
+            </div>
+            <div id="modeGroup" class="field-group" hidden>
+              <span class="field-label" id="modeLabel">连接方式</span>
+              <div role="radiogroup" aria-labelledby="modeLabel" id="connectionMode">
+                <label><input type="radio" name="mode" value="auto" checked>自动优先局域网</label>
+                <label><input type="radio" name="mode" value="primary_only">仅用主地址</label>
+                <label><input type="radio" name="mode" value="lan_only">仅用局域网</label>
+              </div>
+            </div>
+            <div class="speed-row">
+              <button class="btn btn-secondary" id="testGateway" type="button">测速</button>
+              <output id="testResult" aria-live="polite"></output>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- 底部动作条（动态合一主按钮） -->
+      <div id="discardBar" class="panel-action-bar" hidden>
+        <span role="status">当前修改尚未保存</span>
+        <button type="button" class="btn btn-secondary" id="keepDraft">继续编辑</button>
+        <button type="button" class="btn btn-primary" id="discardDraft">放弃并切换</button>
+      </div>
+      <div id="panelActionBar" class="panel-action-bar">
+        <button id="removeGatewayButton" class="btn btn-danger-ghost" type="button" hidden>删除</button>
+        <div class="action-right">
+          <button id="cancelCreateButton" class="btn btn-secondary" type="button" hidden>取消</button>
+          <button id="saveGatewayButton" class="btn btn-primary" type="submit" form="gatewayForm">
+            <span id="primaryActionSpinner" class="spinner" hidden aria-hidden="true"></span>
+            <span id="primaryActionLabel">保存并连接</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 底部内联删除二次确认条 -->
+      <div id="deleteConfirmBar" class="delete-confirm-bar" hidden>
+        <div class="delete-confirm-text">
+          <span id="deleteConfirmTitle" class="delete-confirm-title">确认删除空间？</span>
+          <span id="deleteConfirmSub" class="delete-confirm-sub">按 Esc 取消。</span>
+        </div>
+        <div class="delete-confirm-actions">
+          <button id="cancelDeleteButton" class="btn btn-secondary" type="button">取消</button>
+          <button id="confirmDeleteButton" class="btn btn-danger-solid" type="button">确认删除</button>
+        </div>
+      </div>
+
+      <footer class="panel-footer">
+        <span id="appVersion" class="footer-version" aria-label="客户端版本"></span>
+      </footer>
+    </section>
   </main>
   <script type="module" src="./space-modal.js"></script>
 </body>

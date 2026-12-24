@@ -1,10 +1,9 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { writeJsonFileAtomic } from "./atomic-json-file.js";
+import { PersistenceBatch, keepRecent } from "./persistence-batch.js";
 import type { ApprovalRequest, ApprovalRule } from "./approval.js";
 import type { BoardDevice } from "./board-device.js";
-import type { BoardPreferencesSnapshot } from "./board-preferences.js";
 import type { StoredClaudeCodeConfig } from "./claude-code-config.js";
 import type { CodexImportSyncCursorSnapshot } from "./codex-import-sync-cursor.js";
 import type { StoredCodexProviderConfig } from "./codex-provider-config.js";
@@ -24,6 +23,7 @@ import { SegmentedEventHistoryStore } from "./segmented-event-history.js";
 import { readHistoryBackward, type HistoryReadCursor } from "./session-history-backward-reader.js";
 import { SessionHistoryMigrator } from "./session-history-migrator.js";
 import {
+  parseAfterCursor,
   trimSessionTimelineEntriesToRecentTimestampBoundary,
   trimSessionTimelineEntriesToRecentRounds,
   type SessionTimelineEntry,
@@ -86,10 +86,6 @@ function readJsonFile<T>(filePath: string, fallback: T): T {
 /** 用量快照最小写盘间隔：异常退出时最多丢失这段时间内的增量。 */
 const USAGE_SNAPSHOT_WRITE_INTERVAL_MS = 2_000;
 
-function writeJsonFile(filePath: string, payload: unknown): void {
-  writeJsonFileAtomic(filePath, payload);
-}
-
 function writeSecureJsonFile(filePath: string, payload: unknown): void {
   ensureDirectory(path.dirname(filePath));
   const temporaryPath = `${filePath}.${process.pid}.tmp`;
@@ -115,13 +111,20 @@ function safeFileName(sessionId: string): string {
 }
 
 export class GatewayPersistence {
+  private readonly batch = new PersistenceBatch();
+
+  flushPendingWrites() { return this.batch.flush(); }
+
+  private read<T>(file: string, fallback: T): T {
+    return this.batch.read(file, fallback, readJsonFile);
+  }
+
   private readonly sessionsFilePath: string;
   private readonly eventsDirectoryPath: string;
   private readonly approvalsDirectoryPath: string;
   private readonly inputRequestsDirectoryPath: string;
   private readonly approvalRulesFilePath: string;
   private readonly boardDevicesFilePath: string;
-  private readonly boardPreferencesFilePath: string;
   private readonly claudeCodeConfigFilePath: string;
   private readonly codexProviderConfigFilePath: string;
   private readonly codexImportSyncCursorFilePath: string;
@@ -176,10 +179,6 @@ export class GatewayPersistence {
     this.boardDevicesFilePath = path.join(
       this.dataDirectoryPath,
       "boards.json",
-    );
-    this.boardPreferencesFilePath = path.join(
-      this.dataDirectoryPath,
-      "board-preferences.json",
     );
     this.claudeCodeConfigFilePath = path.join(
       this.dataDirectoryPath,
@@ -262,7 +261,7 @@ export class GatewayPersistence {
     );
     this.sessionsWriter = new CoalescedJsonWriter<RemoteSession[]>({
       filePath: this.sessionsFilePath,
-      serialize: (sessions) => JSON.stringify(sessions, null, 2),
+      serialize: (sessions) => JSON.stringify(sessions),
       onError: (error) => {
         console.error(
           "[gateway] sessions.json 异步写入失败:",
@@ -274,11 +273,13 @@ export class GatewayPersistence {
     this.usageLedgerWriter = new ThrottledSnapshotWriter<UsageLedgerSnapshot>({
       filePath: this.usageLedgerFilePath,
       intervalMs: USAGE_SNAPSHOT_WRITE_INTERVAL_MS,
+      serialize: value => JSON.stringify(value),
       label: "usage-ledger",
     });
     this.sessionTokenUsageWriter = new ThrottledSnapshotWriter<SessionTokenUsageStoreSnapshot>({
       filePath: this.sessionTokenUsageFilePath,
       intervalMs: USAGE_SNAPSHOT_WRITE_INTERVAL_MS,
+      serialize: value => JSON.stringify(value),
       label: "session-token-usage",
     });
 
@@ -289,7 +290,7 @@ export class GatewayPersistence {
   }
 
   loadSessions(): RemoteSession[] {
-    return readJsonFile<RemoteSession[]>(this.sessionsFilePath, []);
+    return this.read<RemoteSession[]>(this.sessionsFilePath, []);
   }
 
   saveSessions(sessions: RemoteSession[]): void {
@@ -739,10 +740,12 @@ export class GatewayPersistence {
       return [];
     }
 
-    const afterMs = Date.parse(afterTimestamp);
-    if (!Number.isFinite(afterMs)) {
+    const parsedAfter = parseAfterCursor(afterTimestamp);
+    if (!parsedAfter) {
       return this.loadLegacyRecentSessionHistoryEntries(sessionId, maxEntries);
     }
+    const afterMs = parsedAfter.timestampMs;
+    const includeBoundary = parsedAfter.sameMsOffset !== undefined;
 
     const filePath = path.join(
       this.eventsDirectoryPath,
@@ -801,7 +804,7 @@ export class GatewayPersistence {
           sessionId,
           position > 0,
         );
-        entries = filterEntriesAfter(scannedEntries, afterMs);
+        entries = filterEntriesAfter(scannedEntries, afterMs, includeBoundary);
         const recentEntries =
           trimSessionTimelineEntriesToRecentTimestampBoundary(
             entries,
@@ -816,7 +819,7 @@ export class GatewayPersistence {
 
         // 事件文件按追加顺序写入。倒读时一旦扫到游标及更早事件，
         // 更旧的数据不可能再包含新增事件，可以直接结束增量查询。
-        if (hasReachedTimelineCursor(scannedEntries, afterMs)) {
+        if (hasReachedTimelineCursor(scannedEntries, afterMs, includeBoundary)) {
           return recentEntries;
         }
       }
@@ -917,7 +920,7 @@ export class GatewayPersistence {
       this.approvalsDirectoryPath,
       `${safeFileName(sessionId)}.json`,
     );
-    writeJsonFile(filePath, approvals);
+    this.batch.put(filePath, approvals);
   }
 
   deleteApprovalsBySession(sessionId: string): void {
@@ -925,47 +928,34 @@ export class GatewayPersistence {
       this.approvalsDirectoryPath,
       `${safeFileName(sessionId)}.json`,
     );
-    if (fs.existsSync(filePath)) {
-      fs.rmSync(filePath, { force: true });
-    }
+    this.batch.put(filePath, undefined);
   }
 
   loadApprovalRules(): ApprovalRule[] {
-    return readJsonFile<ApprovalRule[]>(this.approvalRulesFilePath, []);
+    return this.read<ApprovalRule[]>(this.approvalRulesFilePath, []);
   }
 
   saveApprovalRules(rules: ApprovalRule[]): void {
-    writeJsonFile(this.approvalRulesFilePath, rules);
+    this.batch.put(this.approvalRulesFilePath, rules);
   }
 
   loadBoardDevices(): BoardDevice[] {
-    return readJsonFile<BoardDevice[]>(this.boardDevicesFilePath, []);
+    return this.read<BoardDevice[]>(this.boardDevicesFilePath, []);
   }
 
   saveBoardDevices(devices: BoardDevice[]): void {
-    writeJsonFile(this.boardDevicesFilePath, devices);
-  }
-
-  loadBoardPreferences(): BoardPreferencesSnapshot | undefined {
-    return readJsonFile<BoardPreferencesSnapshot | undefined>(
-      this.boardPreferencesFilePath,
-      undefined,
-    );
-  }
-
-  saveBoardPreferences(snapshot: BoardPreferencesSnapshot): void {
-    writeJsonFile(this.boardPreferencesFilePath, snapshot);
+    this.batch.put(this.boardDevicesFilePath, devices);
   }
 
   loadClaudeCodeConfig(): StoredClaudeCodeConfig | undefined {
-    return readJsonFile<StoredClaudeCodeConfig | undefined>(
+    return this.read<StoredClaudeCodeConfig | undefined>(
       this.claudeCodeConfigFilePath,
       undefined,
     );
   }
 
   ensureClaudeCodeConfig(config: StoredClaudeCodeConfig): void {
-    if (fs.existsSync(this.claudeCodeConfigFilePath)) {
+    if (this.batch.has(this.claudeCodeConfigFilePath) || fs.existsSync(this.claudeCodeConfigFilePath)) {
       return;
     }
 
@@ -973,23 +963,18 @@ export class GatewayPersistence {
   }
 
   saveClaudeCodeConfig(config: StoredClaudeCodeConfig): void {
-    writeJsonFile(this.claudeCodeConfigFilePath, config);
-    try {
-      fs.chmodSync(this.claudeCodeConfigFilePath, 0o600);
-    } catch {
-      // 权限收紧失败不阻塞保存；部分文件系统可能不支持 chmod。
-    }
+    this.batch.put(this.claudeCodeConfigFilePath, config);
   }
 
   loadCodexProviderConfig(): StoredCodexProviderConfig | undefined {
-    return readJsonFile<StoredCodexProviderConfig | undefined>(
+    return this.read<StoredCodexProviderConfig | undefined>(
       this.codexProviderConfigFilePath,
       undefined,
     );
   }
 
   ensureCodexProviderConfig(config: StoredCodexProviderConfig): void {
-    if (fs.existsSync(this.codexProviderConfigFilePath)) {
+    if (this.batch.has(this.codexProviderConfigFilePath) || fs.existsSync(this.codexProviderConfigFilePath)) {
       return;
     }
 
@@ -998,18 +983,13 @@ export class GatewayPersistence {
   }
 
   saveCodexProviderConfig(config: StoredCodexProviderConfig): void {
-    writeJsonFile(this.codexProviderConfigFilePath, config);
-    try {
-      fs.chmodSync(this.codexProviderConfigFilePath, 0o600);
-    } catch {
-      // 权限收紧失败不阻塞保存；部分文件系统可能不支持 chmod。
-    }
+    this.batch.put(this.codexProviderConfigFilePath, config);
   }
 
   // -- Unified Provider Configs ------------------------------------------
 
   loadProviderConfigs(): StoredProviderConfig[] {
-    return readJsonFile<StoredProviderConfig[]>(this.providersFilePath, []);
+    return this.read<StoredProviderConfig[]>(this.providersFilePath, []);
   }
 
   hasProviderConfigs(): boolean {
@@ -1021,14 +1001,14 @@ export class GatewayPersistence {
   }
 
   loadUsageLedger(): UsageLedgerSnapshot | undefined {
-    return readJsonFile<UsageLedgerSnapshot | undefined>(
+    return this.read<UsageLedgerSnapshot | undefined>(
       this.usageLedgerFilePath,
       undefined,
     );
   }
 
   saveUsageLedger(snapshot: UsageLedgerSnapshot): void {
-    writeJsonFile(this.usageLedgerFilePath, snapshot);
+    this.usageLedgerWriter.markDirty(() => snapshot);
   }
 
   /** 高频路径使用：只记录取快照的 getter，节流后异步写盘。 */
@@ -1064,14 +1044,14 @@ export class GatewayPersistence {
   }
 
   loadSessionTokenUsage(): SessionTokenUsageStoreSnapshot | undefined {
-    return readJsonFile<SessionTokenUsageStoreSnapshot | undefined>(
+    return this.read<SessionTokenUsageStoreSnapshot | undefined>(
       this.sessionTokenUsageFilePath,
       undefined,
     );
   }
 
   saveSessionTokenUsage(snapshot: SessionTokenUsageStoreSnapshot): void {
-    writeJsonFile(this.sessionTokenUsageFilePath, snapshot);
+    this.sessionTokenUsageWriter.markDirty(() => snapshot);
   }
 
   /** 高频路径使用：只记录取快照的 getter，节流后异步写盘。 */
@@ -1088,49 +1068,49 @@ export class GatewayPersistence {
   }
 
   loadSchedules(): ScheduleDefinition[] {
-    return readJsonFile<ScheduleDefinition[]>(this.schedulesFilePath, []);
+    return this.read<ScheduleDefinition[]>(this.schedulesFilePath, []);
   }
 
   saveSchedules(schedules: ScheduleDefinition[]): void {
-    writeJsonFile(this.schedulesFilePath, schedules);
+    this.batch.put(this.schedulesFilePath, schedules);
   }
 
   loadScheduleDrafts(): ScheduleDraft[] {
-    return readJsonFile<ScheduleDraft[]>(this.scheduleDraftsFilePath, []);
+    return this.read<ScheduleDraft[]>(this.scheduleDraftsFilePath, []);
   }
 
   saveScheduleDrafts(drafts: ScheduleDraft[]): void {
-    writeJsonFile(this.scheduleDraftsFilePath, drafts);
+    this.batch.put(this.scheduleDraftsFilePath, drafts);
   }
 
   loadScheduleRuns(): ScheduleRun[] {
-    return readJsonFile<ScheduleRun[]>(this.scheduleRunsFilePath, []);
+    return this.read<ScheduleRun[]>(this.scheduleRunsFilePath, []);
   }
 
   saveScheduleRuns(runs: ScheduleRun[]): void {
-    writeJsonFile(this.scheduleRunsFilePath, runs);
+    this.batch.put(this.scheduleRunsFilePath, keepRecent(runs, ["succeeded", "failed", "cancelled", "skipped_busy"]));
   }
 
   loadNotificationOutbox(): NotificationOutboxEntry[] {
-    return readJsonFile<NotificationOutboxEntry[]>(
+    return this.read<NotificationOutboxEntry[]>(
       this.notificationOutboxFilePath,
       [],
     );
   }
 
   saveNotificationOutbox(entries: NotificationOutboxEntry[]): void {
-    writeJsonFile(this.notificationOutboxFilePath, entries);
+    this.batch.put(this.notificationOutboxFilePath, keepRecent(entries, ["delivered", "abandoned"]));
   }
 
   loadNotificationChannels(): NotificationChannel[] {
-    return readJsonFile<NotificationChannel[]>(
+    return this.read<NotificationChannel[]>(
       this.notificationChannelsFilePath,
       [],
     );
   }
 
   saveNotificationChannels(channels: NotificationChannel[]): void {
-    writeJsonFile(this.notificationChannelsFilePath, channels);
+    this.batch.put(this.notificationChannelsFilePath, channels);
     try {
       fs.chmodSync(this.notificationChannelsFilePath, 0o600);
     } catch {
@@ -1140,7 +1120,7 @@ export class GatewayPersistence {
 
   loadChannelPluginStates(): InstalledChannelPluginState[] {
     return normalizeInstalledChannelPluginStates(
-      readJsonFile<unknown>(this.channelPluginStatesFilePath, []),
+      this.read<unknown>(this.channelPluginStatesFilePath, []),
     );
   }
 
@@ -1153,7 +1133,7 @@ export class GatewayPersistence {
 
   loadFeishuConversationMappings(): FeishuConversationMapping[] {
     return normalizeFeishuConversationMappings(
-      readJsonFile<unknown>(this.feishuConversationMappingsFilePath, []),
+      this.read<unknown>(this.feishuConversationMappingsFilePath, []),
     );
   }
 
@@ -1168,7 +1148,7 @@ export class GatewayPersistence {
 
   loadFeishuInbox(): FeishuInboxSnapshot {
     return normalizeFeishuInboxSnapshot(
-      readJsonFile<unknown>(this.feishuInboxFilePath, {}),
+      this.read<unknown>(this.feishuInboxFilePath, {}),
     );
   }
 
@@ -1180,7 +1160,7 @@ export class GatewayPersistence {
   }
 
   loadOrCreateFeishuApprovalSecret(): Buffer {
-    const stored = readJsonFile<unknown>(this.feishuApprovalSecretFilePath, {});
+    const stored = this.read<unknown>(this.feishuApprovalSecretFilePath, {});
     if (
       typeof stored === "object"
       && stored !== null
@@ -1203,14 +1183,14 @@ export class GatewayPersistence {
   }
 
   loadCodexImportSyncCursors(): CodexImportSyncCursorSnapshot | undefined {
-    return readJsonFile<CodexImportSyncCursorSnapshot | undefined>(
+    return this.read<CodexImportSyncCursorSnapshot | undefined>(
       this.codexImportSyncCursorFilePath,
       undefined,
     );
   }
 
   saveCodexImportSyncCursors(snapshot: CodexImportSyncCursorSnapshot): void {
-    writeJsonFile(this.codexImportSyncCursorFilePath, snapshot);
+    this.batch.put(this.codexImportSyncCursorFilePath, snapshot);
   }
 
   loadInputRequests(): InputRequest[] {
@@ -1227,7 +1207,7 @@ export class GatewayPersistence {
       this.inputRequestsDirectoryPath,
       `${safeFileName(sessionId)}.json`,
     );
-    writeJsonFile(filePath, requests);
+    this.batch.put(filePath, requests);
   }
 
   deleteInputRequestsBySession(sessionId: string): void {
@@ -1235,19 +1215,16 @@ export class GatewayPersistence {
       this.inputRequestsDirectoryPath,
       `${safeFileName(sessionId)}.json`,
     );
-    if (fs.existsSync(filePath)) {
-      fs.rmSync(filePath, { force: true });
-    }
+    this.batch.put(filePath, undefined);
   }
 
   private loadDirectoryJsonFiles<T>(directoryPath: string): T[] {
     try {
-      const fileNames = fs
-        .readdirSync(directoryPath)
+      const fileNames = [...new Set([...fs.readdirSync(directoryPath), ...this.batch.names(directoryPath)])]
         .filter((fileName) => fileName.endsWith(".json"));
       return fileNames.flatMap((fileName) => {
         const filePath = path.join(directoryPath, fileName);
-        const payload = readJsonFile<T[] | T>(filePath, []);
+        const payload = this.read<T[] | T>(filePath, []);
         return Array.isArray(payload) ? payload : [payload];
       });
     } catch {
@@ -1325,20 +1302,28 @@ function filterEntriesBefore(
 function filterEntriesAfter(
   entries: SessionTimelineEntry[],
   afterMs: number,
+  includeBoundary = false,
 ): SessionTimelineEntry[] {
   return entries.filter((entry) => {
     const timestamp = Date.parse(entry.message.timestamp);
-    return Number.isFinite(timestamp) && timestamp > afterMs;
+    if (!Number.isFinite(timestamp)) {
+      return false;
+    }
+    return includeBoundary ? timestamp >= afterMs : timestamp > afterMs;
   });
 }
 
 function hasReachedTimelineCursor(
   entries: SessionTimelineEntry[],
   cursorMs: number,
+  includeBoundary = false,
 ): boolean {
   return entries.some((entry) => {
     const timestamp = Date.parse(entry.message.timestamp);
-    return Number.isFinite(timestamp) && timestamp <= cursorMs;
+    if (!Number.isFinite(timestamp)) {
+      return false;
+    }
+    return includeBoundary ? timestamp < cursorMs : timestamp <= cursorMs;
   });
 }
 

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="20" viewBox="0 0 1280 20" fill="none" role="presentation" aria-hidden="true">
+  <style>
+    .sheen {
+      animation: rc-sheen 5.5s ease-in-out infinite;
+    }
+    @keyframes rc-sheen {
+      0% { transform: translateX(-180px); opacity: 0; }
+      18% { opacity: 0.9; }
+      82% { opacity: 0.9; }
+      100% { transform: translateX(1320px); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .sheen { animation: none !important; opacity: 0 !important; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="div-base" x1="0" y1="10" x2="1280" y2="10" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E3DFD6" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#E3DFD6" stop-opacity="1"/>
+      <stop offset="82%" stop-color="#E3DFD6" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#E3DFD6" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="div-glow" x1="0" y1="10" x2="160" y2="10" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D94E2A" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#D94E2A" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#D94E2A" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="div-clip"><rect x="40" y="0" width="1200" height="20"/></clipPath>
+  </defs>
+  <g clip-path="url(#div-clip)">
+    <rect x="40" y="9.5" width="1200" height="1" fill="url(#div-base)"/>
+    <rect class="sheen" x="0" y="9" width="160" height="2" rx="1" fill="url(#div-glow)"/>
+    <circle cx="640" cy="10" r="2.2" fill="#D94E2A" fill-opacity="0.5"/>
+  </g>
+</svg>

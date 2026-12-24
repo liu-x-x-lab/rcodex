@@ -6,6 +6,44 @@ import 'package:remote_vibecoding_mobile/widgets/app_modal_bottom_sheet.dart';
 import 'package:remote_vibecoding_mobile/theme/app_theme_factory.dart';
 
 void main() {
+  testWidgets('混合待办保留回答入口，已失效授权不能继续操作', (t) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    const request = ApprovalRequestModel(
+      id: 'request',
+      sessionId: 's',
+      status: 'pending',
+      summary: '检查',
+      reason: '',
+      createdAt: '',
+      command: 'git status',
+    );
+    var answered = false;
+    Widget build(bool pending) => MaterialApp(
+      theme: AppThemeFactory.warmPaper(),
+      home: Scaffold(
+        body: ApprovalBottomSheet(
+          approvals: [if (pending) request],
+          submitting: false,
+          onResolve: (_, _) async => fail('不应提交'),
+          inputs: [
+            TextButton(
+              onPressed: () => answered = true,
+              child: const Text('回答问题'),
+            ),
+          ],
+        ),
+      ),
+    );
+    await t.pumpWidget(build(true));
+    expect(find.text('批准一次'), findsOneWidget);
+    await t.pumpWidget(build(false));
+    expect(find.text('批准一次'), findsNothing);
+    await t.tap(find.text('回答问题'));
+    expect(answered, isTrue);
+  });
   testWidgets('授权在短屏双倍字号下仍可滚动到批准按钮', (tester) async {
     tester.view.physicalSize = const Size(320, 480);
     tester.view.devicePixelRatio = 1;

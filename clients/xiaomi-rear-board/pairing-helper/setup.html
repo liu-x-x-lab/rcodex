@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>rCodex 背屏看板配置 & 实时预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px;
+      background: #0b1120;
+      color: #f1f5f9;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    .wrap {
+      max-width: 1020px;
+      margin: 0 auto;
+      display: grid;
+      gap: 22px;
+    }
+    h1 { margin: 0; font-size: 24px; }
+    h2 { margin: 0 0 8px; font-size: 18px; }
+    .sub { color: #94a3b8; font-size: 14px; margin-top: 6px; }
+    .preview-box {
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 24px;
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+    }
+    iframe {
+      width: 100%;
+      max-width: 780px;
+      aspect-ratio: 976 / 596;
+      border: none;
+      border-radius: 18px;
+      background: #000;
+    }
+    .pair-card {
+      background: #111827;
+      border: 1.5px solid #0ea5e9;
+      border-radius: 18px;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      gap: 22px;
+      align-items: center;
+    }
+    .qr-box {
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 10px;
+      width: 220px;
+      height: 220px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .qr-box img { width: 200px; height: 200px; display: block; }
+    .card {
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 18px;
+      padding: 20px;
+      display: grid;
+      gap: 14px;
+    }
+    label { display: grid; gap: 6px; font-size: 13px; color: #cbd5e1; font-weight: 600; }
+    input, select {
+      background: #0f172a;
+      border: 1px solid #334155;
+      color: #f8fafc;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    button {
+      background: #0ea5e9;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: #0284c7; }
+    .msg { font-size: 13px; color: #38bdf8; min-height: 18px; }
+    .code {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: #93c5fd;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <h1>Xiaomi 17 Pro Max · rCodex 背屏看板</h1>
+      <div class="sub">完全兼容 ESP32 Cute Board 官方扫码配对协议 + Relay E2EE 端到端加密。</div>
+    </div>
+
+    <div class="preview-box">
+      <iframe id="frame" src="/?preview=1"></iframe>
+    </div>
+
+    <div class="pair-card">
+      <div class="qr-box">
+        <img src="/api/pairing-qr.svg" alt="rCodex Board Pairing QR" />
+      </div>
+      <div style="display:grid;gap:10px;">
+        <h2>方式一（最推荐 · 和 ESP32 一样扫码一键绑定）</h2>
+        <div class="sub" style="margin:0;line-height:1.6;">
+          1. 打开手机上的 <b>rCodex App</b>（已登录你的远程 Relay 账号）<br/>
+          2. 进入 <b>设置 / 桌面看板 → 扫码绑定新看板</b>，扫描左侧二维码<br/>
+          3. App 会自动向远程 Gateway 申请只读 <code>rboard_...</code> Token 并写入本看板，<b>零手动输入，自动走 E2EE</b>！
+        </div>
+        <div class="code" id="pairUri">加载配对码中...</div>
+        <div class="msg" id="pairStatus">等待扫码绑定...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>方式二：手动配置 Gateway 与 Token</h2>
+      <div class="row">
+        <label>
+          数据源模式
+          <select id="mode">
+            <option value="local">自动连接本机 rCodex Gateway (127.0.0.1:8787)</option>
+            <option value="custom">自定义 / 远程 Relay Gateway (自动支持 E2EE)</option>
+          </select>
+        </label>
+        <label>
+          Gateway / Relay 地址
+          <input id="gatewayUrl" placeholder="https://relay.rcodex.org/gw-..." />
+        </label>
+      </div>
+      <label>
+        Board 只读 Token (<code>rboard_...</code>) 或 Gateway Auth Token（注意：不是登录用户名 UUID）
+        <input id="token" type="password" placeholder="粘贴 rboard_... 或 GATEWAY_AUTH_TOKEN" />
+      </label>
+      <div style="display:flex;align-items:center;gap:14px;">
+        <button id="saveBtn">保存并测试连接</button>
+        <span class="msg" id="msg"></span>
+      </div>
+    </div>
+  </div>
+  <script>
+    const modeEl = document.getElementById("mode");
+    const urlEl = document.getElementById("gatewayUrl");
+    const tokEl = document.getElementById("token");
+    const msgEl = document.getElementById("msg");
+    const pairUriEl = document.getElementById("pairUri");
+    const pairStatusEl = document.getElementById("pairStatus");
+    let lastPreview = "";
+
+    async function load() {
+      const r = await fetch("/api/config");
+      const c = await r.json();
+      modeEl.value = c.mode || "local";
+      urlEl.value = c.mode === "custom" ? (c.gatewayUrl || "") : "https://relay.rcodex.org/gw-...";
+      pairUriEl.textContent = c.pairingUri || "";
+      msgEl.textContent = `当前数据源: ${c.gatewayUrl} (${c.hasToken ? "已配置 Token " + c.tokenPreview : "无 Token"}) · 局域网: ${c.boardUrl}`;
+      lastPreview = c.tokenPreview || "";
+    }
+
+    async function checkPaired() {
+      try {
+        const c = await (await fetch("/api/config")).json();
+        if (c.tokenPreview && c.tokenPreview !== lastPreview) {
+          lastPreview = c.tokenPreview;
+          await load();
+          const snap = await (await fetch("/api/snapshot?force=1")).json();
+          if (snap.ok) {
+            const t = snap.widget?.tokenTrend || {};
+            pairStatusEl.textContent = `🎉 扫码绑定成功！${snap.e2ee ? "已启用 E2EE · " : ""}今日 Token: ${t.todayTokens || 0}，7日 Token: ${t.sevenDayTokens || 0}`;
+            document.getElementById("frame").src = "/?preview=1&t=" + Date.now();
+          } else {
+            pairStatusEl.textContent = `已收到配对写入，但拉取失败: ${snap.message || snap.error}`;
+          }
+        }
+      } catch {}
+    }
+
+    document.getElementById("saveBtn").addEventListener("click", async () => {
+      msgEl.textContent = "保存并测试中（Relay 会自动进行 E2EE 握手）...";
+      const payload = {
+        mode: modeEl.value,
+        gatewayUrl: urlEl.value.trim(),
+      };
+      if (tokEl.value.trim()) payload.token = tokEl.value.trim();
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const snap = await (await fetch("/api/snapshot?force=1")).json();
+      if (snap.ok) {
+        const t = snap.widget?.tokenTrend || {};
+        msgEl.textContent = `连接成功！${snap.e2ee ? "E2EE 已通 · " : ""}今日 Token: ${t.todayTokens || 0}，7日 Token: ${t.sevenDayTokens || 0}`;
+      } else {
+        msgEl.textContent = `连接失败: ${snap.message || snap.error}`;
+      }
+      document.getElementById("frame").src = "/?preview=1&t=" + Date.now();
+    });
+
+    load();
+    setInterval(checkPaired, 2500);
+  </script>
+</body>
+</html>

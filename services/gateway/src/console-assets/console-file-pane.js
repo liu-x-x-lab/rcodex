@@ -1,6 +1,6 @@
 import { createFileDrawerTree, isDownloadOnlyFile } from "./console-file-drawer.js?v=file-drawer-20261029-wide-reader-20261029";
 import { t, tf } from "./console-i18n.js?v=console-model-capabilities-20261006-provider-insights-20261007-default-model-20261007-console-workspace-git-20261008-console-file-download-20261008-console-runtime-config-20261009-extension-source-i18n-20261010-mcp-oauth-20261014-structured-questions-20261016-claude-user-extensions-20261016-dsh-token-20261016-gateway-space-update-20261019-schedule-provider-20261020-ilink-provider-20261020-schedule-recovery-20261020-ilink-onboarding-20261020-console-hierarchy-20261020-console-interactions-20261020-console-image-feedback-20261020-assistant-search-20261021-pi-direct-steer-20261028-pi-levels-20261028-create-draft-20261029-context-create-20261029-file-drawer-20261029-agent-metrics-20261102-antigravity-20261121";
-import { downloadFileInChunks } from "./console-file-download.js?v=console-file-download-progress-20261123";
+import { acquireSaveFileWritable, downloadFileInChunks } from "./console-file-download.js?v=console-file-download-writable-guard-20261130";
 import { sessionFileParams } from "./console-file-link.js?v=console-file-preview-20261020";
 import { isHtmlFilePreview, openReplyPreview } from "./console-reply-preview.js";
 
@@ -28,6 +28,7 @@ export function createFilePaneController({
   let sessionFileRenderToken = 0;
   let sessionFileLinkController = null;
   let lastDownloadProgressRenderAt = 0;
+  const saveFilePickerState = { writeBlocked: false };
   const fileTree = createFileDrawerTree({
     tree: elements.sessionFileTree, renderEntry: renderSessionFileEntry, emptyState,
   });
@@ -292,7 +293,7 @@ export function createFilePaneController({
       row.setAttribute("aria-expanded", expanded ? "true" : "false");
       row.addEventListener("click", () => {
         const result = toggleSessionFileDirectory(state.sessionFileTree, entry.path || "");
-        if (!result.expanded && state.sessionFilePreview?.path.startsWith(`${entry.path}/`)) resetSessionFilePreview();
+        if (!state.sessionFileReaderTreeOpen && !result.expanded && state.sessionFilePreview?.path.startsWith(`${entry.path}/`)) resetSessionFilePreview();
         renderSessionFilePane();
         if (result.shouldLoad) {
           void loadSessionDirectory(entry.path || "");
@@ -304,6 +305,7 @@ export function createFilePaneController({
       if (expanded) row.setAttribute("aria-controls", "sessionFileReader");
       row.addEventListener("click", () => {
         if (state.sessionFilePreview?.path === entry.path) {
+          if (state.sessionFileReaderTreeOpen) return;
           resetSessionFilePreview();
           renderSessionFilePane();
         } else {
@@ -349,14 +351,24 @@ export function createFilePaneController({
     const session = selectedSession();
     const open = state.sessionSidePanel === "files" && Boolean(session);
     const browsing = open && !state.sessionFilePreview;
+    const sidebarOpen = open && !browsing && Boolean(state.sessionFileReaderTreeOpen);
+    const browser = elements.sessionFileBrowser;
+    const slot = elements.sessionFileReaderSidebarSlot;
+    const home = elements.sessionFilePane?.querySelector(".session-file-layout");
+    if (browser && slot && home) {
+      const targetParent = sidebarOpen ? slot : home;
+      if (browser.parentElement !== targetParent) targetParent.append(browser);
+      slot.hidden = !sidebarOpen;
+    }
+    elements.sessionFileReader.classList.toggle("has-tree-sidebar", sidebarOpen);
+    elements.sessionFileReaderTreeToggle?.setAttribute("aria-pressed", String(sidebarOpen));
+    elements.sessionFileReaderTreeToggle?.classList.toggle("active", sidebarOpen);
     elements.sessionFileReader.hidden = !open || browsing;
     elements.sessionFilePane?.classList.toggle("hidden", !browsing);
     elements.sessionFilePane?.setAttribute("aria-hidden", String(!browsing));
     elements.sessionFilesToggle?.setAttribute("aria-expanded", open ? "true" : "false");
     elements.sessionFilesToggle?.classList.toggle("active", open);
-    if (!open) {
-      return;
-    }
+    if (!open) return;
     elements.sessionFilePath.textContent = state.sessionFileWorktreePath
       ? `${state.sessionFileWorktreePath.replaceAll("\\", "/").split("/").at(-1)}/${state.sessionFilePreview?.path || ""}`
       : state.sessionFilePreview?.path
@@ -366,7 +378,7 @@ export function createFilePaneController({
     elements.sessionFileError.textContent = state.sessionFileError || "";
     elements.sessionFileRefresh.disabled = state.sessionFileLoading;
     elements.sessionFileSearchInput.value = state.sessionFileSearch;
-    if (browsing) renderSessionFileTree();
+    if (browsing || sidebarOpen) renderSessionFileTree();
     renderSessionFileReaderToolbar();
   }
 
@@ -694,23 +706,10 @@ export function createFilePaneController({
     lastDownloadProgressRenderAt = 0;
     renderSessionFileReaderToolbar();
     try {
-      let writable;
-      if (typeof window.showSaveFilePicker === "function") {
-        let handle;
-        try {
-          handle = await window.showSaveFilePicker({ suggestedName: preview.name || "download" });
-        } catch (pickerError) {
-          // 未取得文件句柄时才允许回退普通浏览器下载；取消选择不发起请求。
-          if (pickerError?.name === "AbortError") {
-            throw pickerError;
-          }
-          handle = undefined;
-        }
-        if (handle) {
-          // 句柄一旦返回，浏览器可能已经创建目标文件；写入失败不能再触发第二次保存。
-          writable = await handle.createWritable();
-        }
-      }
+      const writable = await acquireSaveFileWritable({
+        suggestedName: preview.name || "download",
+        state: saveFilePickerState,
+      });
       const params = sessionFileParams({ path: preview.path }, preview.worktreePath);
       const blob = await downloadFileInChunks(requestFileResponse,
         `/sessions/${encodeURIComponent(session.id)}/files/download?${params.toString()}`,
@@ -756,13 +755,20 @@ export function createFilePaneController({
     updateFileSearch(value) {
       sessionFileSearchController?.abort();
       window.clearTimeout(sessionFileSearchTimer);
-      resetSessionFilePreview();
+      if (!(state.sessionFileReaderTreeOpen && state.sessionFilePreview)) resetSessionFilePreview();
       state.sessionFileSearch = value;
       state.sessionFileSearchResults = [];
       state.sessionFileSearchError = "";
       state.sessionFileSearchLoading = Boolean(value.trim());
       renderSessionFilePane();
       if (value.trim()) sessionFileSearchTimer = window.setTimeout(() => void searchSessionFiles(), 200);
+    },
+    toggleSessionFileReaderTree(force) {
+      state.sessionFileReaderTreeOpen = typeof force === "boolean" ? force : !state.sessionFileReaderTreeOpen;
+      if (state.sessionFileReaderTreeOpen && !state.sessionFileTree.directories[""] && !state.sessionFileLoading) {
+        void loadSessionDirectory("").then(() => { if (state.sessionFilePreview?.path) void expandSessionFilePath(state.sessionFilePreview.path); });
+      }
+      renderSessionFilePane();
     },
     fileExtension,
     resetSessionFilePane,

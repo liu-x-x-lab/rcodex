@@ -1,15 +1,11 @@
-import 'dart:async';
+import '../features/auth/state/app_shell_controller.dart';
+import '../widgets/target_controller_state.dart';
+import '../di/app_scope.dart';
 
 import 'package:flutter/material.dart';
 
-import '../l10n/app_text.dart';
-import '../models/auth_config.dart';
 import '../models/gateway_namespace.dart';
-import '../models/session_open_request.dart';
-import '../services/gateway_namespace_repository.dart';
-import '../services/gateway_connection_path_tracker.dart';
-import '../services/local_storage_service.dart';
-import '../services/session_open_request_service.dart';
+import '../widgets/login/startup_stage.dart';
 import '../widgets/app_motion_switcher.dart';
 import '../widgets/app_toast.dart';
 import 'login_screen.dart';
@@ -40,130 +36,70 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
-  late final LocalStorageService _storageService =
-      widget.storageService ?? LocalStorageService();
-  late final GatewayNamespaceRepository _namespaceRepository =
-      widget.namespaceRepository ??
-      GatewayNamespaceRepository(localStorageService: _storageService);
-  late final SessionOpenRequestService _sessionOpenRequestService =
-      widget.sessionOpenRequestService ?? SessionOpenRequestService.instance;
-  late Future<GatewayNamespace?> _namespaceFuture;
-  Future<void> _sessionOpenRequestQueue = Future.value();
-  StreamSubscription<SessionOpenRequest>? _sessionOpenRequestSubscription;
-  String? _requestedSessionId;
-  int _sessionOpenRequestSequence = 0;
-
+class _AppShellState extends State<AppShell>
+    with TargetControllerState<AppShell, AppShellController> {
+  AppShellController get c => controller;
   @override
-  void initState() {
-    super.initState();
-    GatewayConnectionPathTracker.instance.reset();
-    _sessionOpenRequestSubscription = _sessionOpenRequestService.requests
-        .listen(_enqueueSessionOpenRequest);
-    _namespaceFuture = _loadActiveNamespace();
-    unawaited(_sessionOpenRequestService.initialize());
-  }
-
+  Object identityOf(AppShell page) => (
+    page.storageService,
+    page.namespaceRepository,
+    page.sessionOpenRequestService,
+  );
   @override
-  void dispose() {
-    _sessionOpenRequestSubscription?.cancel();
-    super.dispose();
-  }
-
-  Future<GatewayNamespace?> _loadActiveNamespace() async {
-    return (await _namespaceRepository.load()).active;
-  }
-
-  void _handleLoginSuccess(AuthConfig config) {
-    GatewayConnectionPathTracker.instance.reset();
-    setState(() {
-      _requestedSessionId = null;
-      _namespaceFuture = _namespaceRepository.createInitial(config);
-    });
-  }
-
-  void _handleNamespaceChanged(GatewayNamespace? namespace) {
-    GatewayConnectionPathTracker.instance.reset();
-    setState(() {
-      _requestedSessionId = null;
-      _namespaceFuture = Future.value(namespace);
-    });
-  }
-
-  void _enqueueSessionOpenRequest(SessionOpenRequest request) {
-    final requestSequence = ++_sessionOpenRequestSequence;
-    // 空间切换会写入活动配置，必须保持点击顺序，避免并发完成顺序反转。
-    _sessionOpenRequestQueue = _sessionOpenRequestQueue.then(
-      (_) => _handleSessionOpenRequest(request, requestSequence),
-    );
-  }
-
-  Future<void> _handleSessionOpenRequest(
-    SessionOpenRequest request,
-    int requestSequence,
-  ) async {
-    try {
-      final namespace = await _namespaceRepository.activate(
-        request.namespaceId,
-      );
-      if (!mounted || requestSequence != _sessionOpenRequestSequence) {
-        return;
-      }
-      GatewayConnectionPathTracker.instance.reset();
-      setState(() {
-        _requestedSessionId = request.sessionId;
-        _namespaceFuture = Future.value(namespace);
-      });
-    } catch (_) {
-      if (!mounted || requestSequence != _sessionOpenRequestSequence) {
-        return;
-      }
-      setState(() {
-        _requestedSessionId = null;
-      });
-      AppToast.showError(context, context.tr('找不到要打开的空间。'));
-    }
-  }
-
+  AppShellController createController() => AppShellController(
+    dependencies: AppScope.read(context),
+    injectedStorage: widget.storageService,
+    injectedRepository: widget.namespaceRepository,
+    injectedRequests: widget.sessionOpenRequestService,
+    failure: (text) => AppToast.showError(context, text),
+    success: (text) => AppToast.showSuccess(context, text),
+  );
   @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<GatewayNamespace?>(
-      future: _namespaceFuture,
+  Widget buildPage(BuildContext context, AppShellController c) {
+    return FutureBuilder<AppShellBootstrapState>(
+      future: c.bootstrapFuture,
       builder: (context, snapshot) {
         late final Widget content;
+        final bootstrap = snapshot.data;
         if (snapshot.connectionState != ConnectionState.done) {
-          content = const Scaffold(
-            key: ValueKey('app-shell-loading'),
-            body: Center(child: CircularProgressIndicator()),
-          );
-        } else if (snapshot.data == null) {
+          content = const SizedBox.expand();
+        } else if (bootstrap?.namespace == null) {
           content = LoginScreen(
             key: const ValueKey('app-shell-login'),
-            storageService: _storageService,
-            onLoginSuccess: _handleLoginSuccess,
+            storageService: c.storageService,
+            onLoginSuccess: c.handleLoginSuccess,
           );
         } else {
-          final namespace = snapshot.data!;
+          final namespace = bootstrap!.namespace!;
           final sessionsBuilder = widget.sessionsBuilder;
           content = KeyedSubtree(
             key: ValueKey('app-shell-sessions-${namespace.id}'),
             child: sessionsBuilder != null
                 ? sessionsBuilder(
                     namespace,
-                    _requestedSessionId,
-                    _sessionOpenRequestSequence,
+                    c.requestedSessionId,
+                    c.sessionOpenRequestSequence,
                   )
                 : SessionsScreen(
                     namespace: namespace,
-                    namespaceRepository: _namespaceRepository,
-                    storageService: _storageService,
-                    onNamespaceChanged: _handleNamespaceChanged,
-                    requestedSessionId: _requestedSessionId,
-                    requestedSessionRequestId: _sessionOpenRequestSequence,
+                    namespaceRepository: c.namespaceRepository,
+                    storageService: c.storageService,
+                    onNamespaceChanged: c.handleNamespaceChanged,
+                    requestedSessionId: c.requestedSessionId,
+                    requestedTargetKind: c.requestedTargetKind,
+                    requestedSessionRequestId: c.sessionOpenRequestSequence,
+                    initialMainTarget: bootstrap.initialMainTarget,
+                    initialCachedSessionList:
+                        bootstrap.initialCachedSessionList,
                   ),
           );
         }
-        return AppMotionSwitcher(child: content);
+        return StartupStage(
+          ready: snapshot.connectionState == ConnectionState.done,
+          login: bootstrap?.namespace == null,
+          hasRequest: () => c.sessionOpenRequestSequence > 0,
+          child: AppMotionSwitcher(slide: false, child: content),
+        );
       },
     );
   }

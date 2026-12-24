@@ -2,79 +2,173 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
 import '../models/agent_provider_config.dart';
+import '../models/antigravity_account.dart';
+import '../models/provider_presets.dart';
+import '../models/provider_quota_summary.dart';
+import '../models/runtime_settings.dart';
 import '../theme/app_settings_style.dart';
+import '../theme/app_theme_tokens.dart';
+import 'provider_icon.dart';
+import '../features/providers/state/provider_draft_helpers.dart' show agentProviderTypeLabel;
+export '../features/providers/state/provider_draft_helpers.dart' show agentProviderTypeLabel;
+import '../models/account_cooldown.dart';
 
 class AgentProviderCard extends StatelessWidget {
   const AgentProviderCard({
     super.key,
     required this.provider,
     required this.onTap,
+
+    this.codexQuotas = const [],
+    this.quotaFailed = false,
+    this.antigravitySummary,
+    this.runtimeSummary,
+    this.onOpenRuntime,
   });
 
   final AgentProviderConfigModel provider;
   final VoidCallback onTap;
+  final List<ProviderQuotaSummaryItem> codexQuotas;
+  final bool quotaFailed;
+
+  final AntigravityAccountState? antigravitySummary;
+  final ManagedRuntimeStatusModel? runtimeSummary;
+  final VoidCallback? onOpenRuntime;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final matchedPreset = matchPresetForProvider(provider);
+    final agySummaryText = _buildAntigravitySummaryText();
+    final runtimeHint = _buildRuntimeHint(colors);
+
+    final current = codexQuotas.where((q) => q.isActive == true).firstOrNull;
+    final account =
+        current?.accountLabel ?? current?.email ?? current?.accountId;
+    final cooldown = current?.resolveActiveCooldowns().firstOrNull;
+    final tokens = context.appThemeTokens;
     return Material(
-      color: colors.surface,
-      borderRadius: AppSettingsStyle.panelRadius,
+      color: tokens.surface,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: ValueKey('agent-provider-card-${provider.id}'),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
             children: [
               Container(
-                width: 42,
-                height: 42,
+                width: 36,
+                height: 36,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: colors.primaryContainer,
+                  color: tokens.surfaceSoft,
                   borderRadius: AppSettingsStyle.controlRadius,
                 ),
-                child: Icon(
-                  agentProviderTypeIcon(provider.type),
-                  color: colors.onPrimaryContainer,
-                  size: 22,
-                ),
+                child: matchedPreset != null
+                    ? ProviderIcon(
+                        providerKey: matchedPreset.brandKey,
+                        size: 20,
+                      )
+                    : Icon(
+                        agentProviderTypeIcon(provider.type),
+                        color: tokens.textPrimary,
+                        size: 20,
+                      ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      provider.displayName,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            provider.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _ProviderStatusBadge(enabled: provider.enabled),
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                    _ProviderStatusBadge(enabled: provider.enabled),
                     const SizedBox(height: 4),
-                    Text(
-                      provider.type.usesCliDefaults
-                          ? agentProviderTypeLabel(provider.type)
-                          : '${agentProviderTypeLabel(provider.type)} · '
-                                '${AppText.current('模型')} ${provider.models.length}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                    if (provider.baseUrl?.isNotEmpty == true) ...[
-                      const SizedBox(height: 2),
+                    if (agySummaryText == null)
                       Text(
-                        provider.baseUrl!,
+                        codexQuotas.isNotEmpty
+                            ? '${agentProviderTypeLabel(provider.type)} · ${codexQuotas.length} ${context.tr('账号')}${account == null ? "" : " · $account"}'
+                            : !provider.type.supportsModels
+                            ? agentProviderTypeLabel(provider.type)
+                            : '${agentProviderTypeLabel(provider.type)} · ${AppText.current('模型')} ${provider.models.length}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: tokens.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    if (provider.enabled &&
+                        provider.type == AgentProviderType.codex) ...[
+                      if (cooldown != null)
+                        Text(
+                          cooldown.formatRecoveryLabel(context),
+                          style: TextStyle(
+                            color: tokens.warning,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      if (quotaFailed ||
+                          codexQuotas.any((item) => item.error != null))
+                        Text(
+                          context.tr(
+                            codexQuotas.any((q) => q.windows.isNotEmpty)
+                                ? '刷新失败，当前显示上次读取的数据。'
+                                : '无法读取账号额度',
+                          ),
+                          style: TextStyle(color: tokens.danger),
+                        ),
+                    ],
+                    if (agySummaryText != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        agySummaryText,
+                        key: ValueKey(
+                          'provider-card-agy-summary-${provider.id}',
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                          color: antigravitySummary?.loggedIn == true
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (runtimeHint != null && runtimeHint.highlight) ...[
+                      const SizedBox(height: 3),
+                      InkWell(
+                        onTap: onOpenRuntime,
+                        borderRadius: BorderRadius.circular(4),
+                        child: Text(
+                          runtimeHint.text,
+                          key: ValueKey(
+                            'provider-card-runtime-summary-${provider.id}',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: runtimeHint.color,
+                                fontWeight: runtimeHint.highlight
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                              ),
                         ),
                       ),
                     ],
@@ -82,13 +176,90 @@ class AgentProviderCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 16,
+                color: tokens.textMuted,
+              ),
             ],
           ),
         ),
       ),
     );
   }
+
+  String? _buildAntigravitySummaryText() {
+    if (provider.type != AgentProviderType.antigravity) return null;
+    final state = antigravitySummary;
+    if (state == null) return null;
+    if (!state.installed) {
+      return AppText.current('尚未安装 Antigravity CLI');
+    }
+    final accounts = state.accounts;
+    final active = state.activeAccount;
+    if (accounts.isNotEmpty) {
+      final activeLabel = active?.effectiveLabel ?? '';
+      final tier = active?.tierName?.trim().isNotEmpty == true
+          ? active!.tierName!.trim()
+          : state.tierName?.trim() ?? '';
+      final parts = <String>[
+        if (activeLabel.isNotEmpty) '${AppText.current('当前账号')}: $activeLabel',
+        if (tier.isNotEmpty) tier,
+        '${state.loggedInCount}/${accounts.length} ${AppText.current('已登录')}',
+      ];
+      return parts.join(' · ');
+    }
+    if (!state.loggedIn) {
+      return AppText.current('未登录 Google 账号');
+    }
+    final parts = <String>[
+      if (state.accountLabel?.trim().isNotEmpty == true)
+        state.accountLabel!.trim()
+      else
+        AppText.current('已登录'),
+      if (state.tierName?.trim().isNotEmpty == true) state.tierName!.trim(),
+    ];
+    return parts.join(' · ');
+  }
+
+  _RuntimeHint? _buildRuntimeHint(ColorScheme colors) {
+    final runtime = runtimeSummary;
+    if (runtime == null) return null;
+    if (!runtime.installed) {
+      return _RuntimeHint(
+        text: AppText.current('CLI 未安装 · 点击管理安装'),
+        color: colors.error,
+        highlight: true,
+      );
+    }
+    if (runtime.hasAvailableUpdate) {
+      return _RuntimeHint(
+        text:
+            'CLI v${runtime.version ?? ''} · ${AppText.current('可升级至')} v${runtime.latestVersion}',
+        color: colors.tertiary,
+        highlight: true,
+      );
+    }
+    final version = runtime.version?.trim() ?? '';
+    if (version.isEmpty) return null;
+    return _RuntimeHint(
+      text: 'CLI v$version',
+      color: colors.onSurfaceVariant,
+      highlight: false,
+    );
+  }
+}
+
+class _RuntimeHint {
+  const _RuntimeHint({
+    required this.text,
+    required this.color,
+    required this.highlight,
+  });
+
+  final String text;
+  final Color color;
+  final bool highlight;
 }
 
 class _ProviderStatusBadge extends StatelessWidget {
@@ -98,35 +269,16 @@ class _ProviderStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final foreground = enabled ? colors.primary : colors.onSurfaceVariant;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: foreground.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        AppText.current(enabled ? '已启用' : '已停用'),
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: foreground,
-          fontWeight: FontWeight.w700,
-        ),
+    return Semantics(
+      label: AppText.current(enabled ? '已启用' : '已停用'),
+      child: CircleAvatar(
+        radius: 3,
+        backgroundColor: enabled
+            ? context.appThemeTokens.success
+            : context.appThemeTokens.textMuted,
       ),
     );
   }
-}
-
-String agentProviderTypeLabel(AgentProviderType type) {
-  return AppText.current(switch (type) {
-    AgentProviderType.codex => 'Codex 官方',
-    AgentProviderType.openAiCompatible => 'OpenAI 兼容 API',
-    AgentProviderType.claudeCode => 'Claude Code',
-    AgentProviderType.piAgent => 'PI Agent',
-    AgentProviderType.deepSeekHarness => 'DeepSeek Harness',
-    AgentProviderType.antigravity => 'Antigravity CLI',
-    AgentProviderType.devecoCode => 'DevEco Code',
-  });
 }
 
 IconData agentProviderTypeIcon(AgentProviderType type) {

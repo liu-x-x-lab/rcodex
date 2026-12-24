@@ -530,8 +530,8 @@ export class CodexProviderConfigService {
     const catalog = buildModelCatalog(
       await this.loadBundledModelCatalog(),
       configuredModels,
-      // 自定义兼容 Provider 使用标准 Responses，确保压缩请求的空工具集不会被解释为沿用旧工具。
-      { useResponsesLite: false },
+      // 自定义兼容 Provider 使用标准 Responses 且仅发送标准 function 工具，避免第三方端点拒收 custom / tool_search。
+      { useResponsesLite: false, functionToolsOnly: true },
     );
     const metadataBySlug = new Map(
       catalog.models.map((model) => [model.slug.toLowerCase(), model]),

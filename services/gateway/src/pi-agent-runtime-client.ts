@@ -1,3 +1,4 @@
+import type { RuntimeInstance } from "./agent-resource-monitor.js";
 import { preparePiInputContext, piImageIdentity, PiInputError, type PiInputContext, type PiImageContent } from './pi-agent-input-context.js';
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -151,11 +152,16 @@ export class PiAgentRuntimeClient {
   private readonly eventEmitter = new EventEmitter();
   private readonly activeSessions = new Map<
     string,
-    { abortController: AbortController; providerSessionId: string; abort?: () => Promise<void>;
+    { startedAt: number; abortController: AbortController; providerSessionId: string; abort?: () => Promise<void>;
       normalizeImage?: PiInputContext['normalizeImage'];
       model?: unknown; workspacePath?: string;
       queue?: PiAgentInputQueue; sendInput?: (text: string, mode: PiInputMode, images: PiImageContent[]) => Promise<"queued" | "handled"> }
   >();
+  resourceInstances(): RuntimeInstance[] {
+    return [...this.activeSessions].map(([sessionId, owner]) => ({ sessionId, owner, pid: null, busy: true, startedAt: owner.startedAt,
+      instanceId: "pi:" + sessionId, provider: "pi-agent", kind: "in_process" }));
+  }
+
   private readonly branchLocks = new Set<string>();
   private readonly permissions: PiAgentPermissions;
   private readonly storage: PiAgentSessionStorage;
@@ -254,6 +260,7 @@ export class PiAgentRuntimeClient {
     const abortController = new AbortController();
 
     this.activeSessions.set(input.sessionId, {
+      startedAt: Date.now(),
       abortController,
       providerSessionId,
     });

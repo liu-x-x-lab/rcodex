@@ -66,7 +66,10 @@ reader.on("line", (line) => {
   const { id, method, params, result } = JSON.parse(line);
   switch (method) {
     case "initialize":
-      assert.deepEqual(params.clientCapabilities, { session: {} });
+      // 通用 Profile 和 DevEco 共用夹具，分别严格核对各自声明的握手能力。
+      assert.deepEqual(params.clientCapabilities, process.argv.includes("--skip-agreement")
+        ? { session: {}, elicitation: { form: {} } }
+        : { session: {} });
       assert.equal(process.env.GATEWAY_TOKEN, undefined);
       reply(id, {
         protocolVersion: mode === "wrong-version" ? 99 : 1,

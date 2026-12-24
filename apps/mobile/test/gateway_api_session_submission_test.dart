@@ -315,6 +315,60 @@ void main() {
     );
   });
 
+  test('日常助手会话透传用户选中的非 Codex provider（如 antigravity）', () async {
+    late Map<String, dynamic> requestBody;
+    final server = await _startServer((request) async {
+      expect(request.method, 'POST');
+      expect(request.uri.path, '/sessions');
+      requestBody = jsonDecode(await utf8.decoder.bind(request).join())
+          as Map<String, dynamic>;
+      await _writeJson(request, HttpStatus.created, {
+        'session': {
+          'id': 'assistant-agy-session',
+          'title': 'Gemini 4 日常对话',
+          'provider': 'antigravity',
+          'providerConfigId': 'provider-antigravity',
+          'model': 'gemini-2.5-pro',
+          'sessionType': 'assistant',
+          'workspacePath': '',
+          'permissionMode': 'auto',
+          'status': 'running',
+        },
+      });
+    });
+    addTearDown(() => server.close(force: true));
+    final api = GatewayApi(requestTimeout: const Duration(seconds: 1));
+    final config = AuthConfig(
+      baseUrl: _baseUrl(server),
+      username: 'tester',
+      token: 'token',
+      connectionMode: GatewayConnectionMode.primaryOnly,
+    );
+
+    final session = await api.createSession(
+      config,
+      sessionType: SessionType.assistant,
+      workspacePath: '/data/private-project',
+      prompt: '帮我整理今天的待办',
+      provider: 'antigravity',
+      providerConfigId: 'provider-antigravity',
+      model: 'gemini-2.5-pro',
+      permissionMode: 'full',
+    );
+
+    expect(session.isAssistant, isTrue);
+    expect(session.provider, 'antigravity');
+    expect(requestBody, containsPair('sessionType', 'assistant'));
+    expect(requestBody, containsPair('provider', 'antigravity'));
+    expect(
+      requestBody,
+      containsPair('providerConfigId', 'provider-antigravity'),
+    );
+    expect(requestBody, containsPair('model', 'gemini-2.5-pro'));
+    expect(requestBody, isNot(contains('workspacePath')));
+    expect(requestBody, isNot(contains('permissionMode')));
+  });
+
   test('协议能力探测失败或字段缺失时按不支持处理', () async {
     var requestCount = 0;
     final server = await _startServer((request) async {

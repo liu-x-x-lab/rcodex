@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
+import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { DirectoryEntry } from "./directory-entry.js";
+import type { SessionDownloadFile } from "./session-file-access.js";
 import { isPathWithinAllowedRoots, normalizeWorkspacePath } from "./workspace-path.js";
 
 export interface WorkspaceFileDocument {
@@ -50,9 +53,11 @@ export interface WorkspaceFileReferenceValidationInput {
   maxTotalBytes?: number;
 }
 
-export const MAX_WORKSPACE_FILE_REFERENCES_PER_TURN = 5;
-const MAX_WORKSPACE_REFERENCE_FILE_BYTES = 1_048_576;
-const MAX_WORKSPACE_REFERENCE_TOTAL_BYTES = 2 * 1_048_576;
+export const UPLOAD_TEMP_PREFIX = ".rcodex-upload-";
+export const MAX_WORKSPACE_FILE_REFERENCES_PER_TURN = 10;
+export const MAX_WORKSPACE_DOWNLOAD_BYTES = 100 * 1_048_576;
+const MAX_WORKSPACE_REFERENCE_FILE_BYTES = 2 * 1_048_576;
+const MAX_WORKSPACE_REFERENCE_TOTAL_BYTES = 6 * 1_048_576;
 const MAX_WORKSPACE_FILE_SEARCH_RESULTS = 50;
 const SKIPPED_SEARCH_DIRECTORIES = new Set([
   ".git",
@@ -83,7 +88,7 @@ export function normalizeWorkspaceRelativePath(
   if (path.posix.isAbsolute(normalized)) {
     throw new Error("invalid_document_path");
   }
-  if (normalized.split("/").includes("..")) {
+  if (normalized.split("/").some(part => part === ".." || part.startsWith(UPLOAD_TEMP_PREFIX))) {
     throw new Error("invalid_document_path");
   }
 
@@ -112,6 +117,51 @@ function extractDocumentTitle(relativePath: string, markdown: string): string {
   return baseName || relativePath;
 }
 
+/**
+ * 逐级校验相对路径并阻断任意中间目录或目标文件符号链接及 realpath 越界。
+ */
+async function resolveContainedRegularFile(
+  workspacePath: string,
+  relativePath: string,
+): Promise<{ absolutePath: string; stats: Stats }> {
+  const absolutePath = normalizeWorkspacePath(path.resolve(workspacePath, relativePath));
+  if (!isPathWithinAllowedRoots(absolutePath, [workspacePath])) {
+    throw new Error("document_path_escape");
+  }
+
+  let currentPath = workspacePath;
+  for (const segment of relativePath.split("/").filter(Boolean)) {
+    currentPath = path.join(currentPath, segment);
+    const segStats = await fs.lstat(currentPath).catch(() => undefined);
+    if (!segStats) {
+      throw new Error("document_not_found");
+    }
+    if (segStats.isSymbolicLink()) {
+      throw new Error("document_path_escape");
+    }
+  }
+
+  const stats = await fs.lstat(absolutePath).catch(() => undefined);
+  if (!stats?.isFile() || stats.isSymbolicLink()) {
+    throw new Error("document_not_found");
+  }
+
+  const [realWorkspace, realTarget] = await Promise.all([
+    fs.realpath(workspacePath).catch(() => undefined),
+    fs.realpath(absolutePath).catch(() => undefined),
+  ]);
+  if (!realWorkspace || !realTarget) {
+    throw new Error("document_not_found");
+  }
+  const normalizedRealWorkspace = normalizeWorkspacePath(realWorkspace);
+  const normalizedRealTarget = normalizeWorkspacePath(realTarget);
+  if (!isPathWithinAllowedRoots(normalizedRealTarget, [normalizedRealWorkspace])) {
+    throw new Error("document_path_escape");
+  }
+
+  return { absolutePath, stats };
+}
+
 export async function readWorkspaceFile(
   input: ReadWorkspaceFileInput,
 ): Promise<WorkspaceFileDocument> {
@@ -122,15 +172,7 @@ export async function readWorkspaceFile(
 
   // 文件浏览只接受相对路径，避免客户端通过绝对路径或 .. 离开当前会话工作区。
   const relativePath = normalizeWorkspaceRelativePath(input.relativePath);
-  const absolutePath = normalizeWorkspacePath(path.resolve(workspacePath, relativePath));
-  if (!isPathWithinAllowedRoots(absolutePath, [workspacePath])) {
-    throw new Error("document_path_escape");
-  }
-
-  const stats = await fs.lstat(absolutePath).catch(() => undefined);
-  if (!stats?.isFile() || stats.isSymbolicLink()) {
-    throw new Error("document_not_found");
-  }
+  const { absolutePath, stats } = await resolveContainedRegularFile(workspacePath, relativePath);
 
   const maxBytes = input.maxBytes ?? 1_048_576;
   if (stats.size > maxBytes) {
@@ -142,6 +184,36 @@ export async function readWorkspaceFile(
     title: extractDocumentTitle(relativePath, markdown),
     markdown,
     sourceUrl: `workspace://${relativePath}`,
+  };
+}
+
+/**
+ * 解析并校验工作区下载文件，禁止路径穿越、中间目录/目标符号链接及超过 100 MB 的超大产物。
+ */
+export async function resolveWorkspaceDownloadFile(
+  input: Omit<ReadWorkspaceFileInput, "maxBytes">,
+): Promise<SessionDownloadFile> {
+  const workspacePath = normalizeWorkspacePath(input.workspacePath);
+  if (!isPathWithinAllowedRoots(workspacePath, input.allowedFilesystemRoots)) {
+    throw new Error("workspace_not_allowed");
+  }
+
+  const relativePath = normalizeWorkspaceRelativePath(input.relativePath);
+  const { absolutePath, stats } = await resolveContainedRegularFile(workspacePath, relativePath);
+
+  if (stats.size > MAX_WORKSPACE_DOWNLOAD_BYTES) {
+    throw new Error("document_too_large");
+  }
+
+  const fingerprint = `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
+  const etag = `"${createHash("sha256").update(fingerprint).digest("hex")}"`;
+  return {
+    absolutePath,
+    relativePath,
+    displayName: path.basename(relativePath) || relativePath,
+    size: stats.size,
+    modifiedAt: stats.mtime.toISOString(),
+    etag,
   };
 }
 
@@ -168,6 +240,7 @@ export async function listWorkspaceDirectory(
   const entries = await fs.readdir(absolutePath, { withFileTypes: true });
   const visibleEntries: Array<DirectoryEntry | null> = await Promise.all(
     entries
+      .filter(entry => !entry.name.startsWith(UPLOAD_TEMP_PREFIX))
       .sort((a, b) => {
         if (a.isDirectory() !== b.isDirectory()) {
           return a.isDirectory() ? -1 : 1;
@@ -245,7 +318,7 @@ export async function searchWorkspaceFiles(
         return;
       }
 
-      if (SKIPPED_SEARCH_DIRECTORIES.has(entry.name)) {
+      if (entry.name.startsWith(UPLOAD_TEMP_PREFIX) || SKIPPED_SEARCH_DIRECTORIES.has(entry.name)) {
         continue;
       }
 

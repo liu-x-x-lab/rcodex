@@ -1,0 +1,18 @@
+[Unit]
+Description=rCodex Chrome loopback VNC server (127.0.0.1:5900, clipboard disabled)
+After=rcodex-xvfb.service rcodex-openbox.service
+Requires=rcodex-xvfb.service
+
+[Service]
+User=browser
+Group=browser
+Environment=DISPLAY=:99
+Environment=HOME=/home/browser
+# 仅监听回环地址并禁用双向剪贴板同步，经宿主机受限 SSH 转发由 Gateway 做 RFB 门控。
+ExecStart=/usr/bin/x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -noxdamage -wait 10 -defer 10 -ncache 0 -noclipboard -nosel
+Restart=always
+RestartSec=1
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

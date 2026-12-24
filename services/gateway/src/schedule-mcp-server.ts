@@ -39,8 +39,8 @@ const scheduleInputSchema = {
     },
     executionMode: {
       type: "string" as const,
-      enum: ["assistant", "development", "heartbeat"],
-      description: "日常助手、研发会话或续跑原会话。",
+      enum: ["assistant", "development", "heartbeat", "taskbot", "botgroup"],
+      description: "日常助手、研发会话、续跑原会话、小助手定时任务或协作群定时任务。",
     },
     trigger: {
       type: "object" as const,
@@ -98,6 +98,22 @@ const scheduleInputSchema = {
       type: "string" as const,
       maxLength: 200,
       description: "heartbeat 必填的目标会话 ID。",
+    },
+    targetBotId: {
+      type: "string" as const,
+      maxLength: 120,
+      description: "taskbot 必填的目标小助手 ID（从 list_schedule_options 取得）。",
+    },
+    targetGroupId: {
+      type: "string" as const,
+      maxLength: 120,
+      description: "botgroup 必填的目标协作群 ID（从 list_schedule_options 取得）。",
+    },
+    targetMentions: {
+      type: "array" as const,
+      maxItems: 10,
+      items: { type: "string" as const, minLength: 1, maxLength: 120 },
+      description: "botgroup 可选的指定 @ 成员小助手 ID 列表。",
     },
     skillName: {
       type: "string" as const,
@@ -263,8 +279,10 @@ export const SCHEDULE_MCP_TOOLS: Tool[] = [
         },
         executionMode: {
           type: "string",
-          enum: ["assistant", "development", "heartbeat"],
+          enum: ["assistant", "development", "heartbeat", "taskbot", "botgroup"],
         },
+        targetBotId: { type: "string", maxLength: 120 },
+        targetGroupId: { type: "string", maxLength: 120 },
         search: { type: "string", maxLength: 120 },
         offset: { type: "integer", minimum: 0 },
         limit: { type: "integer", minimum: 1, maximum: 100 },

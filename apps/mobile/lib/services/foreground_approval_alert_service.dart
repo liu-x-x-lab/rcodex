@@ -1,11 +1,9 @@
 import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../models/approval_request.dart';
 
 class ForegroundApprovalAlertService {
-  ForegroundApprovalAlertService._();
-
-  static final ForegroundApprovalAlertService instance =
-      ForegroundApprovalAlertService._();
+  ForegroundApprovalAlertService();
 
   final Set<String> _alertedApprovalIds = <String>{};
   final Map<String, String> _approvalSessionIds = <String, String>{};
@@ -30,6 +28,9 @@ class ForegroundApprovalAlertService {
       _approvalSessionIds[approvalId] = normalizedSessionId;
     }
   }
+
+  bool hasAlert(String sessionId, String approvalId) =>
+      _approvalSessionIds[approvalId] == sessionId;
 
   void clearAlert(String approvalId) {
     if (approvalId.trim().isEmpty) {
@@ -74,6 +75,6 @@ class ForegroundApprovalAlertService {
         ? AppText.current('当前会话')
         : sessionTitle.trim();
     final summary = approval.summary.trim();
-    return AppText.foregroundApprovalAlert(normalizedTitle, summary);
+    return SessionText.foregroundApprovalAlert(normalizedTitle, summary);
   }
 }

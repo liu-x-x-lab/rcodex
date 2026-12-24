@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- rCodex cobalt_light (Cobalt Paper) · r-Branch SSOT 64x64 scaled 1.05x inside 66dp safe zone -->
+    <group
+        android:translateX="20.4"
+        android:translateY="20.4"
+        android:scaleX="1.05"
+        android:scaleY="1.05">
+        <path
+            android:fillColor="#111827"
+            android:pathData="M 15.9 49 V 28 A 16.1 16.1 0 0 1 32 11.9 H 44 A 4.1 4.1 0 0 1 44 20.1 H 32 A 7.9 7.9 0 0 0 24.1 28 V 49 A 4.1 4.1 0 0 1 15.9 49 Z" />
+        <path
+            android:fillColor="#2563EB"
+            android:pathData="M 47.2 40 A 7.2 7.2 0 1 0 32.8 40 A 7.2 7.2 0 1 0 47.2 40 Z" />
+    </group>
+</vector>

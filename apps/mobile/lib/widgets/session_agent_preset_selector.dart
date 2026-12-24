@@ -6,8 +6,8 @@ import '../l10n/app_text.dart';
 import '../models/agent_preset_catalog.dart';
 import '../theme/app_settings_style.dart';
 import '../theme/app_theme_tokens.dart';
-import 'app_modal_bottom_sheet.dart';
-import 'app_sheet_content.dart';
+import 'app_anchored_menu.dart';
+import 'app_anchored_menu_items.dart';
 
 class SessionAgentPresetSelector extends StatefulWidget {
   const SessionAgentPresetSelector({
@@ -60,6 +60,7 @@ class _SessionAgentPresetSelectorState
   void didUpdateWidget(covariant SessionAgentPresetSelector oldWidget) {
     super.didUpdateWidget(oldWidget);
     final sourceChanged =
+        oldWidget.supported != widget.supported ||
         oldWidget.provider != widget.provider ||
         oldWidget.providerConfigId != widget.providerConfigId;
     if (sourceChanged) {
@@ -170,39 +171,39 @@ class _SessionAgentPresetSelectorState
     if (!widget.enabled || _presets.isEmpty) {
       return;
     }
-    final selected = await showAppModalBottomSheet<AgentPresetOptionModel>(
+    final generation = _loadGeneration;
+    final previous = _selectedPreset;
+    final selected = await showAppAnchoredMenu<AgentPresetOptionModel>(
       context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-          children: [
-            AppSheetHeader(
-              title: context.tr('选择 Agent 模式'),
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+      menuKey: const ValueKey('agent-preset-menu'),
+      semanticLabel: context.tr('选择 Agent 模式'),
+      preferAbove: true,
+      horizontalAlignment: AppAnchoredMenuHorizontalAlignment.start,
+      minWidth: 220,
+      maxWidth: 300,
+      builder: (_) => AppAnchoredMenuList(
+        children: [
+          for (final preset in _presets)
+            AppAnchoredMenuItem(
+              key: ValueKey('session-agent-preset-option-${preset.id}'),
+              value: preset,
+              icon: const Icon(Icons.psychology_alt_outlined),
+              title: preset.name,
+              subtitle: preset.broken ?? preset.description,
+              enabled: preset.available,
+              selected: preset.id == _selectedPreset,
             ),
-            for (final preset in _presets)
-              AppSheetOption(
-                key: ValueKey('session-agent-preset-option-${preset.id}'),
-                enabled: preset.available,
-                leading: const Icon(Icons.psychology_alt_outlined),
-                title: Text(preset.name),
-                subtitle: Text(
-                  preset.broken ??
-                      preset.description ??
-                      AppText.current('Harness 原生 Agent 模式'),
-                ),
-                selected: preset.id == _selectedPreset,
-                onTap: preset.available
-                    ? () => Navigator.of(context).pop(preset)
-                    : null,
-              ),
-          ],
-        ),
+        ],
       ),
     );
-    if (selected == null || !mounted || selected.id == _selectedPreset) {
+    if (!mounted ||
+        generation != _loadGeneration ||
+        previous != _selectedPreset ||
+        !widget.enabled ||
+        !_supported ||
+        selected == null ||
+        !selected.available ||
+        selected.id == previous) {
       return;
     }
     setState(() => _selectedPreset = selected.id);
@@ -280,7 +281,7 @@ class _PresetSelectorShell extends StatelessWidget {
     final tokens = context.appThemeTokens;
     return Container(
       width: double.infinity,
-      constraints: BoxConstraints(minHeight: compact ? 42 : 48),
+      constraints: BoxConstraints(minHeight: compact ? 44 : 48),
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 10 : 12,
         vertical: compact ? 7 : 9,

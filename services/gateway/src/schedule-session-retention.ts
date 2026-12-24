@@ -75,8 +75,10 @@ export class ScheduleSessionRetention {
     const runById = new Map(runs.map((run) => [run.id, run]));
     const scannedSessions = this.sessions.listSessions().slice(-MAX_RETENTION_SCAN);
     const eligible = scannedSessions.filter((session) => {
+      // 兼容存量仅写 hiddenAt 的定时任务会话与新引入 internalOrigin: "schedule" 的定时任务会话。
+      const isIsolatedScheduleSession = Boolean(session.hiddenAt) || session.internalOrigin === "schedule";
       if (
-        !session.hiddenAt
+        !isIsolatedScheduleSession
         || !session.scheduleId
         || !session.scheduleRunId
         || !TERMINAL_SESSION_STATUSES.has(session.status)

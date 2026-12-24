@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ApprovalStore } from "./approval-store.js";
 import type { ApprovalDecision, ApprovalRequest } from "./approval.js";
+import { AcpSessionLifecycle } from "./acp/acp-session-lifecycle.js";
+import { ANTIGRAVITY_ACP_PROFILE } from "./acp/profiles/antigravity-profile.js";
 import type { AntigravityRuntimeClient, AntigravityRuntimeEvent } from "./antigravity-runtime-client.js";
-import { AntigravitySessionLifecycle } from "./antigravity-session-lifecycle.js";
 import type { RemoteSession } from "./session.js";
 import { SessionStore } from "./session-store.js";
 
@@ -71,7 +72,7 @@ test("Antigravity 仅返回 allow_once 时也开放以后允许，并由 Gateway
 
   const emittedApprovals: ApprovalRequest[] = [];
   const emittedResolved: Array<{ approval: ApprovalRequest; decision: ApprovalDecision }> = [];
-  const lifecycle = new AntigravitySessionLifecycle(
+  const lifecycle = new AcpSessionLifecycle(ANTIGRAVITY_ACP_PROFILE, 
     fake.runtime,
     sessions,
     approvals,
@@ -165,7 +166,7 @@ test("Antigravity 拒绝类安全请求不开放 always，且原生支持 allow_
   const session = seedSession(sessions, workspacePath);
 
   const emittedApprovals: ApprovalRequest[] = [];
-  const lifecycle = new AntigravitySessionLifecycle(
+  const lifecycle = new AcpSessionLifecycle(ANTIGRAVITY_ACP_PROFILE, 
     fake.runtime,
     sessions,
     approvals,

@@ -28,10 +28,7 @@ void main() {
       expect(banner.top, closeTo(bar.bottom + 10, 0.01));
       final viewport = tester.getRect(find.byType(SessionConversationViewport));
       expect(viewport.top, closeTo(banner.bottom + 4, 0.01));
-      expect(
-        _messagePadding(tester),
-        const EdgeInsets.fromLTRB(20, 12, 20, 24),
-      );
+      expect(_messagePadding(tester), _expectedPadding(tester));
       expect(tester.takeException(), isNull);
     });
   }
@@ -45,7 +42,7 @@ void main() {
   });
 
   for (final theme in [
-    ('Paseo 浅色', AppThemeFactory.paseoLight()),
+    ('暖纸浅色', AppThemeFactory.warmPaper()),
     ('专业浅色', AppThemeFactory.professionalLight()),
     ('开发者深色', AppThemeFactory.developerDark()),
   ]) {
@@ -89,7 +86,7 @@ void main() {
         tester,
         theme: dark
             ? AppThemeFactory.developerDark()
-            : AppThemeFactory.paseoLight(),
+            : AppThemeFactory.warmPaper(),
         textScale: 2,
         errorMessage: message,
         onRetry: () => retried++,
@@ -113,7 +110,7 @@ void main() {
     await _pumpPage(tester, showAppBar: false);
     expect(find.byType(AppBar), findsNothing);
     expect(tester.getTopLeft(find.byType(CompactSessionErrorBanner)).dy, 10);
-    expect(_messagePadding(tester), const EdgeInsets.fromLTRB(20, 12, 20, 24));
+    expect(_messagePadding(tester), _expectedPadding(tester));
   });
 
   testWidgets('没有错误时消息仍能延伸到透明导航后方', (tester) async {
@@ -133,7 +130,7 @@ void main() {
       tester.getTopLeft(find.byType(SessionConnectionErrorView)).dy,
       tester.getBottomLeft(find.byType(AppBar)).dy,
     );
-    await tester.tap(find.text('重新连接'));
+    await tester.tap(find.text('重试'));
     expect(retried, 1);
   });
 
@@ -172,7 +169,7 @@ void main() {
     late StateSetter rebuild;
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppThemeFactory.paseoLight(),
+        theme: AppThemeFactory.warmPaper(),
         home: StatefulBuilder(
           builder: (context, setState) {
             rebuild = setState;
@@ -270,7 +267,7 @@ Future<void> _pumpPage(
   addTearDown(position.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      theme: theme ?? AppThemeFactory.paseoLight(),
+      theme: theme ?? AppThemeFactory.warmPaper(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(
           context,
@@ -289,6 +286,19 @@ Future<void> _pumpPage(
     ),
   );
   await tester.pump();
+}
+
+EdgeInsets _expectedPadding(WidgetTester tester) {
+  // 浮动输入栏实际高度随内容变化，消息末尾应在其上方保留 12dp。
+  final viewport = tester.widget<SessionConversationViewport>(
+    find.byType(SessionConversationViewport),
+  );
+  return EdgeInsets.fromLTRB(
+    20,
+    12,
+    20,
+    viewport.bottomDockHeightListenable!.value + 12,
+  );
 }
 
 EdgeInsets _messagePadding(WidgetTester tester) {

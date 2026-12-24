@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../di/app_scope.dart';
 import '../l10n/app_text.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_theme_tokens.dart';
@@ -381,8 +382,8 @@ class _LeadingWidthClipper extends CustomClipper<Rect> {
   }
 }
 
-bool _isFlutterTestBinding() {
-  final name = WidgetsBinding.instance.runtimeType.toString();
+bool _isFlutterTestBinding(BuildContext context) {
+  final name = AppScope.read(context).binding.runtimeType.toString();
   return name.contains('TestWidgetsFlutterBinding') ||
       name.contains('AutomatedTestWidgetsFlutterBinding');
 }
@@ -406,7 +407,7 @@ class _StarParticleFlowState extends State<_StarParticleFlow>
   void _syncAnimation() {
     _controller.duration = Duration(milliseconds: widget.fast ? 1400 : 3800);
     // 真机环境常驻从左往右循环飘动；WidgetTest 下仅在 Fast 模式启动循环 Ticker，避免非 Fast 用例的 pumpAndSettle 超时。
-    final shouldRepeat = widget.fast || !_isFlutterTestBinding();
+    final shouldRepeat = widget.fast || !_isFlutterTestBinding(context);
     if (shouldRepeat) {
       if (!_controller.isAnimating) {
         _controller.repeat();

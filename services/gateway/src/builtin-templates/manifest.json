@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "roles": [
+    "pm.json",
+    "architect.json",
+    "ux.json",
+    "ui.json",
+    "brand.json",
+    "frontend.json",
+    "backend.json",
+    "qa.json",
+    "ops.json",
+    "growth.json",
+    "writer.json"
+  ],
+  "blueprints": [
+    "fullstack-dev.json",
+    "product-design.json",
+    "content-growth.json"
+  ]
+}

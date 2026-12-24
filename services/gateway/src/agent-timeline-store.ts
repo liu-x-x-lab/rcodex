@@ -257,6 +257,71 @@ export class AgentTimelineStore {
     return this.readWindow(state, segmentIds, beforeSequence, limit, false);
   }
 
+  /** 按增量序号读取 lastSequence > afterSequence 的变更项；超限或超字节预算时标记 hasMore=true 供端侧回落快照。 */
+  after(sessionId: string, afterSequence: number, limit: number): { items: TimelineItem[]; hasMore: boolean } {
+    const state = this.session(sessionId);
+    if (state.manifest.sequence <= afterSequence) {
+      return { items: [], hasMore: false };
+    }
+    const max = Math.min(200, Math.max(0, Math.trunc(limit) || 0));
+    if (!max) return { items: [], hasMore: false };
+
+    const descriptorById = new Map(state.manifest.segments.map((segment) => [segment.id, segment]));
+    const candidateIds = new Set<string>();
+    for (const id of this.allSegmentIds(state).reverse()) {
+      const descriptor = descriptorById.get(id);
+      if (descriptor && descriptor.lastSequence <= afterSequence && id !== state.manifest.activeSegmentId) {
+        continue;
+      }
+      const index = this.getIndex(state, id);
+      for (const entry of index.items) {
+        if (entry.lastSequence > afterSequence) {
+          candidateIds.add(entry.itemId);
+        }
+      }
+    }
+    for (const queued of state.pending) {
+      if (queued.record.sequence <= afterSequence) continue;
+      const itemId = queued.record.type === "snapshot"
+        ? queued.record.item.itemId
+        : queued.record.itemId;
+      candidateIds.add(itemId);
+    }
+    for (const entry of this.cache.values()) {
+      if (entry.sessionId === state.sessionId && entry.item.lastSequence > afterSequence) {
+        candidateIds.add(entry.item.itemId);
+      }
+    }
+    if (candidateIds.size === 0) {
+      this.evict();
+      return { items: [], hasMore: false };
+    }
+
+    const resolved = this.resolveLatestItems(state, [...candidateIds]);
+    const ordered = [...resolved.values()]
+      .filter((item) => item.lastSequence > afterSequence)
+      .sort((left, right) => left.firstSequence - right.firstSequence || left.itemId.localeCompare(right.itemId));
+
+    const result: TimelineItem[] = [];
+    let bytes = 0;
+    let hasMore = false;
+    for (const item of ordered) {
+      if (result.length >= max) {
+        hasMore = true;
+        break;
+      }
+      const size = Buffer.byteLength(JSON.stringify(item), "utf8");
+      if (result.length > 0 && bytes + size > MAX_RESPONSE_BYTES) {
+        hasMore = true;
+        break;
+      }
+      result.push(structuredClone(item));
+      bytes += size;
+    }
+    this.evict();
+    return { items: result, hasMore };
+  }
+
   get(sessionId: string, firstSequence: number, itemId: string): TimelineItem | undefined {
     const found = this.locateLatestItem(this.session(sessionId), itemId);
     const result = found?.item.firstSequence === firstSequence ? structuredClone(found.item) : undefined;

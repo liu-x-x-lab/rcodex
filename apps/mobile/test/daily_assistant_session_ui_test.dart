@@ -9,21 +9,31 @@ import 'package:remote_vibecoding_mobile/models/session_summary.dart';
 import 'package:remote_vibecoding_mobile/models/session_type.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_detail/session_action_sheet.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_detail/session_add_sheet.dart';
-import 'package:remote_vibecoding_mobile/widgets/session_detail/session_loading_view.dart';
+import 'package:remote_vibecoding_mobile/widgets/chat_message_region.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_detail/session_overview_sheet.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_list_section_header.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_overview_widgets.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_type_selector.dart';
 import 'package:remote_vibecoding_mobile/widgets/running_mascot_indicator.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_drawer_action_bar.dart';
+import 'session_screen_sources.dart';
 
 void main() {
-  test('会话侧栏状态概览不重复运行中和空闲说明', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
+  final controls = File(
+    'lib/features/session_detail/ui/session_detail_fork_sheet.dart',
+  ).readAsStringSync();
+  final actions = File(
+    'lib/features/session_detail/ui/session_detail_action_sheets.dart',
+  ).readAsStringSync();
+  test('首页侧栏彻底移除状态概览卡与拟人状态文案，中继诊断并入顶栏状态入口', () {
+    final source = sessionsSourceCode();
 
-    expect(source, contains('String? _homeMascotDescription'));
-    expect(source, isNot(contains("return AppText.current('任务正在执行。');")));
-    expect(source, isNot(contains("return AppText.current('可以开始新任务。');")));
+    expect(source, isNot(contains('_buildActiveOverview(')));
+    expect(source, isNot(contains('_homeMascotState')));
+    expect(source, isNot(contains('_homeMascotTitle')));
+    expect(source, isNot(contains('_homeMascotDescription')));
+    expect(source, isNot(contains('空闲中，可以开始新任务')));
+    expect(source, contains('GatewayConnectionPathKind.relay'));
   });
 
   testWidgets('新建会话类型可以切换且不支持助手时禁用入口', (tester) async {
@@ -66,22 +76,22 @@ void main() {
     expect(selected, SessionType.assistant);
   });
 
-  testWidgets('日常助手添加面板只展示图片上传', (tester) async {
+  testWidgets('日常助手添加面板允许文件和图片，隐藏工作区引用', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
           body: SessionAddSheet(
             canAttach: true,
             showWorkspaceReference: false,
-            imageOnly: true,
           ),
         ),
       ),
     );
 
     expect(find.text('文件引用'), findsNothing);
-    expect(find.text('图片上传'), findsOneWidget);
-    expect(find.text('选择手机图片'), findsOneWidget);
+    expect(find.text('相册'), findsOneWidget);
+    expect(find.text('拍照'), findsOneWidget);
+    expect(find.text('文件'), findsOneWidget);
   });
 
   testWidgets('日常助手更多操作隐藏记忆设置和文件改动', (tester) async {
@@ -106,10 +116,12 @@ void main() {
 
   testWidgets('日常助手加载页不显示工作区', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(home: SessionLoadingView(session: _assistantSession)),
+      const MaterialApp(home: ChatMessageRegion(topPadding: 8)),
     );
 
-    expect(find.text('Assistant session'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 201));
+    expect(find.byType(ChatSkeleton), findsOneWidget);
+    expect(find.text('Assistant session'), findsNothing);
     expect(find.textContaining('Workspace:'), findsNothing);
   });
 
@@ -303,81 +315,95 @@ void main() {
   });
 
   test('页面集成按助手类型关闭研发入口并保留会话类型请求', () {
-    final sessionsSource = File(
-      'lib/screens/sessions_screen.dart',
+    final sessionsSource = sessionsSourceCode();
+    final creation = File(
+      'lib/features/sessions/state/session_creation_controller.dart',
     ).readAsStringSync();
-    final detailSource = File(
-      'lib/screens/session_detail_screen.dart',
+    final settings = File(
+      'lib/features/sessions/state/session_creation_settings.dart',
     ).readAsStringSync();
+    final composer = File(
+      'lib/features/sessions/ui/session_inline_composer.dart',
+    ).readAsStringSync();
+    final detailSource = sessionDetailSourceCode();
 
-    expect(sessionsSource, contains('sessionType: _selectedSessionType'));
+    expect(creation, contains('sessionType: selectedSessionType'));
     expect(sessionsSource, contains('SessionProviderSelector('));
     expect(sessionsSource, contains('SessionAgentPresetSelector('));
-    expect(sessionsSource, contains('SessionCreationRuntimeSelector('));
+    expect(composer, contains('SessionCreationRuntimeSelector('));
+    expect(creation, contains('providerConfigId: selectedProviderConfigId'));
+    expect(creation, contains('agentPreset: creatingAssistantSession'));
     expect(
-      sessionsSource,
-      contains('providerConfigId: _selectedProviderConfigId'),
-    );
-    expect(sessionsSource, contains('agentPreset: _creatingAssistantSession'));
-    expect(
-      sessionsSource,
-      contains('_selectedProviderCapabilities = selection.capabilities'),
+      settings,
+      contains('selectedProviderCapabilities = selection.capabilities'),
     );
     expect(
       sessionsSource,
-      contains('sessionType: _selectedSessionType.wireValue'),
+      contains('sessionType: _shell.creation.selectedSessionType.wireValue'),
     );
-    expect(sessionsSource, contains('buildSessionListSections(groups)'));
+    final tab = File(
+      'lib/features/sessions/ui/session_drawer_sessions_tab.dart',
+    ).readAsStringSync();
+    final list = File(
+      'lib/features/sessions/ui/session_drawer_list_widgets.dart',
+    ).readAsStringSync();
+    expect(tab, contains('buildSessionListSections(groups)'));
     expect(
-      sessionsSource,
+      list,
+      matches(RegExp(r'WorkspacePathText\(\s*path: group.workspacePath')),
+    );
+    expect(
+      tab,
+      matches(
+        RegExp(r'_buildVisibleSessionItemBuilders\(\s*context,\s*sections,'),
+      ),
+    );
+    expect(tab, contains('LazySessionSliverList('));
+    expect(tab, contains('HiddenSessionTypeHeader'));
+    expect(
+      detailSource,
+      contains('runtime.providerCapabilities.actions.canSteer'),
+    );
+    expect(
+      controls,
       contains(
-        'WorkspacePathText(\n                                path: group.workspacePath',
+        '_runtime.providerCapabilities.runtimeConfig.permissionModes.isEmpty',
       ),
     );
     expect(
-      sessionsSource,
-      contains('_buildVisibleSessionItemBuilders(sections)'),
+      controls,
+      contains('_runtime.providerCapabilities.features.contextUsage'),
     );
-    expect(sessionsSource, contains('LazySessionSliverList('));
-    expect(sessionsSource, contains('_HiddenSessionTypeHeader'));
-    expect(detailSource, contains('_providerCapabilities.actions.canSteer'));
-    expect(
-      detailSource,
-      contains('_providerCapabilities.runtimeConfig.permissionModes.isEmpty'),
-    );
-    expect(
-      detailSource,
-      contains('_providerCapabilities.features.contextUsage'),
-    );
-    expect(
-      detailSource,
-      contains('showWorkspaceReference: !_session.isAssistant'),
-    );
+    expect(actions, contains('showWorkspaceReference: !session.isAssistant'));
     expect(detailSource, contains('showPlanPanel ='));
-    expect(detailSource, contains('!_session.isAssistant'));
+    expect(detailSource, contains('!_detail.currentSession.isAssistant'));
   });
 
-  test('会话 Drawer 隐藏状态数量栏并保持摘要与会话顺序', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
+  test('会话 Drawer 紧凑化：移除中部状态概览，Token 摘要紧接会话列表', () {
+    final source = sessionsSourceCode();
     final drawerStart = source.indexOf('Widget _buildSessionDrawer(');
     final drawerEnd = source.indexOf(
       'Widget _buildDrawerHeader(',
       drawerStart + 1,
     );
-    final drawerSource = source.substring(drawerStart, drawerEnd);
+    final drawerSource =
+        source.substring(drawerStart, drawerEnd) +
+        File(
+          'lib/features/sessions/ui/session_drawer_sessions_tab.dart',
+        ).readAsStringSync();
 
     final sectionsIndex = drawerSource.indexOf(
       'visibleItemBuilders[index](context)',
     );
-    final hiddenIndex = drawerSource.indexOf('_HiddenSessionSectionHeader(');
-    final overviewIndex = drawerSource.indexOf('_buildActiveOverview(');
+    final hiddenIndex = drawerSource.indexOf('HiddenSessionSectionHeader(');
     final tokenIndex = drawerSource.indexOf('TokenUsageDrawerSummary(');
 
     expect(tokenIndex, greaterThanOrEqualTo(0));
-    expect(overviewIndex, greaterThan(tokenIndex));
+    expect(drawerSource, isNot(contains('_buildActiveOverview(')));
+    expect(drawerSource, isNot(contains('GatewayConnectionPathBadge(')));
     expect(drawerSource, isNot(contains('_buildFilterBar(')));
     expect(source, isNot(contains('class _SummaryChip')));
-    expect(sectionsIndex, greaterThan(overviewIndex));
+    expect(sectionsIndex, greaterThan(tokenIndex));
     expect(hiddenIndex, greaterThan(sectionsIndex));
   });
 
@@ -393,19 +419,23 @@ void main() {
     expect(tileSource, isNot(contains('SessionMascotIndicator(')));
   });
 
-  test('会话 Drawer 使用 Sliver 按视口构建分页会话', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
+  test('会话 Drawer 使用 Sliver 按视口构建全量会话且不渲染分页按钮', () {
+    final source = sessionsSourceCode();
     final drawerStart = source.indexOf('Widget _buildSessionDrawer(');
     final drawerEnd = source.indexOf(
       'Widget _buildDrawerHeader(',
       drawerStart + 1,
     );
-    final drawerSource = source.substring(drawerStart, drawerEnd);
+    final drawerSource =
+        source.substring(drawerStart, drawerEnd) +
+        File(
+          'lib/features/sessions/ui/session_drawer_sessions_tab.dart',
+        ).readAsStringSync();
 
     expect(drawerSource, contains('CustomScrollView('));
     expect(drawerSource, contains('LazySessionSliverList('));
-    expect(drawerSource, contains('active-session-page-trigger'));
-    expect(drawerSource, contains('hidden-session-page-trigger'));
+    expect(drawerSource, isNot(contains('active-session-page-trigger')));
+    expect(drawerSource, isNot(contains('hidden-session-page-trigger')));
     expect(drawerSource, isNot(contains('child: ListView(')));
   });
 
@@ -456,9 +486,9 @@ void main() {
   });
 
   test('主动打开会话 Drawer 会节流刷新会话和今日 Token', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
+    final source = sessionsSourceCode();
     final handlerStart = source.indexOf(
-      'void _handleSessionDrawerChanged(bool isOpened)',
+      'void handleSessionDrawerChanged(bool isOpened)',
     );
     final handlerEnd = source.indexOf(
       'Widget _buildSessionDrawer(',
@@ -466,15 +496,18 @@ void main() {
     );
     final handlerSource = source.substring(handlerStart, handlerEnd);
 
-    expect(source, contains('onDrawerChanged: _handleSessionDrawerChanged'));
+    expect(
+      source,
+      contains('onDrawerChanged: _shell.handleSessionDrawerChanged'),
+    );
     expect(handlerSource, contains('shouldRefreshSessionDrawer('));
     expect(handlerSource, contains('_lastDrawerRefreshAt = now'));
-    expect(handlerSource, contains('unawaited(_loadSessions())'));
+    expect(handlerSource, contains('unawaited(home.loadSessions())'));
     expect(
       handlerSource,
-      contains('unawaited(_loadTodayTokenUsage(forceRefresh: true))'),
+      contains('unawaited(catalog.loadUsage(forceRefresh: true))'),
     );
-    expect(handlerSource, contains('_exitHiddenSessionManagement()'));
+    expect(handlerSource, contains('hidden.exit()'));
     expect(source, contains('_lastDrawerRefreshAt = null'));
   });
 }

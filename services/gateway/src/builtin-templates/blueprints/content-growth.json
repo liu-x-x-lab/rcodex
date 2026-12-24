@@ -1,0 +1,34 @@
+{
+  "id": "builtin-bp-content-growth",
+  "name": "内容与增长小队",
+  "description": "无需绑定代码仓库，开箱即用的宣发创作小队：选题策划、去 AI 味深度成稿与封面配图一站协同。",
+  "category": "content-growth",
+  "tags": ["内容运营", "宣发创作", "免绑定目录"],
+  "requiresWorkspace": false,
+  "defaultWorktreeMode": "direct",
+  "orchestration": {
+    "autonomousEnabled": true,
+    "maxAutonomousHops": 10,
+    "guidelines": "# 团队协作约定\n\n1. **零目录开箱协同**：本团队无需绑定代码仓库即可直接讨论与产出文档。\n2. **选题先行**：@growth 根据受众痛点与发布渠道制定选题大纲、标题钩子与转化路径。\n3. **自然成稿与配图**：@writer 负责完成去 AI 味深度正文与多平台适配稿件；@brand 配合输出封面构图与配图视觉规范，最后由 @growth 审校收口。"
+  },
+  "members": [
+    {
+      "memberKey": "growth",
+      "roleTemplateId": "builtin-role-growth",
+      "role": "lead",
+      "handle": "growth"
+    },
+    {
+      "memberKey": "writer",
+      "roleTemplateId": "builtin-role-writer",
+      "role": "specialist",
+      "handle": "writer"
+    },
+    {
+      "memberKey": "brand",
+      "roleTemplateId": "builtin-role-brand",
+      "role": "specialist",
+      "handle": "brand"
+    }
+  ]
+}

@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../di/app_scope.dart';
+import '../features/session_detail/state/external_link_access.dart';
 import '../models/markdown_external_link.dart';
 
 typedef MarkdownExternalLinkFaviconBuilder =
@@ -119,20 +123,81 @@ class _MarkdownLinkLogo extends StatelessWidget {
               key: ValueKey('markdown-link-favicon-${link.host}'),
               child:
                   faviconBuilder?.call(context, faviconUri) ??
-                  Image.network(
-                    faviconUri.toString(),
-                    width: 14,
-                    height: 14,
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.low,
-                    loadingBuilder: (context, child, progress) =>
-                        progress == null ? child : const SizedBox.shrink(),
-                    errorBuilder: (context, error, stackTrace) =>
-                        const SizedBox.shrink(),
-                  ),
+                  _CachedExternalFavicon(uri: faviconUri),
             ),
         ],
       ),
+    );
+  }
+}
+
+class _CachedExternalFavicon extends StatefulWidget {
+  const _CachedExternalFavicon({required this.uri});
+
+  final Uri uri;
+
+  @override
+  State<_CachedExternalFavicon> createState() => _CachedExternalFaviconState();
+}
+
+class _CachedExternalFaviconState extends State<_CachedExternalFavicon> {
+  Uint8List? _bytes;
+  int _revision = 0;
+  ExternalFaviconCacheService? _cache;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final cache = AppScope.of(context).externalFaviconCache;
+    if (identical(cache, _cache)) return;
+    _cache = cache;
+    _syncFavicon();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CachedExternalFavicon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.uri != widget.uri) {
+      _syncFavicon();
+    }
+  }
+
+  void _syncFavicon() {
+    if (DemoModeConfig.isDemoActive) {
+      _revision += 1;
+      _bytes = null;
+      return;
+    }
+    final cache = _cache!;
+    final memoryHit = cache.peekMemoryBytes(widget.uri);
+    if (memoryHit != null) {
+      _revision += 1;
+      _bytes = memoryHit;
+      return;
+    }
+    _bytes = null;
+    final revision = ++_revision;
+    unawaited(_loadFromCache(revision));
+  }
+
+  Future<void> _loadFromCache(int revision) async {
+    final bytes = await _cache!.loadFaviconBytes(widget.uri);
+    if (!mounted || revision != _revision || bytes == null) return;
+    setState(() => _bytes = bytes);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = _bytes;
+    if (bytes == null) return const SizedBox.shrink();
+    return Image.memory(
+      bytes,
+      width: 14,
+      height: 14,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.low,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
     );
   }
 }

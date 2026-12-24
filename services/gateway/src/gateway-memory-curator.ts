@@ -1,3 +1,4 @@
+import { workspaceBase } from "./llm-location.js";
 import { streamAssistantResponse } from "./assistant-api-client.js";
 import { evidenceCandidates, evidenceInput } from "./project-memory-curation.js";
 import type { StoredProviderConfig } from "./provider-config.js";
@@ -106,7 +107,12 @@ export class GatewayMemoryCurator {
       }
       const request = async (bounded: { instructions: string; content: string }) => {
         let text = "";
-        const result = await streamAssistantResponse({ baseUrl: provider.baseUrl!, apiKey: provider.apiKey!,
+        const result = await streamAssistantResponse({
+        telemetry: { sourceType:"memory", sourceLabel:"记忆提炼",
+          workspaceName: workspaceBase(job.evidenceWindow?.workspacePath),
+          locationDetail: [workspaceBase(job.evidenceWindow?.workspacePath),job.source.sessionId ? "会话记忆提炼" : "导入记忆提炼"].filter(Boolean).join(" · "),
+          jumpTarget: job.source.sessionId ? { kind:"session", id:job.source.sessionId } : undefined, operation:"memory_curate", runtimeEngine:"lightweight" },
+        baseUrl: provider.baseUrl!, apiKey: provider.apiKey!,
           model: job.model, instructions: bounded.instructions, messages: [{ role: "user", content: bounded.content }], tools: [],
           maxOutputTokens: settings.maxOutputTokens, signal: controller.signal, fetch: this.options.fetch,
           onText: delta => { text += delta; }, onUsage: recordUsage });

@@ -1,84 +1,73 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'session_screen_sources.dart';
 
 void main() {
   test('SessionsScreen 新建会话通过专用单飞闸门提交', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
-
+    final source = File(
+      'lib/features/sessions/state/session_creation_controller.dart',
+    ).readAsStringSync();
+    expect(
+      source,
+      contains('final _sessionCreationGate = SingleFlightGate();'),
+    );
     expect(
       source,
       contains(
-        'final SingleFlightGate _sessionCreationGate = SingleFlightGate();',
+        'await _sessionCreationGate.run(() => _createSessionOnce(prompt, onCreated))',
       ),
     );
-    expect(
-      source,
-      contains('await _sessionCreationGate.run(_createSessionOnce);'),
-    );
-    expect(source, contains('Future<void> _createSessionOnce() async {'));
-    // 会话行已拆为独立组件；此处只验证创建单飞，布局与动画由组件回归覆盖。
+    expect(sessionsSourceCode(), contains('await draft.createSession(prompt,'));
   });
-
-  test('新建与切换重置临时选择，成功才清草稿，旧弹层不能跨 Provider 回填', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
-    String between(String start, String end) => source.substring(
-      source.indexOf(start),
-      source.indexOf(end, source.indexOf(start)),
-    );
-    final select = between(
-      'void _selectSessionProvider(',
-      'void _setSessionProviderSelectionReady(',
-    );
-    // 切 Provider 时清空已加载目录，旧模型不能用于新 Provider 的提交校验。
+  test('切换 Provider 与草稿时隔离目录和旧弹层，仅成功后清理临时配置', () {
+    final settings = File(
+      'lib/features/sessions/state/session_creation_settings.dart',
+    ).readAsStringSync();
+    final controller = File(
+      'lib/features/sessions/state/session_creation_controller.dart',
+    ).readAsStringSync();
+    final composer = File(
+      'lib/features/sessions/ui/session_inline_composer.dart',
+    ).readAsStringSync();
+    final select = settings
+        .split('void selectSessionProvider(')
+        .last
+        .split('void setSessionProviderSelectionReady(')
+        .first;
     expect(
       select,
-      contains('if (providerChanged) _selectedProviderModels = const [];'),
+      contains('if (providerChanged) selectedProviderModels = const [];'),
     );
-    expect(select, contains('_newSessionRuntimeConfig.forNewSession()'));
-    expect(select, contains('_newSessionRuntimeGeneration += 1'));
-    final creation = between(
-      'Future<void> _createSessionOnce()',
-      'Widget _buildNewSessionRuntimeSelector()',
-    );
-    // 默认模型与对话可选推理由运行配置草稿的行为测试覆盖。
+    expect(select, contains('newSessionRuntimeConfig.forNewSession()'));
+    expect(select, contains('newSessionRuntimeGeneration += 1'));
     expect(
-      creation.indexOf('await _gatewayApi.createSession'),
-      lessThan(creation.indexOf('_newSessionRuntimeConfig.forNewSession()')),
+      composer,
+      contains('creation.setRuntime(config, runtimeGeneration)'),
+    );
+    expect(controller, contains('generation != newSessionRuntimeGeneration'));
+    expect(settings, contains('provider == selectedProvider'));
+    expect(settings, contains('selectedProviderConfigId?.trim()'));
+    final submit = controller.split('await api.createSession(').last;
+    expect(
+      submit.split('} catch (e)').first,
+      contains('newSessionRuntimeConfig.forNewSession()'),
     );
     expect(
-      creation.substring(creation.indexOf('} catch (error)')),
+      submit.split('} catch (e)').last,
       isNot(contains('forNewSession()')),
     );
-    final configure = between(
-      'Widget _buildNewSessionRuntimeSelector()',
-      'Future<List<RuntimeModelOptionModel>> _loadRuntimeModelOptions',
-    );
-    expect(
-      configure,
-      contains('_isCurrentNamespace(namespaceGeneration, namespaceId)'),
-    );
-    expect(
-      configure,
-      contains('runtimeGeneration != _newSessionRuntimeGeneration'),
-    );
-    expect(
-      configure,
-      contains('providerConfigId != _selectedProviderConfigId'),
-    );
-    expect(
-      between(
-        'Future<void> _openCreateSessionDraftForWorkspace',
-        'Widget _buildSessionCreationPane',
-      ),
-      contains('_newSessionRuntimeConfig.forNewSession()'),
-    );
-    expect(
-      between(
-        'Future<void> _restartFromSession',
-        'Future<bool> _confirmSessionAction',
-      ),
-      contains('_newSessionRuntimeConfig.forNewSession()'),
-    );
+    for (final method in ['openDraft', 'restart']) {
+      expect(
+        controller
+            .split('void $method(')
+            .last
+            .split('  void ')
+            .first
+            .split('Future<void> createSession')
+            .first,
+        contains('newSessionRuntimeConfig.forNewSession()'),
+      );
+    }
   });
 }

@@ -278,8 +278,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     var nextId = 0;
     final clearedNamespaceIds = <String>[];
+    final clearedAttachments = <String>[];
     final repository = GatewayNamespaceRepository(
       idFactory: () => 'space-${nextId++}',
+      clearNamespaceAttachmentCache: (id) async => clearedAttachments.add(id),
       clearNamespaceImageCache: (namespaceId) async {
         clearedNamespaceIds.add(namespaceId);
       },
@@ -306,6 +308,7 @@ void main() {
     );
     expect(preferences.getString('gateway_widget_token'), 'token-b');
     expect(clearedNamespaceIds, [first.id]);
+    expect(clearedAttachments, [first.id]);
   });
 
   test('按 ID 删除未知空间时保留原状态并返回明确错误', () async {

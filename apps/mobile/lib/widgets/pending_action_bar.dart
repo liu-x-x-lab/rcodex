@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../theme/app_theme_tokens.dart';
 
 class PendingActionBar extends StatelessWidget {
@@ -19,8 +19,8 @@ class PendingActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appThemeTokens;
     final parts = <String>[
-      if (approvalCount > 0) AppText.pendingApprovalCount(approvalCount),
-      if (inputRequestCount > 0) AppText.pendingChoiceCount(inputRequestCount),
+      if (approvalCount > 0) SessionText.pendingApprovalCount(approvalCount),
+      if (inputRequestCount > 0) SessionText.pendingChoiceCount(inputRequestCount),
     ];
 
     if (parts.isEmpty) {

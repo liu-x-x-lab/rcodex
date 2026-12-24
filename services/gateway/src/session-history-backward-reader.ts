@@ -1,7 +1,11 @@
 import { open, readdir } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
-import { shareSessionTimelineTimestamp, type SessionTimelineEntry } from "./session-history.js";
+import {
+  parseAfterCursor,
+  shareSessionTimelineTimestamp,
+  type SessionTimelineEntry,
+} from "./session-history.js";
 
 export interface HistoryReadCursor { before?: string; after?: string }
 
@@ -34,7 +38,9 @@ export async function readHistoryBackward(
   candidates.push(...legacy.map((name) => [path.join(backupDirectory, name)]));
   if (legacyPath && numeric.length === 0) candidates.push([legacyPath]);
   const beforeMs = Date.parse(cursor.before ?? "");
-  const afterMs = Date.parse(cursor.after ?? "");
+  const parsedAfter = parseAfterCursor(cursor.after);
+  const afterMs = parsedAfter?.timestampMs ?? Number.NaN;
+  const includeAfterBoundary = parsedAfter?.sameMsOffset !== undefined;
   const entries: SessionTimelineEntry[] = [];
   let userInputs = 0;
   for (const paths of candidates) {
@@ -45,7 +51,10 @@ export async function readHistoryBackward(
       if (!entry?.message || typeof entry.message.timestamp !== "string") continue;
       const timestamp = Date.parse(entry.message.timestamp);
       if (Number.isFinite(beforeMs) && !(timestamp < beforeMs)) continue;
-      if (Number.isFinite(afterMs) && timestamp <= afterMs) return entries.reverse();
+      // 复合游标 `<ISO>|<同毫秒条数>` 需读全该毫秒组再由上层按数量跳过，避免同毫秒后续事件被截断。
+      if (Number.isFinite(afterMs) && (includeAfterBoundary ? timestamp < afterMs : timestamp <= afterMs)) {
+        return entries.reverse();
+      }
       if (Number.isFinite(afterMs) && !Number.isFinite(timestamp)) continue;
       if (entries.length >= maxEntries && !shareSessionTimelineTimestamp(entry, entries.at(-1))) {
         return entries.reverse();

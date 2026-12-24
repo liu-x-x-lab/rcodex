@@ -40,7 +40,7 @@ void main() {
     var confirmed = 0;
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppThemeFactory.paseoLight(),
+        theme: AppThemeFactory.warmPaper(),
         home: AppFloatingScaffold(
           appBar: const AppFloatingAppBar(title: Text('选择工作区目录')),
           bottomNavigationBar: AppFloatingBottomBar(
@@ -71,7 +71,7 @@ void main() {
         MaterialApp(
           theme: dark
               ? AppThemeFactory.developerDark()
-              : AppThemeFactory.paseoLight(),
+              : AppThemeFactory.warmPaper(),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(
               context,

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export interface AtomicJsonFileDependencies {
+  compact?: boolean;
   mkdirSync?: (directoryPath: string, options: { recursive: true }) => void;
   writeFileSync?: (
     filePath: string,
@@ -26,7 +27,7 @@ export function writeJsonFileAtomic(
 
   mkdirSync(path.dirname(filePath), { recursive: true });
   try {
-    writeFileSync(temporaryPath, JSON.stringify(payload, null, 2), "utf8");
+    writeFileSync(temporaryPath, JSON.stringify(payload, null, dependencies.compact ? 0 : 2), "utf8");
     renameSync(temporaryPath, filePath);
   } finally {
     // ENOSPC 等失败不能留下半截正式文件，临时文件也要尽力清理。

@@ -57,20 +57,14 @@ void main() {
     );
     expect(state.namespaces.last.config.token, 'token-b');
     expect(find.byType(GatewayConnectionScreen), findsOneWidget);
-    expect(
-      tester
-          .widget<TextField>(namespaceField(fixture.second, '空间名称'))
-          .controller!
-          .text,
-      '工作电脑',
-    );
+    expect(find.text('工作电脑'), findsOneWidget);
     expect(find.text('更新 Gateway'), findsNothing);
     await toggleNamespace(tester, fixture.first);
     expect(find.text('更新 Gateway'), findsNothing);
     expect(fixture.changes, isEmpty);
   });
 
-  testWidgets('当前空间保存回调一次且保持在展开项内', (tester) async {
+  testWidgets('当前空间保存回调一次且关闭编辑页', (tester) async {
     final fixture = await NamespaceManagementFixture.create();
     await fixture.mount(tester);
     await toggleNamespace(tester, fixture.first);
@@ -87,11 +81,11 @@ void main() {
     expect(fixture.changes.single!.id, fixture.first.id);
     expect(fixture.changes.single!.config.baseUrl, 'https://home.example.com');
     expect((await fixture.repository.load()).active!.name, '家庭电脑');
-    expect(namespaceField(fixture.first, '空间名称'), findsOneWidget);
+    expect(namespaceField(fixture.first, '空间名称'), findsNothing);
     expect(find.byType(GatewayConnectionScreen), findsOneWidget);
   });
 
-  testWidgets('各空间草稿在收起展开和保存其他空间后保持独立', (tester) async {
+  testWidgets('返回继续编辑保留空间名称和地址草稿', (tester) async {
     final fixture = await NamespaceManagementFixture.create();
     await fixture.mount(tester);
     await toggleNamespace(tester, fixture.first);
@@ -102,13 +96,9 @@ void main() {
       '主地址',
       'https://draft-a.example.com',
     );
-    await toggleNamespace(tester, fixture.first);
-    expect(namespaceField(fixture.first, '空间名称'), findsNothing);
-    await toggleNamespace(tester, fixture.second);
-    await editNamespaceField(tester, fixture.second, '空间名称', 'B 已保存');
-    await tapNamespaceControl(tester, namespaceAction(fixture.second, '保存'));
-    await toggleNamespace(tester, fixture.first);
-
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tapNamespaceControl(tester, find.text('继续编辑'));
     expect(
       tester
           .widget<TextField>(namespaceField(fixture.first, '空间名称'))
@@ -124,15 +114,12 @@ void main() {
       'https://draft-a.example.com',
     );
     expect((await fixture.repository.load()).active!.name, '设备 A');
-    await tapNamespaceControl(
-      tester,
-      namespaceAction(fixture.first, '账号：alice'),
-    );
+
     expect(namespaceField(fixture.first, '空间名称'), findsOneWidget);
     await tapNamespaceControl(tester, namespaceAction(fixture.first, '保存'));
     final state = await fixture.repository.load();
     expect(state.active!.name, 'A 草稿');
-    expect(state.namespaces.last.name, 'B 已保存');
+    expect(state.namespaces.last.name, '设备 B');
   });
 
   testWidgets('重名保存失败保留输入，修正后可在原处重试', (tester) async {
@@ -165,7 +152,7 @@ void main() {
     expect(fixture.changes, isEmpty);
   });
 
-  testWidgets('删除前面的空间后保留剩余空间草稿和表单归属', (tester) async {
+  testWidgets('放弃修改并删除前一空间后不串用草稿', (tester) async {
     final fixture = await NamespaceManagementFixture.create();
     await fixture.mount(tester);
     await toggleNamespace(tester, fixture.second);
@@ -176,28 +163,19 @@ void main() {
       '主地址',
       'https://draft-b.example.com',
     );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tapNamespaceControl(tester, find.text('放弃修改'));
+    await tester.pumpAndSettle();
     await toggleNamespace(tester, fixture.first);
     await tapNamespaceControl(tester, namespaceAction(fixture.first, '删除空间'));
     await tapNamespaceControl(tester, find.widgetWithText(FilledButton, '删除'));
     expect(namespaceCard(fixture.first), findsNothing);
-    expect(
-      tester
-          .widget<TextField>(namespaceField(fixture.second, '空间名称'))
-          .controller!
-          .text,
-      'B 草稿',
-    );
-    expect(
-      tester
-          .widget<TextField>(namespaceField(fixture.second, '主地址'))
-          .controller!
-          .text,
-      'https://draft-b.example.com',
-    );
-    await tapNamespaceControl(tester, namespaceAction(fixture.second, '保存'));
+    await toggleNamespace(tester, fixture.second);
+    expect(namespaceField(fixture.second, '空间名称'), findsOneWidget);
     final state = await fixture.repository.load();
     expect(state.activeId, fixture.second.id);
-    expect(state.namespaces.single.name, 'B 草稿');
+    expect(state.namespaces.single.name, '设备 B');
     expect(state.namespaces.single.config.token, 'token-b');
   });
 
@@ -209,29 +187,24 @@ void main() {
       repository: repository,
     );
     await fixture.mount(tester);
-    await toggleNamespace(tester, fixture.first);
+
     await toggleNamespace(tester, fixture.second);
     await tapNamespaceControl(tester, namespaceAction(fixture.second, '保存'));
     expect(find.text('保存中...'), findsOneWidget);
-    for (final button in tester.widgetList<ButtonStyleButton>(
-      find.byWidgetPredicate((widget) => widget is ButtonStyleButton),
-    )) {
-      expect(button.onPressed, isNull);
-    }
     expect(
-      tester.widget<TextField>(namespaceField(fixture.first, '空间名称')).enabled,
+      tester.widget<TextField>(namespaceField(fixture.second, '空间名称')).enabled,
       isFalse,
     );
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('保存中...'), findsOneWidget);
     expect(repository.updates, 1);
     gate.complete();
     await tester.pumpAndSettle();
     AppToast.dismiss();
     await tester.pump();
     expect(find.text('保存中...'), findsNothing);
-    expect(
-      tester.widget<TextField>(namespaceField(fixture.first, '空间名称')).enabled,
-      isTrue,
-    );
+    expect(find.byType(TextField), findsNothing);
     expect((await repository.load()).activeId, fixture.first.id);
     expect(fixture.changes, isEmpty);
   });
@@ -259,9 +232,9 @@ void main() {
     await toggleNamespace(tester, last);
     expect(find.byType(TextField), findsNWidgets(3));
     expect(find.byType(TextField, skipOffstage: false), findsNWidgets(3));
-    await toggleNamespace(tester, last);
-    expect(find.byType(TextField), findsNothing);
-    expect(find.byType(TextField, skipOffstage: false), findsNWidgets(3));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField, skipOffstage: false), findsNothing);
     expect(find.text('更新 Gateway'), findsNothing);
     expect(fixture.changes, isEmpty);
   });

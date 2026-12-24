@@ -1,4 +1,28 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createWebSocketProxyAgent } from "./network-proxy-dispatcher.js";
+import { randomUUID } from "node:crypto";
+import {
+  asRecord,
+  boundedHarnessText,
+  boundedOptionalHarnessText,
+  buildHarnessToolItem,
+  compactRemoteError,
+  harnessAssistantItemId,
+  harnessAssistantMessageHasToolCalls,
+  harnessAssistantMessageText,
+  harnessAssistantReasoningText,
+  harnessEventCoordinate,
+  harnessEventItemId,
+  harnessReasoningItemId,
+  harnessStepKey,
+  historyEvents,
+  normalizeHarnessContextInjection,
+  normalizeHarnessToolCall,
+  normalizeHarnessToolResult,
+  readNumber,
+  readPositiveInteger,
+  readString,
+  readTextChunk,
+} from "./deepseek-harness-event-projector.js";
 import { readBoundedModelsJson } from "./provider-model-discovery-adapters.js";
 import { parseModelReasoningCapabilities, type ModelReasoningCapabilities } from "./model-reasoning-capabilities.js";
 import type { RuntimeModelOption } from "./runtime-models.js";
@@ -45,10 +69,10 @@ const MAX_ACTIVE_SESSIONS_PER_CONNECTION = 256;
 const MAX_WORKSPACE_PATH_CACHE_SIZE = 256;
 const MAX_TRACKED_TOOL_CALLS_PER_SESSION = 256;
 const MAX_TRACKED_USAGE_COORDINATES_PER_SESSION = 512;
-const MAX_HARNESS_TOOL_OUTPUT_CHARS = 12_000;
+export const MAX_HARNESS_TOOL_OUTPUT_CHARS = 12_000;
 const AGENT_PRESET_CACHE_TTL_MS = 30_000;
 const MAX_AGENT_PRESET_CACHE_ENTRIES = 128;
-const HARNESS_TOOL_OUTPUT_TRUNCATION_NOTICE = "\n\n[DeepSeek Harness 工具输出已截断]";
+export const HARNESS_TOOL_OUTPUT_TRUNCATION_NOTICE = "\n\n[DeepSeek Harness 工具输出已截断]";
 const WS_OPEN = 1;
 const MAX_CONNECTIONS = 64;
 
@@ -98,6 +122,7 @@ interface ActiveRemoteSession {
   providerConfig: DeepSeekHarnessProviderConfig;
   connection: RemoteConnection;
   toolCallsById: Map<string, HarnessToolCallSummary>;
+  activeReasoningByStep: Map<string, { itemId: string; text: string }>;
   contextWindow?: number;
   usageSamplesByCoordinate: Map<string, DeepSeekHarnessTokenBlock>;
   pendingChunkUsageByCoordinate: Map<string, DeepSeekHarnessTokenBlock>;
@@ -105,7 +130,7 @@ interface ActiveRemoteSession {
   finished: boolean;
 }
 
-interface HarnessToolCallSummary {
+export interface HarnessToolCallSummary {
   sourceProvider: "deepseek-harness";
   turnId: string;
   itemId: string;
@@ -116,7 +141,7 @@ interface HarnessToolCallSummary {
   path?: string;
 }
 
-interface HarnessContextInjectionSummary {
+export interface HarnessContextInjectionSummary {
   sourceProvider: "deepseek-harness";
   contextType: string;
   label: string;
@@ -167,6 +192,16 @@ export class DeepSeekHarnessRemoteRuntimeClient {
     return () => this.eventEmitter.off("runtime-event", listener);
   }
 
+  getAuth(): DeepSeekHarnessAuth {
+    return this.auth;
+  }
+
+  invalidateModelCatalogCache(providerConfig: DeepSeekHarnessProviderConfig): void {
+    const key = harnessAuthKey(providerConfig);
+    this.modelCatalogCache.delete(key);
+    this.modelCatalogQueries.delete(key);
+  }
+
   async startTurn(input: DeepSeekHarnessTurnInput): Promise<DeepSeekHarnessTurnStarted> {
     const providerConfig = cloneRuntimeConfig(input.providerConfig);
     if (!providerConfig?.enabled) {
@@ -213,6 +248,7 @@ export class DeepSeekHarnessRemoteRuntimeClient {
       providerConfig,
       connection,
       toolCallsById: new Map(),
+      activeReasoningByStep: new Map(),
       usageSamplesByCoordinate: new Map(),
       pendingChunkUsageByCoordinate: new Map(),
       streamState: {},
@@ -326,7 +362,7 @@ export class DeepSeekHarnessRemoteRuntimeClient {
     force = false,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const key = createHash("sha256").update(JSON.stringify(providerConfig)).digest("hex");
+    const key = harnessAuthKey(providerConfig);
     const now = this.options.now?.() ?? Date.now();
     const cached = this.modelCatalogCache.get(key);
     if (!force && cached && cached.expiresAt > now) return cached.value;
@@ -443,10 +479,30 @@ export class DeepSeekHarnessRemoteRuntimeClient {
     }
 
     if (providerConfig.authToken) {
+      const existingId = providerSessionId?.trim();
+      if (existingId) {
+        try {
+          // DSH 0.2 的 session/create 仅复用尚未执行过 turn/start 的空白会话；
+          // 续聊已有会话时改用 session/state 确认会话存在后直接复用，由后续 selectModel/follow/prompt 自动 resume，
+          // 防止每轮都被重建空会话导致上下文全丢与 turn 序号重置。
+          await this.callUnary(providerConfig, "session.state", {
+            sessionId: existingId,
+          });
+          return {
+            sessionId: existingId,
+            ...(agentPreset ? { agentPreset } : {}),
+          };
+        } catch (error) {
+          // 通用 HTTP 404 也可能来自代理或路由异常，不能据此丢弃原会话。
+          if (!(error instanceof DeepSeekHarnessRpcError && error.code === "session/not-found")) {
+            throw error;
+          }
+        }
+      }
       const response = asRecord(await this.callUnary(providerConfig, "session.create", {
         cwd: normalizedWorkspacePath,
-        ...(providerSessionId ? { sessionId: providerSessionId } : {}),
-        ...(!providerSessionId && agentPreset?.trim() ? { agentPreset: agentPreset.trim() } : {}),
+        ...(existingId ? { sessionId: existingId } : {}),
+        ...(!existingId && agentPreset?.trim() ? { agentPreset: agentPreset.trim() } : {}),
       }));
       const sessionId = readString(response, "sessionId");
       if (!sessionId) throw new Error("DSH session/create 未返回 sessionId");
@@ -817,7 +873,10 @@ export class DeepSeekHarnessRemoteRuntimeClient {
     for (let attempt = 0; attempt < 2; attempt++) {
       const cookie = await this.auth.cookie(config);
       const factory = this.options.webSocketFactory ?? ((url: string, options?: ClientOptions) => new WebSocket(url, options));
-      const raw = factory(toWebSocketUrl(config.baseUrl!, modern), {
+      const wsUrl = toWebSocketUrl(config.baseUrl!, modern);
+      const agent = createWebSocketProxyAgent(wsUrl);
+      const raw = factory(wsUrl, {
+        ...(agent ? { agent } : {}),
         ...(cookie ? { headers: { Cookie: cookie } } : {}),
         handshakeTimeout: this.options.requestTimeoutMs ?? HTTP_TIMEOUT_MS,
         maxPayload: HARNESS_MAX_FRAME_BYTES,
@@ -1063,7 +1122,8 @@ export class DeepSeekHarnessRemoteRuntimeClient {
     }
 
     if (eventType === "assistant/chunk") {
-      if (readString(chunk, "type") === "usage") {
+      const chunkType = readString(chunk, "type")?.toLowerCase();
+      if (chunkType === "usage") {
         const coordinate = deepSeekHarnessUsageCoordinate(data.turn, data.step);
         const usage = normalizeDeepSeekHarnessUsage(chunk?.usage);
         if (coordinate && usage && !active.usageSamplesByCoordinate.has(coordinate)) {
@@ -1071,15 +1131,33 @@ export class DeepSeekHarnessRemoteRuntimeClient {
         }
         return;
       }
-      const text = readTextChunk(chunk, "text");
-      if (text !== undefined) {
-        const itemId = harnessAssistantItemId(data, active.activeTurnId);
-        this.emitOutput(active, text, "item/agentMessage/delta", {
-          ...event,
-          sourceProvider: "deepseek-harness",
-          turnId: active.activeTurnId,
-          itemId,
-        });
+      if (chunkType === "reasoning-delta" || chunkType === "reasoning") {
+        const text = readTextChunk(chunk, "text");
+        if (text !== undefined) {
+          const stepKey = harnessStepKey(data, active.activeTurnId);
+          const itemId = harnessReasoningItemId(data, active.activeTurnId);
+          this.appendActiveReasoning(active, stepKey, itemId, text);
+          this.emitOutput(active, text, "item/reasoning/textDelta", {
+            ...event,
+            sourceProvider: "deepseek-harness",
+            turnId: active.activeTurnId,
+            itemId,
+            delta: text,
+          });
+        }
+        return;
+      }
+      if (!chunkType || chunkType === "text-delta" || chunkType === "text") {
+        const text = readTextChunk(chunk, "text");
+        if (text !== undefined) {
+          const itemId = harnessAssistantItemId(data, active.activeTurnId);
+          this.emitOutput(active, text, "item/agentMessage/delta", {
+            ...event,
+            sourceProvider: "deepseek-harness",
+            turnId: active.activeTurnId,
+            itemId,
+          });
+        }
       }
       return;
     }
@@ -1091,7 +1169,12 @@ export class DeepSeekHarnessRemoteRuntimeClient {
           ?? active.pendingChunkUsageByCoordinate.get(coordinate);
         if (usage) this.emitHarnessUsage(active, coordinate, usage);
       }
+      const stepKey = harnessStepKey(data, active.activeTurnId);
+      const messageReasoning = harnessAssistantReasoningText(data);
+      this.completeActiveReasoning(active, stepKey, data, messageReasoning);
+
       const text = harnessAssistantMessageText(data);
+      const phase = harnessAssistantMessageHasToolCalls(data) ? "commentary" : "final_answer";
       if (text?.trim()) {
         const itemId = harnessAssistantItemId(data, active.activeTurnId);
         this.emitOutput(active, text, "item/completed", {
@@ -1101,16 +1184,18 @@ export class DeepSeekHarnessRemoteRuntimeClient {
           item: {
             id: itemId,
             type: "agentMessage",
-            phase: "final_answer",
+            phase,
             text,
           },
         });
       }
-      // 工具步骤的 assistant/message 只有 tool-call content，不创建空助手卡片。
+      // 工具步骤的 assistant/message 常常只有 tool-call content，不创建空助手卡片。
       return;
     }
 
     if (eventType === "step/end") {
+      const stepKey = harnessStepKey(data, active.activeTurnId);
+      this.completeActiveReasoning(active, stepKey, data);
       const coordinate = deepSeekHarnessUsageCoordinate(data.turn, data.step);
       if (coordinate) this.flushPendingHarnessUsage(active, coordinate);
       return;
@@ -1135,6 +1220,7 @@ export class DeepSeekHarnessRemoteRuntimeClient {
     }
 
     if (eventType === "turn/end") {
+      this.completeAllActiveReasoning(active);
       this.flushPendingHarnessUsage(active);
       const reason = asRecord(data.reason);
       const kind = readString(reason, "kind");
@@ -1164,7 +1250,10 @@ export class DeepSeekHarnessRemoteRuntimeClient {
         active,
         `[tool: ${toolCall.toolName}]`,
         "item/started",
-        toolCall,
+        {
+          ...toolCall,
+          item: buildHarnessToolItem(toolCall, "in_progress"),
+        },
       );
       return;
     }
@@ -1184,12 +1273,75 @@ export class DeepSeekHarnessRemoteRuntimeClient {
           "item/commandExecution/outputDelta",
           result.payload,
         );
+        this.emitOutput(
+          active,
+          result.text,
+          "item/completed",
+          {
+            ...result.payload,
+            item: buildHarnessToolItem(
+              result.payload,
+              result.isError ? "failed" : "completed",
+              result.text,
+            ),
+          },
+        );
       }
       return;
     }
 
     if (eventType === "error") {
       this.emitOutput(active, readString(data, "message") ?? "DeepSeek Harness 执行失败", "error/deepseek-harness", event);
+    }
+  }
+
+  private appendActiveReasoning(
+    active: ActiveRemoteSession,
+    stepKey: string,
+    itemId: string,
+    delta: string,
+  ): void {
+    const existing = active.activeReasoningByStep.get(stepKey);
+    const nextText = `${existing?.text ?? ""}${delta}`.slice(-2_000);
+    active.activeReasoningByStep.delete(stepKey);
+    active.activeReasoningByStep.set(stepKey, { itemId, text: nextText });
+    while (active.activeReasoningByStep.size > MAX_TRACKED_TOOL_CALLS_PER_SESSION) {
+      const oldest = active.activeReasoningByStep.keys().next().value;
+      if (typeof oldest !== "string") break;
+      active.activeReasoningByStep.delete(oldest);
+    }
+  }
+
+  private completeActiveReasoning(
+    active: ActiveRemoteSession,
+    stepKey: string,
+    data: Record<string, unknown>,
+    explicitText?: string,
+  ): void {
+    const tracked = active.activeReasoningByStep.get(stepKey);
+    active.activeReasoningByStep.delete(stepKey);
+    const text = (explicitText?.trim() ? explicitText : tracked?.text ?? "").trim();
+    if (!text) return;
+    const itemId = tracked?.itemId ?? harnessReasoningItemId(data, active.activeTurnId);
+    this.emitOutput(active, text, "item/reasoning/completed", {
+      sourceProvider: "deepseek-harness",
+      turnId: active.activeTurnId,
+      itemId,
+      text: boundedHarnessText(text, 2_000),
+    });
+  }
+
+  private completeAllActiveReasoning(active: ActiveRemoteSession): void {
+    for (const [stepKey, entry] of active.activeReasoningByStep) {
+      active.activeReasoningByStep.delete(stepKey);
+      const text = entry.text.trim();
+      if (!text) continue;
+      this.emitOutput(active, text, "item/reasoning/completed", {
+        sourceProvider: "deepseek-harness",
+        turnId: active.activeTurnId,
+        itemId: entry.itemId,
+        text: boundedHarnessText(text, 2_000),
+      });
     }
   }
 
@@ -1301,6 +1453,7 @@ export class DeepSeekHarnessRemoteRuntimeClient {
       if (pending.sessionId === active.sessionId) this.pendingPermissions.delete(rpcId);
     }
     active.toolCallsById.clear();
+    active.activeReasoningByStep.clear();
     active.usageSamplesByCoordinate.clear();
     active.pendingChunkUsageByCoordinate.clear();
     this.activeSessions.delete(active.sessionId);
@@ -1411,322 +1564,4 @@ function harnessModelSelections(
     }
   }
   return selections;
-}
-
-function historyEvents(value: unknown): Array<Record<string, unknown>> {
-  const record = asRecord(value);
-  const candidates = [record?.events, record?.items, record?.messages];
-  for (const candidate of candidates) {
-    if (Array.isArray(candidate)) {
-      return candidate.flatMap((item) => {
-        const entry = asRecord(item);
-        const event = asRecord(entry?.event) ?? entry;
-        return event ? [event] : [];
-      });
-    }
-  }
-  return [];
-}
-
-function normalizeHarnessContextInjection(
-  data: Record<string, unknown>,
-  seq: number | undefined,
-  turnId: string,
-): HarnessContextInjectionSummary | undefined {
-  const source = asRecord(data.source);
-  const contextType = readString(source, "kind");
-  if (!contextType || contextType === "user") return undefined;
-
-  if (contextType === "agent-instructions") {
-    const changes = Array.isArray(source?.changes) ? source.changes : [];
-    const paths = [...new Set(changes.flatMap((change) => {
-      const path = readString(asRecord(change), "path");
-      return path ? [boundedHarnessText(path, 800)] : [];
-    }))].slice(0, 3);
-    const label = paths.length > 0 ? paths.join("、") : "工作区指令";
-    return {
-      sourceProvider: "deepseek-harness",
-      contextType,
-      label: boundedHarnessText(label, 240),
-      ...(paths.length === 1 ? { path: paths[0] } : {}),
-      itemId: harnessEventItemId("context", seq),
-      turnId,
-    };
-  }
-
-  if (contextType === "plugin") {
-    const plugin = readString(source, "plugin") ?? "运行时上下文";
-    return {
-      sourceProvider: "deepseek-harness",
-      contextType,
-      label: boundedHarnessText(plugin, 240),
-      itemId: harnessEventItemId("context", seq),
-      turnId,
-    };
-  }
-
-  if (contextType === "skill-catalog") {
-    return {
-      sourceProvider: "deepseek-harness",
-      contextType,
-      label: "skill-catalog",
-      itemId: harnessEventItemId("context", seq),
-      turnId,
-    };
-  }
-
-  if (contextType === "skill-invocation") {
-    const skillName = readString(source, "name") ?? "Skill";
-    return {
-      sourceProvider: "deepseek-harness",
-      contextType,
-      label: boundedHarnessText(skillName, 240),
-      itemId: harnessEventItemId("context", seq),
-      turnId,
-    };
-  }
-
-  return undefined;
-}
-
-function normalizeHarnessToolCall(
-  data: Record<string, unknown>,
-  seq: number | undefined,
-  turnId: string,
-): HarnessToolCallSummary {
-  const rawName = readString(data, "toolName") ?? readString(data, "name") ?? "tool";
-  const normalizedName = rawName.trim().toLowerCase();
-  const argumentsRecord = parseHarnessToolArguments(data.arguments);
-  const command = boundedOptionalHarnessText(
-    readString(argumentsRecord, "command"),
-    2_000,
-  );
-  const path = boundedOptionalHarnessText(
-    readString(argumentsRecord, "file_path")
-      ?? readString(argumentsRecord, "path"),
-    800,
-  );
-  const description = boundedOptionalHarnessText(
-    readString(argumentsRecord, "description"),
-    500,
-  );
-  const itemId = readString(data, "callId")
-    ?? harnessEventItemId("tool", seq);
-  const toolName = harnessToolDisplayName(rawName);
-  const summary = description ?? path ?? command ?? `执行 ${toolName}`;
-
-  return {
-    sourceProvider: "deepseek-harness",
-    turnId,
-    itemId: boundedHarnessText(itemId, 200),
-    itemType: normalizedName === "bash" ? "commandExecution" : "dynamicToolCall",
-    toolName,
-    summary,
-    ...(command ? { command } : {}),
-    ...(path ? { path } : {}),
-  };
-}
-
-function normalizeHarnessToolResult(
-  data: Record<string, unknown>,
-  seq: number | undefined,
-  turnId: string,
-  toolCallsById: Map<string, HarnessToolCallSummary>,
-): { text: string; payload: HarnessToolCallSummary } | undefined {
-  const resultEntry = harnessToolResultEntry(data);
-  const callId = readString(resultEntry, "toolCallId")
-    ?? readString(data, "callId")
-    ?? harnessEventItemId("tool-result", seq);
-  const tracked = toolCallsById.get(callId);
-  const payload: HarnessToolCallSummary = tracked ?? {
-    sourceProvider: "deepseek-harness",
-    turnId,
-    itemId: boundedHarnessText(callId, 200),
-    itemType: "dynamicToolCall",
-    toolName: "Tool",
-    summary: "工具执行结果",
-  };
-  const normalizedToolName = payload.toolName.trim().toLowerCase();
-  if (normalizedToolName === "read") {
-    const meta = asRecord(data.meta);
-    const path = payload.path ?? boundedOptionalHarnessText(readString(meta, "path"), 800);
-    const totalLines = meta ? readNumber(meta, "totalLines") : undefined;
-    const target = path ?? "文件";
-    return {
-      text: totalLines === undefined
-        ? `已读取 ${target}`
-        : `已读取 ${target}（${totalLines} 行）`,
-      payload: {
-        ...payload,
-        ...(path ? { path } : {}),
-      },
-    };
-  }
-
-  const directText = readString(data, "text") ?? readString(data, "output");
-  const nestedText = harnessToolResultText(resultEntry);
-  const isError = resultEntry?.isError === true;
-  const text = directText
-    ?? nestedText
-    ?? (isError ? "工具执行失败" : "工具执行完成");
-  return {
-    text: truncateHarnessToolOutput(text),
-    payload,
-  };
-}
-
-function harnessToolResultEntry(
-  data: Record<string, unknown>,
-): Record<string, unknown> | undefined {
-  const message = asRecord(data.message);
-  const content = Array.isArray(message?.content) ? message.content : [];
-  return content
-    .map((item) => asRecord(item))
-    .find((item) => item?.type === "tool-result");
-}
-
-function harnessToolResultText(
-  resultEntry: Record<string, unknown> | undefined,
-): string | undefined {
-  const content = Array.isArray(resultEntry?.content) ? resultEntry.content : [];
-  const texts = content.flatMap((item) => {
-    if (typeof item === "string" && item.trim()) return [item];
-    const text = readString(asRecord(item), "text");
-    return text ? [text] : [];
-  });
-  return texts.length > 0 ? texts.join("\n") : undefined;
-}
-
-function parseHarnessToolArguments(value: unknown): Record<string, unknown> | undefined {
-  const direct = asRecord(value);
-  if (direct) return direct;
-  if (typeof value !== "string" || !value.trim()) return undefined;
-  try {
-    return asRecord(JSON.parse(value));
-  } catch {
-    return undefined;
-  }
-}
-
-function harnessToolDisplayName(value: string): string {
-  const normalized = value.trim().toLowerCase();
-  const knownNames: Record<string, string> = {
-    bash: "Bash",
-    read: "Read",
-    write: "Write",
-    edit: "Edit",
-    glob: "Glob",
-    grep: "Grep",
-  };
-  if (knownNames[normalized]) return knownNames[normalized];
-  const trimmed = value.trim();
-  return trimmed
-    ? `${trimmed.slice(0, 1).toUpperCase()}${trimmed.slice(1)}`
-    : "Tool";
-}
-
-function harnessEventItemId(kind: string, seq: number | undefined): string {
-  return seq === undefined ? `dsh-${kind}-${randomUUID()}` : `dsh-${kind}-${seq}`;
-}
-
-function harnessAssistantItemId(
-  data: Record<string, unknown>,
-  activeTurnId: string,
-): string {
-  // Harness 的 chunk 与最终 message 序号不同，但 turn + step 相同；用这两个坐标
-  // 生成稳定 ID，Console 才能用完整 Markdown 覆盖同一步骤的流式草稿。
-  const turn = harnessEventCoordinate(data.turn) ?? activeTurnId;
-  const step = harnessEventCoordinate(data.step) ?? "current";
-  return boundedHarnessText(`dsh-assistant-${turn}-${step}`, 200);
-}
-
-function harnessEventCoordinate(value: unknown): string | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return Math.trunc(value).toString();
-  }
-  if (typeof value === "string" && value.trim()) {
-    return boundedHarnessText(value.trim(), 80);
-  }
-  const objectId = readString(asRecord(value), "id");
-  return objectId ? boundedHarnessText(objectId, 80) : undefined;
-}
-
-function harnessAssistantMessageText(
-  data: Record<string, unknown>,
-): string | undefined {
-  const message = asRecord(data.message);
-  const content = Array.isArray(message?.content) ? message.content : [];
-  const text = content.flatMap((item) => {
-    const record = asRecord(item);
-    if (record?.type !== "text") return [];
-    const value = readTextChunk(record, "text");
-    return value === undefined ? [] : [value];
-  }).join("");
-  return text.length > 0 ? text : undefined;
-}
-
-function boundedHarnessText(value: string, maxChars: number): string {
-  return value.length <= maxChars ? value : `${value.slice(0, maxChars)}…`;
-}
-
-function boundedOptionalHarnessText(
-  value: string | undefined,
-  maxChars: number,
-): string | undefined {
-  return value ? boundedHarnessText(value, maxChars) : undefined;
-}
-
-function truncateHarnessToolOutput(value: string): string {
-  if (value.length <= MAX_HARNESS_TOOL_OUTPUT_CHARS) return value;
-  return `${value.slice(0, MAX_HARNESS_TOOL_OUTPUT_CHARS)}${HARNESS_TOOL_OUTPUT_TRUNCATION_NOTICE}`;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
-
-function readString(
-  record: Record<string, unknown> | undefined,
-  key: string,
-): string | undefined {
-  const value = record?.[key];
-  return typeof value === "string" && value.trim() ? value : undefined;
-}
-
-function readTextChunk(
-  record: Record<string, unknown> | undefined,
-  key: string,
-): string | undefined {
-  const value = record?.[key];
-  // Markdown 的段落和列表可能由独立空白 chunk 承载，不能使用 trim() 判空。
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function readNumber(
-  record: Record<string, unknown>,
-  key: string,
-): number | undefined {
-  const value = record[key];
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.trunc(value)
-    : undefined;
-}
-
-function readPositiveInteger(
-  record: Record<string, unknown>,
-  key: string,
-): number | undefined {
-  const value = record[key];
-  return typeof value === "number"
-    && Number.isSafeInteger(value)
-    && value > 0
-    ? value
-    : undefined;
-}
-
-function compactRemoteError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.slice(0, 500);
 }

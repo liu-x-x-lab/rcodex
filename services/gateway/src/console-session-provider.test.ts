@@ -126,9 +126,10 @@ test("日常助手只呈现支持的 Provider 且保留明确的官方或兼容�
     { provider: "codex", providerConfigId: "compatible", providerType: "openai-compatible", enabled: true },
     ...providerSummary.models.providers,
   ] } };
-  assert.deepEqual(enabledSessionProviderCatalogs(summary, "assistant").map((p) => p.providerConfigId), ["official", "compatible", "openclaw-id"]);
+  assert.deepEqual(enabledSessionProviderCatalogs(summary, "assistant").map((p) => p.providerConfigId), ["official", "compatible", "openclaw-id", "harness-id", "claude-id"]);
+  assert.equal(resolveSessionProviderCatalog(summary, "disabled-id", "", "assistant"), undefined);
   assert.equal(defaultSessionProviderOptionValue(summary, "official", "assistant"), "official");
   assert.equal(defaultSessionProviderOptionValue(summary, "compatible", "assistant"), "compatible");
   assert.equal(defaultSessionProviderOptionValue(summary, "deleted", "assistant"), "deleted");
-  assert.equal(resolveSessionProviderCatalog(summary, "harness-id", "", "assistant"), undefined);
+  assert.equal(resolveSessionProviderCatalog(summary, "harness-id", "", "assistant")?.providerConfigId, "harness-id");
 });

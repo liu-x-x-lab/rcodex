@@ -1,3 +1,4 @@
+import { applyGatewayProxyEnv } from "./network-proxy-service.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +9,7 @@ const VERSION_PROBE_TIMEOUT_MS = 4_000;
 const VERSION_CACHE_TTL_MS = 2 * 60_000;
 const VERSION_PROBE_MAX_BYTES = 64 * 1024;
 const PROBE_ENV_KEYS = new Set(
-  "PATH PATHEXT COMSPEC SYSTEMROOT HOME USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR TEMP TMP TMPDIR LANG LC_ALL HTTPS_PROXY HTTP_PROXY NO_PROXY SSL_CERT_FILE NODE_EXTRA_CA_CERTS DEVECO_RUNTIME".split(" "),
+  "PATH PATHEXT COMSPEC SYSTEMROOT HOME USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR TEMP TMP TMPDIR LANG LC_ALL HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY SSL_CERT_FILE NODE_EXTRA_CA_CERTS DEVECO_RUNTIME".split(" "),
 );
 
 /**
@@ -48,9 +49,9 @@ function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean
 
 function filterProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // 探测版本时仅透传路径与运行时白名单变量，不向子进程泄露 Gateway 密钥或 Provider Token。
-  return Object.fromEntries(
+  return applyGatewayProxyEnv(Object.fromEntries(
     Object.entries(env).filter(([key, value]) => value !== undefined && PROBE_ENV_KEYS.has(key.toUpperCase())),
-  );
+  ));
 }
 
 /** 解析顺序：显式配置（RCODEX_DEVECO_CODE_COMMAND）> PATH 探测 > HAP 内置路径常量（非 Windows）。 */
@@ -71,6 +72,14 @@ export function findDevecoCodeExecutable(
       pathApi.join(home, ".local", "bin"),
       pathApi.join(home, "bin"),
     );
+    // 仅在鸿蒙补查用户工具目录，保持其他系统原有的命令解析顺序。
+    if (String(platform) === "openharmony") {
+      searchDirs.push(
+        pathApi.join(home, "opt", "bin"),
+        pathApi.join(home, ".harmonybrew", "bin"),
+        pathApi.join(home, "npm", "bin"),
+      );
+    }
   }
 
   const configured = env.RCODEX_DEVECO_CODE_COMMAND?.trim();

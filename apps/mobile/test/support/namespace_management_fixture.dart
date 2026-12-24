@@ -81,12 +81,15 @@ Finder namespaceCard(GatewayNamespace namespace) =>
 
 Finder namespaceField(GatewayNamespace namespace, String label) =>
     find.descendant(
-      of: namespaceCard(namespace),
+      of: find.byKey(ValueKey('space-editor-${namespace.id}')),
       matching: find.widgetWithText(TextField, label),
     );
 
 Finder namespaceAction(GatewayNamespace namespace, String label) =>
-    find.descendant(of: namespaceCard(namespace), matching: find.text(label));
+    find.descendant(
+      of: find.byKey(ValueKey('space-editor-${namespace.id}')),
+      matching: find.text(label),
+    );
 
 Future<void> tapNamespaceControl(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);
@@ -94,7 +97,7 @@ Future<void> tapNamespaceControl(WidgetTester tester, Finder target) async {
   expect(target.hitTestable(), findsOneWidget);
   await tester.tap(target);
   await tester.pump();
-  await tester.pump(const Duration(milliseconds: 250));
+  await tester.pump(const Duration(milliseconds: 450));
   if (find.byKey(const ValueKey('app-toast')).evaluate().isNotEmpty) {
     await tester.pump(const Duration(seconds: 2));
   }
@@ -103,7 +106,7 @@ Future<void> tapNamespaceControl(WidgetTester tester, Finder target) async {
 Future<void> toggleNamespace(WidgetTester tester, GatewayNamespace namespace) =>
     tapNamespaceControl(
       tester,
-      find.byKey(ValueKey('namespace-header-${namespace.id}')),
+      find.byKey(ValueKey('namespace-edit-${namespace.id}')),
     );
 
 Future<void> editNamespaceField(

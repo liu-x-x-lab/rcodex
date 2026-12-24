@@ -18,7 +18,7 @@ void main() {
   final themes = {
     'light': AppThemeFactory.professionalLight(),
     'dark': AppThemeFactory.developerDark(),
-    'paseo': AppThemeFactory.paseoLight(),
+    'warmPaper': AppThemeFactory.warmPaper(),
   };
   const scenes = [
     'runs',
@@ -174,7 +174,9 @@ void main() {
                   findsOneWidget,
                 );
                 expect(
-                  find.byKey(const ValueKey('session-runtime-effort-stop-default')),
+                  find.byKey(
+                    const ValueKey('session-runtime-effort-stop-default'),
+                  ),
                   findsNothing,
                 );
                 final controlsRect = tester.getRect(panel);
@@ -251,18 +253,20 @@ void main() {
             }
             if (sheet.evaluate().isNotEmpty) {
               final rect = tester.getRect(sheet);
-              // 当前底部弹层为全宽表面；严格检查正文留白，而不是旧的表面外边距。
-              expect(rect.left, 0);
-              expect(rect.right, width);
-              for (final text in find
-                  .descendant(of: sheet, matching: find.byType(Text))
-                  .evaluate()) {
+              // 窄屏收紧外距，正文仍需至少 12dp 内距。
+              final inset = width < 360 ? 8.0 : 12.0;
+              expect(rect.left, inset);
+              expect(rect.right, width - inset);
+              for (final text
+                  in find
+                      .descendant(of: sheet, matching: find.byType(Text))
+                      .evaluate()) {
                 final content = tester.getRect(find.byWidget(text.widget));
                 expect(content.left, greaterThanOrEqualTo(rect.left + 12));
                 expect(content.right, lessThanOrEqualTo(rect.right - 12));
               }
               expect(rect.top, greaterThanOrEqualTo(44));
-              expect(rect.bottom, lessThanOrEqualTo(height - 34 - 12));
+              expect(rect.bottom, lessThanOrEqualTo(height - 34 - inset));
               // 标题和最后一项均可通过同一弹层滚动到达，未挤出屏幕。
               final scroll = find
                   .descendant(of: sheet, matching: find.byType(Scrollable))

@@ -11,13 +11,12 @@ export const undoRecordKey = (sessionId: string, turnId: string): string => undo
 /** 内容与小型操作日志分开保存；更新状态不重复写入整份源码。 */
 export class TurnFileUndoStore {
   private index: StoredIndex = {};
-  private readonly initialization: Promise<void>;
   private tail: Promise<unknown> = Promise.resolve();
   private readonly pinned = new Map<string, number>();
-  private failed = false;
+  private needsReload = true;
   constructor(readonly root: string, private readonly limits: { bytes: number; records: number; retentionMs: number } = {
     bytes: UNDO_LIMITS.storeBytes, records: UNDO_LIMITS.records, retentionMs: UNDO_LIMITS.retentionMs,
-  }) { this.initialization = this.initialize(); this.initialization.catch(() => undefined); }
+  }) {}
 
   pin(sessionId: string, turnId: string): () => void {
     const key = undoRecordKey(sessionId, turnId);
@@ -25,16 +24,23 @@ export class TurnFileUndoStore {
     return () => { const count = (this.pinned.get(key) ?? 1) - 1; if (count) this.pinned.set(key, count); else this.pinned.delete(key); };
   }
 
-  private async initialize(): Promise<void> {
-    await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
-    const stat = await fs.lstat(this.root);
+  private async initialize(readOnly: boolean): Promise<void> {
+    if (!readOnly) await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
+    const stat = await fs.lstat(this.root).catch(error => {
+      if (readOnly && error.code === "ENOENT" && !Object.keys(this.index).length) return undefined;
+      throw error;
+    });
+    if (!stat) return;
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new TurnFileUndoError("storage_error");
-    await fs.chmod(this.root, 0o700);
-    await syncUndoDirectory(path.dirname(this.root));
+    if (!readOnly) {
+      await fs.chmod(this.root, 0o700);
+      await syncUndoDirectory(path.dirname(this.root));
+    }
     const indexBytes = await readBoundedFile(path.join(this.root, "index.json"), 1024 * 1024).catch((error) => {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
       throw new TurnFileUndoError("storage_error");
     });
+    if (!indexBytes && Object.keys(this.index).length) throw new TurnFileUndoError("storage_error");
     try {
       const raw = indexBytes ? JSON.parse(indexBytes.toString("utf8")) as StoredIndex : {};
       if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).length > 1024) throw new Error("invalid index");
@@ -51,6 +57,7 @@ export class TurnFileUndoStore {
       }
       this.index = raw;
     } catch { throw new TurnFileUndoError("storage_error"); }
+    if (readOnly) return;
     const directory = await fs.opendir(this.root);
     for await (const item of directory) {
       if ((validHash(item.name) && !this.index[item.name]) || /^index\.json\.tmp-/.test(item.name)) {
@@ -58,12 +65,17 @@ export class TurnFileUndoStore {
       }
     }
     await this.prune();
-    await this.persistIndex(this.index);
+    if (!indexBytes) await this.persistIndex(this.index);
   }
 
   private async serialized<T>(work: () => Promise<T>): Promise<T> {
-    await this.initialization;
-    const task = this.tail.then(() => { if (this.failed) throw new TurnFileUndoError("storage_error"); return work(); });
+    const task = this.tail.then(async () => {
+      if (this.needsReload) {
+        await this.initialize(false);
+        this.needsReload = false;
+      }
+      return work();
+    });
     this.tail = task.catch(() => undefined);
     return task;
   }
@@ -82,11 +94,11 @@ export class TurnFileUndoStore {
   }
 
   async get(sessionId: string, turnId: string): Promise<UndoRecord | undefined> {
-    await this.initialization; await this.tail;
-    if (this.failed) throw new TurnFileUndoError("storage_error");
-    const key = undoRecordKey(sessionId, turnId), entry = this.index[key];
-    if (!entry || (entry.state !== "applying" && entry.updatedAt < Date.now() - this.limits.retentionMs)) return undefined;
-    return this.readRecord(key);
+    return this.serialized(async () => {
+      const key = undoRecordKey(sessionId, turnId), entry = this.index[key];
+      if (!entry || (entry.state !== "applying" && entry.updatedAt < Date.now() - this.limits.retentionMs)) return undefined;
+      return this.readRecord(key);
+    });
   }
 
   async image(record: UndoRecord, image: UndoImage | null): Promise<Buffer | null> {
@@ -99,9 +111,9 @@ export class TurnFileUndoStore {
   }
 
   private async persistIndex(next: StoredIndex): Promise<void> {
-    // 落盘错误可能发生于 rename 之后；本进程停止后续操作，等待重启从磁盘重新确定状态。
+    // 落盘错误可能发生于 rename 之后；下一次访问先从磁盘恢复，禁止沿用旧索引。
     try { await writeUndoJson(path.join(this.root, "index.json"), next); this.index = next; }
-    catch { this.failed = true; throw new TurnFileUndoError("storage_error"); }
+    catch { this.needsReload = true; throw new TurnFileUndoError("storage_error"); }
   }
 
   async save(record: UndoRecord, contents?: Map<string, Buffer>): Promise<void> {
@@ -132,11 +144,11 @@ export class TurnFileUndoStore {
         if (record.state === "applying") await this.persistIndex({ ...this.index, [key]: entry });
         await writeUndoJson(path.join(directory, "record.json"), record);
         await syncUndoDirectory(this.root);
-        // 先保存内容与记录，最后登记；索引失败时保留目录，交由重启核验。
+        // 先保存内容与记录，最后登记；索引失败时保留目录，交由下次访问核验。
         registered = true;
         await this.persistIndex({ ...this.index, [key]: entry });
       } catch (error) {
-        if (!registered && !this.failed) await fs.rm(directory, { recursive: true, force: true });
+        if (!registered && !this.needsReload) await fs.rm(directory, { recursive: true, force: true });
         throw error;
       }
     });
@@ -167,13 +179,17 @@ export class TurnFileUndoStore {
   }
 
   async interruptedRecords(): Promise<UndoRecord[]> {
-    await this.initialization; await this.tail;
-    if (this.failed) throw new TurnFileUndoError("storage_error");
-    const records: UndoRecord[] = [];
-    for (const [key, entry] of Object.entries(this.index)) {
-      if (entry.state === "applying") records.push(await this.readRecord(key));
-    }
-    return records;
+    // 发消息只需核验中断记录，满盘时不能依赖索引重写或清理成功。
+    const task = this.tail.then(async () => {
+      if (this.needsReload) await this.initialize(true);
+      const records: UndoRecord[] = [];
+      for (const [key, entry] of Object.entries(this.index)) {
+        if (entry.state === "applying") records.push(await this.readRecord(key));
+      }
+      return records;
+    });
+    this.tail = task.catch(() => undefined);
+    return task;
   }
 
   async deleteSession(sessionId: string): Promise<void> {
@@ -184,5 +200,5 @@ export class TurnFileUndoStore {
     });
   }
 
-  async flush(): Promise<void> { await this.initialization; await this.tail; }
+  async flush(): Promise<void> { await this.serialized(async () => undefined); }
 }

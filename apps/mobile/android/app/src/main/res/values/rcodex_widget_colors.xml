@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rcodex_widget_card_bg">#FAF9F6</color>
+    <color name="rcodex_widget_card_stroke">#1420201E</color>
+    <color name="rcodex_widget_dock_bg">#F2F0EB</color>
+    <color name="rcodex_widget_divider">#1420201E</color>
+    <color name="rcodex_widget_text_primary">#1A1918</color>
+    <color name="rcodex_widget_text_secondary">#57544F</color>
+    <color name="rcodex_widget_text_muted">#6E6A63</color>
+    <color name="rcodex_widget_working">#D94E2A</color>
+    <color name="rcodex_widget_working_bg">#FCECE6</color>
+    <color name="rcodex_widget_working_text">#B33514</color>
+    <color name="rcodex_widget_working_fade">#38D94E2A</color>
+    <color name="rcodex_widget_waiting">#D97706</color>
+    <color name="rcodex_widget_waiting_bg">#FEF4DC</color>
+    <color name="rcodex_widget_waiting_text">#964B04</color>
+    <color name="rcodex_widget_waiting_fade">#38D97706</color>
+    <color name="rcodex_widget_blocked">#C23B32</color>
+    <color name="rcodex_widget_blocked_bg">#FCEAEA</color>
+    <color name="rcodex_widget_blocked_text">#B42B23</color>
+    <color name="rcodex_widget_blocked_fade">#38C23B32</color>
+    <color name="rcodex_widget_idle">#8C8982</color>
+    <color name="rcodex_widget_idle_bg">#EEEDE8</color>
+    <color name="rcodex_widget_idle_text">#57544F</color>
+    <color name="rcodex_widget_idle_fade">#388C8982</color>
+</resources>

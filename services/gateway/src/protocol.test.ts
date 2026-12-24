@@ -32,8 +32,10 @@ test("协议公开日常助手运行能力", () => {
   );
 });
 
-test("协议声明统一 Agent 时间线消息", () => {
+test("协议声明统一 Agent 时间线与 BotGroup/TaskBot 增量通知", () => {
   assert.equal(SERVER_MESSAGE_TYPES.includes("session-timeline"), true);
+  assert.equal(SERVER_MESSAGE_TYPES.includes("botgroup-update"), true);
+  assert.equal(SERVER_MESSAGE_TYPES.includes("taskbot-update"), true);
 });
 
 test("协议声明统一扩展中心并保留 Codex 兼容路由", () => {

@@ -54,8 +54,6 @@ class AppUsageReportService {
        _now = now ?? DateTime.now,
        _random = random ?? Random.secure();
 
-  static final AppUsageReportService instance = AppUsageReportService();
-
   static const String enabledKey = 'app_usage_report_enabled';
   static const String installIdKey = 'app_usage_report_install_id';
   static const String lastDayKey = 'app_usage_report_last_day';

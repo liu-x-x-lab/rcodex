@@ -78,7 +78,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('错误弹窗可选择文本，并沿用实体圆角和轻阴影', (tester) async {
+  testWidgets('更新失败内联展示并允许重试', (tester) async {
     final api = UpdateTestApi()
       ..read = () async => throw const GatewayApiException(
         statusCode: 404,
@@ -86,19 +86,13 @@ void main() {
       );
     await mount(tester, api);
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.byType(SelectableText), findsWidgets);
-    final context = tester.element(find.byType(AlertDialog));
-    final theme = Theme.of(context).dialogTheme;
-    expect(
-      (theme.shape as RoundedRectangleBorder).borderRadius,
-      BorderRadius.circular(24),
-    );
-    expect(theme.elevation, 3);
-    expect(theme.backgroundColor!.a, 1);
-    await tester.tap(find.text('关闭'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('重试'), findsOneWidget);
+    api.read = null;
+    await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
-    expect(find.text('下载并安装'), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    expect(find.text('下载并安装'), findsOneWidget);
   });
 
   testWidgets('源码部署同版本显示已是最新，不要求更新', (tester) async {
@@ -109,7 +103,7 @@ void main() {
     expect(find.text('已是最新版本'), findsOneWidget);
     expect(find.text('目标版本：1.5.2'), findsNothing);
     expect(find.text('请在部署设备上更新'), findsNothing);
-    expect(find.text('此 Gateway 不是通过全局 npm 安装，请在部署设备上更新。'), findsNothing);
+    expect(find.text('当前服务端非托管安装，请在部署设备上手动更新。'), findsNothing);
     expect(find.text('下载并安装'), findsNothing);
     expect(find.text('重启并生效'), findsNothing);
     expect(api.calls, ['get', 'diagnostics']);
@@ -135,10 +129,10 @@ void main() {
     await mount(tester, api);
     await tester.pumpAndSettle();
     expect(find.text('请重新检查更新状态'), findsOneWidget);
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
     expect(find.text('已是最新版本'), findsNothing);
     expect(find.text('请在部署设备上更新'), findsNothing);
-    expect(find.text('此 Gateway 不是通过全局 npm 安装，请在部署设备上更新。'), findsNothing);
+    expect(find.text('当前服务端非托管安装，请在部署设备上手动更新。'), findsNothing);
   });
 
   for (final option in [

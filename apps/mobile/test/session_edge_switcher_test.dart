@@ -9,20 +9,31 @@ import 'package:remote_vibecoding_mobile/models/remote_session.dart';
 import 'package:remote_vibecoding_mobile/models/session_edge_switcher.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_edge_switcher.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_console_pixel_status.dart';
+import 'session_screen_sources.dart';
 
 void main() {
   tearDown(() => AppText.setLocalePreset(AppLocalePreset.zh));
 
   test('SessionsScreen 保持接入边缘切换条和位置持久化', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
+    final source = sessionsSourceCode();
 
     expect(source, contains('SessionEdgeSwitcherOverlay('));
     expect(source, contains('buildSessionEdgeCandidates('));
     expect(source, contains('loadSessionEdgePlacement()'));
-    expect(source, contains('saveSessionEdgePlacement('));
-    expect(source, contains('SessionResultSeenStore'));
-    expect(source, contains('_refreshSessionResultUnread()'));
-    expect(source, contains('unreadSessionIds: _unreadSessionIds'));
+    expect(
+      File(
+        'lib/features/sessions/state/session_preferences_controller.dart',
+      ).readAsStringSync(),
+      contains('saveSessionEdgePlacement('),
+    );
+    expect(
+      File(
+        'lib/features/sessions/state/session_preferences_controller.dart',
+      ).readAsStringSync(),
+      contains('SessionResultSeenStore'),
+    );
+    expect(source, contains('refreshSessionResultUnread()'));
+    expect(source, contains('unreadSessionIds: _shell.prefs.unreadSessionIds'));
     expect(source, contains('requestedSessionId'));
     expect(source, contains('_applyRequestedSessionOpen'));
     expect(source, isNot(contains('SessionConclusionTracker')));

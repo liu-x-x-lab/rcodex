@@ -334,6 +334,7 @@ test("扩展方法使用 Codex app-server 稳定协议参数", async () => {
   await client.listHooks("/data/project");
   await client.refreshMcpServers();
   await client.readAccount();
+  await client.readAccount({ refreshToken: true, providerConfigId: "official", codexAccountId: "slot-1" });
   await client.readAccountRateLimits();
   await client.readAccountUsage();
   assert.equal(
@@ -398,6 +399,10 @@ test("扩展方法使用 Codex app-server 稳定协议参数", async () => {
     {
       method: "account/read",
       params: { refreshToken: false },
+    },
+    {
+      method: "account/read",
+      params: { refreshToken: true, providerConfigId: "official", codexAccountId: "slot-1" },
     },
     {
       method: "account/rateLimits/read",

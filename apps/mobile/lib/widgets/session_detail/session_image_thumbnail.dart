@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../features/session_detail/state/preview_access.dart';
 import '../../models/auth_config.dart';
 import '../../models/chat_image.dart';
-import '../../services/session_image_catalog.dart';
 import '../chat_image_preview.dart';
 import '../resolved_markdown_image.dart';
 

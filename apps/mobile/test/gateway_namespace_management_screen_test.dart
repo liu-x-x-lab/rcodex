@@ -51,7 +51,8 @@ void main() {
       ),
     );
     await _pumpAsync(tester);
-    await tester.tap(find.text('设备 B'));
+    await tester.tap(find.byIcon(Icons.edit_outlined).last);
+    await tester.pumpAndSettle();
     await tester.pump();
 
     final nameField = tester.widget<TextField>(
@@ -63,7 +64,7 @@ void main() {
     expect(changes, 0);
   });
 
-  testWidgets('Gateway 空间使用纵向折叠卡片并在确认后切换', (tester) async {
+  testWidgets('点击空间主体直接切换', (tester) async {
     SharedPreferences.setMockInitialValues({});
     var nextId = 0;
     final repository = GatewayNamespaceRepository(
@@ -102,28 +103,14 @@ void main() {
 
     await tester.tap(find.text('设备 B'));
     await tester.pump();
-    expect(find.text('切换到此空间'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('切换到此空间'));
-    await tester.pump();
-    await tester.tap(find.text('切换到此空间'));
-    await tester.pump(const Duration(milliseconds: 220));
-
-    expect(find.text('切换到“设备 B”？'), findsOneWidget);
-    expect(changed, isNull);
-
-    await tester.tap(find.widgetWithText(FilledButton, '切换'));
-    await _pumpAsync(tester);
-
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
     expect(changed?.name, '设备 B');
     expect((await repository.load()).active?.name, '设备 B');
-    final nameField = tester.widget<TextField>(
-      find.byKey(const ValueKey('namespace-name-field')),
-    );
-    expect(nameField.controller?.text, '设备 B');
+    expect(find.byType(TextField), findsNothing);
   });
 
-  testWidgets('取消切换时保持当前 Gateway 空间', (tester) async {
+  testWidgets('点击当前空间保持当前 Gateway 空间', (tester) async {
     SharedPreferences.setMockInitialValues({});
     var nextId = 0;
     final repository = GatewayNamespaceRepository(
@@ -151,15 +138,8 @@ void main() {
     );
     await _pumpAsync(tester);
 
-    await tester.tap(find.text('设备 B'));
-    await tester.pump();
-    await tester.ensureVisible(find.text('切换到此空间'));
-    await tester.pump();
-    await tester.tap(find.text('切换到此空间'));
-    await tester.pump(const Duration(milliseconds: 220));
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
-    await tester.pump(const Duration(milliseconds: 220));
-
+    await tester.tap(find.text('设备 A').last);
+    await tester.pumpAndSettle();
     expect((await repository.load()).active?.name, '设备 A');
   });
 
@@ -192,7 +172,8 @@ void main() {
     );
     await _pumpAsync(tester);
 
-    await tester.tap(find.text('设备 B'));
+    await tester.tap(find.byIcon(Icons.edit_outlined).last);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.ensureVisible(find.text('删除空间'));
     await tester.pump();
@@ -200,18 +181,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 220));
 
     expect(find.text('删除“设备 B”？'), findsOneWidget);
-    expect(
-      find.text('将清除这个空间在手机上的登录信息和本地缓存，不会删除 Gateway 上的会话与数据。'),
-      findsOneWidget,
-    );
+    expect(find.text('将清除这个空间在手机上的登录信息和本地缓存，不会删除服务端上的会话与数据。'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '取消'));
     await tester.pump(const Duration(milliseconds: 220));
 
     expect((await repository.load()).namespaces, hasLength(2));
-    expect(
-      find.byWidgetPredicate((widget) => widget is Text && widget.data == '设备 B'),
-      findsOneWidget,
-    );
+    expect(find.text('设备 B'), findsOneWidget);
   });
 
   testWidgets('删除非当前空间时保持当前空间且不触发切换', (tester) async {
@@ -244,7 +219,8 @@ void main() {
     );
     await _pumpAsync(tester);
 
-    await tester.tap(find.text('设备 B'));
+    await tester.tap(find.byIcon(Icons.edit_outlined).last);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.ensureVisible(find.text('删除空间'));
     await tester.pump();
@@ -288,7 +264,8 @@ void main() {
     );
     await _pumpAsync(tester);
 
-    await tester.tap(find.text('设备 A').first);
+    await tester.tap(find.byIcon(Icons.edit_outlined).first);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.ensureVisible(find.text('删除空间'));
     await tester.pump();
@@ -301,7 +278,8 @@ void main() {
     expect((await repository.load()).active?.id, second.id);
     await tester.ensureVisible(find.text('设备 B'));
     await tester.pump();
-    await tester.tap(find.text('设备 B'));
+    await tester.tap(find.byIcon(Icons.edit_outlined).last);
+    await tester.pumpAndSettle();
     await tester.pump();
     final nameField = tester.widget<TextField>(
       find.byKey(const ValueKey('namespace-name-field')),
@@ -337,7 +315,8 @@ void main() {
     );
     await _pumpAsync(tester);
 
-    await tester.tap(find.text('设备 A').first);
+    await tester.tap(find.byIcon(Icons.edit_outlined).first);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.ensureVisible(find.text('删除空间'));
     await tester.pump();
@@ -381,7 +360,8 @@ void main() {
     );
     await _pumpAsync(tester);
 
-    await tester.tap(find.text('设备 B'));
+    await tester.tap(find.byIcon(Icons.edit_outlined).last);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.ensureVisible(find.text('删除空间'));
     await tester.pump();
@@ -391,10 +371,12 @@ void main() {
     await tester.pump();
 
     expect(find.text('正在删除...'), findsOneWidget);
-    final switchButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '切换到此空间'),
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('namespace-name-field')))
+          .enabled,
+      isFalse,
     );
-    expect(switchButton.onPressed, isNull);
 
     gate.complete();
     await _pumpAsync(tester);
@@ -421,7 +403,8 @@ void main() {
     );
     await _pumpAsync(tester);
 
-    await tester.tap(find.text('设备 A').first);
+    await tester.tap(find.byIcon(Icons.edit_outlined).first);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.ensureVisible(find.text('删除空间'));
     await tester.pump();
@@ -431,6 +414,7 @@ void main() {
     await _pumpAsync(tester);
 
     expect(find.text('模拟删除失败'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
     expect((await repository.load()).namespaces, hasLength(1));
     final deleteButton = tester.widget<TextButton>(
       find.widgetWithText(TextButton, '删除空间'),
@@ -442,6 +426,7 @@ void main() {
 Future<void> _pumpAsync(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 120));
+  await tester.pump(const Duration(milliseconds: 450));
   await tester.pump(const Duration(milliseconds: 220));
 }
 

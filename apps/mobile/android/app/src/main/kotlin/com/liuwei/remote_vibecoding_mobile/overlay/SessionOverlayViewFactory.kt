@@ -3,14 +3,18 @@ package com.liuwei.remote_vibecoding_mobile.overlay
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import com.liuwei.remote_vibecoding_mobile.widget.WidgetOverlaySessionSummary
 
 internal class SessionOverlayViewFactory(
@@ -75,11 +79,12 @@ internal class SessionOverlayViewFactory(
             setPadding(0, dp(PANEL_PADDING_VERTICAL_DP), 0, dp(PANEL_PADDING_VERTICAL_DP))
         }
         for (session in snapshot.sessions) {
+            val seenKey = SessionOverlayPreferences.overlaySeenKey(session.kind, session.id)
             sessionList.addView(
                 createSessionSlot(
                     namespaceId = snapshot.namespaceId,
                     session = session,
-                    unread = unreadSessionIds.contains(session.id),
+                    unread = unreadSessionIds.contains(seenKey),
                 ),
                 fixedLayout(PANEL_SURFACE_WIDTH_DP, ITEM_EXTENT_DP),
             )
@@ -184,22 +189,29 @@ internal class SessionOverlayViewFactory(
         namespaceId: String,
         session: WidgetOverlaySessionSummary,
         unread: Boolean,
-    ): FrameLayout {
-        val seedColor = seedColor(session.id)
+    ): LinearLayout {
+        val seedColor = seedColor("${session.kind}:${session.id}")
         val surfaceColor = panelSurfaceColor()
-        val tile = FrameLayout(appContext).apply {
+        val dark = isDarkTheme()
+        val row = LinearLayout(appContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            contentDescription = session.title.ifBlank { "打开会话" }
+            setPadding(dp(8), dp(4), dp(10), dp(4))
+            contentDescription = buildAccessibilityLabel(session)
+            setOnClickListener { onSessionTap(namespaceId, session) }
+        }
+
+        val tile = FrameLayout(appContext).apply {
             background = createSessionTileBackground(seedColor)
             outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true
-            setOnClickListener { onSessionTap(namespaceId, session) }
         }
         tile.addView(
             SessionOverlayPixelAvatarView(
                 context = appContext,
-                seed = session.id,
+                seed = "${session.kind}:${session.id}",
                 status = session.status,
                 color = pixelColor(session.status),
             ),
@@ -215,7 +227,7 @@ internal class SessionOverlayViewFactory(
                         setStroke(dp(2), surfaceColor)
                     }
                 },
-                FrameLayout.LayoutParams(dp(9), dp(9), Gravity.START or Gravity.BOTTOM).apply {
+                FrameLayout.LayoutParams(dp(8), dp(8), Gravity.START or Gravity.BOTTOM).apply {
                     marginStart = dp(1)
                     bottomMargin = dp(1)
                 },
@@ -235,17 +247,129 @@ internal class SessionOverlayViewFactory(
                 bottomMargin = dp(1)
             },
         )
+        row.addView(tile, LinearLayout.LayoutParams(dp(SESSION_TILE_SIZE_DP), dp(SESSION_TILE_SIZE_DP)))
 
-        return FrameLayout(appContext).apply {
-            addView(
-                tile,
-                FrameLayout.LayoutParams(
-                    dp(SESSION_TILE_SIZE_DP),
-                    dp(SESSION_TILE_SIZE_DP),
-                    Gravity.CENTER,
-                ),
+        val textColumn = LinearLayout(appContext).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val titleRow = LinearLayout(appContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val kindTag = createKindBadge(session.kind, dark)
+        titleRow.addView(
+            kindTag,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = dp(5)
+            },
+        )
+
+        val titleView = TextView(appContext).apply {
+            text = session.title.ifBlank { defaultTitleForKind(session.kind) }
+            setTextColor(if (dark) Color.rgb(241, 245, 249) else Color.rgb(15, 23, 42))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+        }
+        titleRow.addView(
+            titleView,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        textColumn.addView(
+            titleRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        val summaryText = session.summary.trim()
+        if (summaryText.isNotEmpty()) {
+            val summaryView = TextView(appContext).apply {
+                text = summaryText
+                setTextColor(if (dark) Color.rgb(148, 163, 184) else Color.rgb(71, 85, 105))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                maxLines = 1
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+            }
+            textColumn.addView(
+                summaryView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = dp(2)
+                },
             )
         }
+
+        row.addView(
+            textColumn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
+            },
+        )
+        return row
+    }
+
+    private fun createKindBadge(kind: String, dark: Boolean): TextView {
+        val (label, bgColor, fgColor) = when (kind) {
+            "botgroup" -> Triple(
+                "群",
+                if (dark) Color.argb(90, 124, 58, 237) else Color.argb(34, 124, 58, 237),
+                if (dark) Color.rgb(216, 180, 254) else Color.rgb(109, 40, 217),
+            )
+            "taskbot" -> Triple(
+                "员",
+                if (dark) Color.argb(90, 8, 145, 178) else Color.argb(34, 8, 145, 178),
+                if (dark) Color.rgb(103, 232, 249) else Color.rgb(14, 116, 144),
+            )
+            else -> Triple(
+                "会话",
+                if (dark) Color.argb(72, 100, 116, 139) else Color.argb(28, 100, 116, 139),
+                if (dark) Color.rgb(203, 213, 225) else Color.rgb(71, 85, 105),
+            )
+        }
+        return TextView(appContext).apply {
+            text = label
+            setTextColor(fgColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            isSingleLine = true
+            includeFontPadding = false
+            setPadding(dp(4), dp(1), dp(4), dp(1))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(5).toFloat()
+                setColor(bgColor)
+            }
+        }
+    }
+
+    private fun defaultTitleForKind(kind: String): String {
+        return when (kind) {
+            "botgroup" -> "协作群"
+            "taskbot" -> "智能体"
+            else -> "会话"
+        }
+    }
+
+    private fun buildAccessibilityLabel(session: WidgetOverlaySessionSummary): String {
+        val kindName = defaultTitleForKind(session.kind)
+        val title = session.title.ifBlank { kindName }
+        val summary = session.summary.trim()
+        return if (summary.isNotEmpty()) "$kindName $title，$summary" else "$kindName $title"
     }
 
     private fun createSessionTileBackground(seedColor: Int): GradientDrawable {
@@ -331,13 +455,13 @@ internal class SessionOverlayViewFactory(
         const val HANDLE_VISIBLE_HEIGHT_DP = 52
         const val HANDLE_WINDOW_WIDTH_DP = 22
         const val HANDLE_WINDOW_HEIGHT_DP = 64
-        const val PANEL_SURFACE_WIDTH_DP = 56
-        const val PANEL_CORNER_RADIUS_DP = 24
-        const val PANEL_PADDING_VERTICAL_DP = 10
+        const val PANEL_SURFACE_WIDTH_DP = 204
+        const val PANEL_CORNER_RADIUS_DP = 18
+        const val PANEL_PADDING_VERTICAL_DP = 8
         const val SHADOW_MARGIN_DP = 8
-        const val ITEM_EXTENT_DP = 44
-        const val SESSION_TILE_SIZE_DP = 40
-        const val SESSION_AVATAR_SIZE_DP = 24
-        const val SESSION_TILE_CORNER_RADIUS_DP = 12
+        const val ITEM_EXTENT_DP = 46
+        const val SESSION_TILE_SIZE_DP = 34
+        const val SESSION_AVATAR_SIZE_DP = 20
+        const val SESSION_TILE_CORNER_RADIUS_DP = 10
     }
 }

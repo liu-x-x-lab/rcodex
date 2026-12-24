@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_text.dart';
+import '../../theme/app_motion.dart';
 
 class OlderEventsLoadHeader extends StatelessWidget {
   const OlderEventsLoadHeader({
@@ -181,6 +182,7 @@ class OlderEventsLoadingIndicator extends StatelessWidget {
                 width: 22,
                 height: 22,
                 child: CircularProgressIndicator(
+                  value: AppMotion.isReduced(context) ? 0.75 : null,
                   strokeWidth: 2,
                   color: colorScheme.primary,
                   backgroundColor: colorScheme.primary.withValues(alpha: 0.16),

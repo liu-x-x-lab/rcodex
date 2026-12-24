@@ -3,20 +3,20 @@
   --chat-canvas: #f8f8f8; --chat-list: #f4f4f4; --chat-rail: #f0f0f0; --chat-paper: #fbfbfb;
   --chat-ink: #353535; --chat-secondary: #575757; --chat-muted: #686868;
   --chat-edge: rgb(0 0 0 / 6%); --chat-rule: rgb(0 0 0 / 3%); --chat-selected: #e6e6e6;
-  --chat-hover: #ebebeb; --chat-accent: #bc4331;
+  --chat-hover: #ebebeb; --chat-accent: #2563eb;
   --chat-pattern: url("./claw-light.webp");
   --chat-side-shadow: 1px 0 0 rgb(0 0 0 / 4%), 3px 0 8px -5px rgb(0 0 0 / 18%);
   --chat-hover-shadow: inset 0 0 0 1px rgb(0 0 0 / 4%);
   --chat-selection-shadow: inset 0 0 0 1px rgb(0 0 0 / 5%), inset 0 1px 0 rgb(255 255 255 / 65%), 0 1px 2px rgb(0 0 0 / 9%);
   --chat-list-overlay-shadow: 1px 0 var(--chat-edge), 5px 0 18px -6px rgb(0 0 0 / 21%);
   --chat-input-shadow: 0 0 0 1px #0000000f, 0 1px 2px -1px #0000000f, 0 2px 4px #0000000a;
-  --chat-popup-shadow: 0 4px 12px #3c2a1812;
+  --chat-popup-shadow: 0 4px 12px rgb(15 23 42 / 9%);
 }
 :root[data-theme="openclaw"][data-resolved-theme="dark"] {
   --chat-canvas: #1b1b1b; --chat-list: #202020; --chat-rail: #242424; --chat-paper: #292929;
   --chat-ink: #e6e6e6; --chat-secondary: #ccc; --chat-muted: #a7a7a7;
   --chat-edge: rgb(255 255 255 / 9%); --chat-rule: rgb(255 255 255 / 6%); --chat-selected: #363636;
-  --chat-hover: #2a2a2a; --chat-accent: #ee8a76; --chat-pattern: url("./claw-dark.webp");
+  --chat-hover: #2a2a2a; --chat-accent: #60a5fa; --chat-pattern: url("./claw-dark.webp");
   --chat-side-shadow: 1px 0 0 #ffffff0c, 3px 0 8px -4px #0006;
   --chat-hover-shadow: inset 0 0 0 1px #ffffff0d;
   --chat-selection-shadow: inset 0 0 0 1px #ffffff14, inset 0 1px 0 #ffffff0a, 0 1px 3px #0004;
@@ -160,7 +160,7 @@
   }
   :root[data-theme="openclaw"] .session-rail-create-slot .icon-button {
     display: inline-grid; width: 30px; height: 30px; min-height: 30px; border: 0;
-    border-radius: 8px; background: var(--chat-accent); color: white;
+    border-radius: 8px; background: var(--chat-accent); color: var(--primary-foreground);
   }
   .session-rail-vertical .topbar :is(.brand-copy,.tab-button > span) { display: none; }
   .session-rail-vertical .topbar-main-strip { flex: 1; min-height: 0; flex-direction: column; }

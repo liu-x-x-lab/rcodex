@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 
+import '../di/service_registry.dart';
 import '../models/agent_timeline_item.dart';
 import '../models/auth_config.dart';
 import '../models/chat_message.dart';
@@ -67,7 +68,7 @@ class SessionImageGalleryController extends ChangeNotifier {
     GeneratedImageCacheService? cache,
     SessionImagePrefetcher? prefetcher,
   }) : _session = session,
-       cache = cache ?? GeneratedImageCacheService.instance {
+       cache = cache ?? ServiceRegistry.generatedImageCache {
     _prefetcher =
         prefetcher ??
         SessionImagePrefetcher.forSession(
@@ -76,6 +77,9 @@ class SessionImageGalleryController extends ChangeNotifier {
           sessionId: session.id,
           api: api,
           cache: this.cache,
+          // 开屏仅对可见/最新少量图片做有界预取，避免 512MB 级别后台全量拉图。
+          maxPrefetchFiles: 4,
+          maxPrefetchBytes: 8 * 1024 * 1024,
         );
     _restored = _restore();
   }
@@ -91,7 +95,13 @@ class SessionImageGalleryController extends ChangeNotifier {
   List<SessionImageItem> _images = const [];
   List<SessionImageItem> get images => _images;
   bool hasHistoryError = false;
-  bool _disposed = false, _active = true, _started = false, _running = false;
+  bool _disposed = false,
+      _active = true,
+      _started = false,
+      _running = false,
+      _historyScanRequested = false,
+      _historyCompleted = false,
+      _restoredCursors = false;
   String? _before, _cursor;
   int? _revision;
   Timer? _liveTimer, _saveTimer;
@@ -129,16 +139,31 @@ class SessionImageGalleryController extends ChangeNotifier {
     }
     if (!_started && ready) {
       _started = true;
-      _before = before;
-      _cursor = timelineCursor;
-      scheduleMicrotask(_readHistory);
+      if (!_restoredCursors && !_historyCompleted) {
+        _before = before;
+        _cursor = timelineCursor;
+      }
+      if (_historyScanRequested && !_historyCompleted) {
+        scheduleMicrotask(_readHistory);
+      }
+    }
+  }
+
+  /// 用户显式展开/打开图片画廊时才按需分页扫历史，避免进会话即自动扫空全历史。
+  void requestHistoryScan() {
+    if (_disposed || _historyCompleted) return;
+    _historyScanRequested = true;
+    if (_started && _active && (_before != null || _cursor != null)) {
+      unawaited(_readHistory());
     }
   }
 
   void setActive(bool active) {
     _active = active;
     _prefetcher.setActive(active);
-    if (active && _started) unawaited(_readHistory());
+    if (active && _started && _historyScanRequested && !_historyCompleted) {
+      unawaited(_readHistory());
+    }
     if (active) unawaited(_projectLive());
   }
 
@@ -165,12 +190,20 @@ class SessionImageGalleryController extends ChangeNotifier {
   void retryHistory() {
     if (_disposed) return;
     hasHistoryError = false;
+    _historyScanRequested = true;
     notifyListeners();
     unawaited(_readHistory());
   }
 
   Future<void> _readHistory() async {
-    if (_running || !_active || _disposed || hasHistoryError) return;
+    if (_running ||
+        !_active ||
+        _disposed ||
+        hasHistoryError ||
+        !_historyScanRequested ||
+        _historyCompleted) {
+      return;
+    }
     _running = true;
     try {
       await _restored;
@@ -187,7 +220,7 @@ class SessionImageGalleryController extends ChangeNotifier {
           if (_disposed) return;
           final images = await _eventImages(_session, page.events);
           if (_disposed) return;
-          _merge(images);
+          _merge(images, prefetch: false);
           if (page.hasMore &&
               (page.nextBefore == null || page.nextBefore == before)) {
             throw const FormatException('图片历史分页没有推进');
@@ -204,14 +237,23 @@ class SessionImageGalleryController extends ChangeNotifier {
           if (_disposed) return;
           final images = await _timelineImages(_session, page.items);
           if (_disposed) return;
-          _merge(images);
+          _merge(images, prefetch: false);
           if (page.hasMore &&
               (page.nextCursor == null || page.nextCursor == cursor)) {
             throw const FormatException('图片历史分页没有推进');
           }
           _cursor = page.hasMore ? page.nextCursor : null;
         }
+        _restoredCursors = true;
+        if (_before == null && _cursor == null) {
+          _historyCompleted = true;
+        }
+        _scheduleSave();
         await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+      if (_before == null && _cursor == null) {
+        _historyCompleted = true;
+        _scheduleSave();
       }
     } catch (_) {
       if (!_disposed) {
@@ -223,7 +265,16 @@ class SessionImageGalleryController extends ChangeNotifier {
     }
   }
 
-  void _merge(List<SessionImageItem> items, {bool notify = true}) {
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), _save);
+  }
+
+  void _merge(
+    List<SessionImageItem> items, {
+    bool notify = true,
+    bool prefetch = true,
+  }) {
     if (_disposed) return;
     var changed = false;
     for (final item in items) {
@@ -259,12 +310,15 @@ class SessionImageGalleryController extends ChangeNotifier {
         return time != 0 ? time : b.key.compareTo(a.key);
       }),
     );
-    // build阶段只更新引用，下载和通知在当前帧之外启动。
-    scheduleMicrotask(() {
-      if (!_disposed) _prefetcher.update(_images);
-    });
-    _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 500), _save);
+    // build阶段只更新引用，下载和通知在当前帧之外启动（磁盘恢复与历史扫页不主动批量预取原图）。
+    if (prefetch) {
+      scheduleMicrotask(() {
+        if (!_disposed) {
+          _prefetcher.update(_images.take(4).toList(growable: false));
+        }
+      });
+    }
+    _scheduleSave();
     if (notify) notifyListeners();
   }
 
@@ -276,6 +330,22 @@ class SessionImageGalleryController extends ChangeNotifier {
       maxBytes: 16 * 1024 * 1024,
     );
     if (_disposed || saved == null) return;
+    if (saved['historyCompleted'] == true) {
+      _historyCompleted = true;
+      _restoredCursors = true;
+      _before = null;
+      _cursor = null;
+    } else if (saved.containsKey('scannedBefore') ||
+        saved.containsKey('scannedCursor')) {
+      final restoredBefore = saved['scannedBefore']?.toString().trim();
+      final restoredCursor = saved['scannedCursor']?.toString().trim();
+      if ((restoredBefore?.isNotEmpty ?? false) ||
+          (restoredCursor?.isNotEmpty ?? false)) {
+        _restoredCursors = true;
+        _before = restoredBefore?.isNotEmpty == true ? restoredBefore : null;
+        _cursor = restoredCursor?.isNotEmpty == true ? restoredCursor : null;
+      }
+    }
     final values = saved['images'];
     if (values is! List) return;
     _merge(
@@ -296,11 +366,12 @@ class SessionImageGalleryController extends ChangeNotifier {
           )
           .where((item) => item.key.isNotEmpty && item.source.isNotEmpty)
           .toList(),
+      prefetch: false,
     );
   }
 
   Future<void> _save() async {
-    if (_images.isEmpty) return;
+    if (_images.isEmpty && !_historyCompleted && !_restoredCursors) return;
     final values = _images.map((item) {
       final image = item.generatedImage;
       return {
@@ -320,8 +391,13 @@ class SessionImageGalleryController extends ChangeNotifier {
           },
       };
     }).toList();
-    // 目录仅存引用，不写Base64；超大目录保留内存结果，不扩大持久化预算。
-    final value = {'images': values};
+    // 目录仅存引用与已扫游标，不写Base64；超大目录保留内存结果，不扩大持久化预算。
+    final value = <String, dynamic>{
+      'images': values,
+      if (_historyCompleted) 'historyCompleted': true,
+      if (!_historyCompleted && _before != null) 'scannedBefore': _before,
+      if (!_historyCompleted && _cursor != null) 'scannedCursor': _cursor,
+    };
     if (utf8.encode(jsonEncode(value)).length > 16 * 1024 * 1024) return;
     try {
       await cache.writeMetadata(

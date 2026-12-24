@@ -218,21 +218,28 @@ test("buildConsoleSummary 可省略会话行并保留工作区最近会话引用
 });
 
 test("Gateway Console HTTP 与 WebSocket 汇总使用紧凑会话载荷", () => {
-  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  const snapshotBlock = source.match(
-    /async function buildConsoleDashboardSnapshot\([\s\S]*?(?=\nfunction writeJson)/,
+  const dashboardSource = readFileSync(
+    new URL("./bootstrap/gateway-console-dashboard.ts", import.meta.url),
+    "utf8",
+  );
+  const routesSource = readFileSync(
+    new URL("./routes/console-api-routes.ts", import.meta.url),
+    "utf8",
+  );
+  const snapshotBlock = dashboardSource.match(
+    /async function buildConsoleDashboardSnapshot\([\s\S]*?(?=\n  return \{)/,
   )?.[0] ?? "";
-  const summaryRouteStart = source.indexOf(
+  const summaryRouteStart = routesSource.indexOf(
     'if (method === "GET" && pathname === "/console-api/summary")',
   );
   const summaryRouteBlock = summaryRouteStart >= 0
-    ? source.slice(summaryRouteStart, summaryRouteStart + 4_500)
+    ? routesSource.slice(summaryRouteStart, summaryRouteStart + 4_500)
     : "";
 
   assert.match(snapshotBlock, /getConsoleSummary\(origin, sessions, request\.compact === true\)/);
   assert.match(snapshotBlock, /request\.includeSessions[\s\S]*sessions/);
   assert.match(summaryRouteBlock, /getConsoleSummary[\s\S]*?searchParams\.get\("view"\) === "console"/);
-  assert.match(source, /async function getConsoleSummary[\s\S]*?includeSessionRows:\s*false/);
+  assert.match(dashboardSource, /async function getConsoleSummary[\s\S]*?includeSessionRows:\s*false/);
 });
 
 test("buildConsoleSummary 聚合任务、用量、工作区、授权和配置风险", () => {
@@ -440,4 +447,37 @@ test("buildConsoleSummary 防御性去重待处理授权和自动规则", () => 
   assert.equal(summary.approvals.rules.length, 1);
   assert.equal(summary.approvals.rules[0]?.id, "rule-new");
   assert.equal(summary.approvals.riskCount, 2);
+});
+
+test("buildConsoleSummary 排除内部托管会话且 counts.hidden 仅统计用户手动归档", () => {
+  const summary = buildConsoleSummary({
+    config: baseConfig,
+    sessions: [
+      session({ id: "user-visible", title: "正常会话", workspacePath: "/data/remote_vibecoding_app" }),
+      session({ id: "user-archived", title: "手动归档", workspacePath: "/data/remote_vibecoding_app", hiddenAt: "2026-06-04T01:00:00.000Z" }),
+      session({ id: "bot-session", title: "[群协作] 设计群 · 架构师", workspacePath: "/data/remote_vibecoding_app", internalOrigin: "botgroup" }),
+      session({ id: "legacy-patrol", title: "[主动巡检] 值班", workspacePath: "/data/remote_vibecoding_app", hiddenAt: "2026-06-04T01:00:00.000Z" }),
+    ],
+    listApprovals: () => [],
+    listInputRequests: () => [],
+    approvalRules: [],
+    usageLedgerSummary: usageSummary(),
+    usageLedgerSnapshot: usageSnapshot({ "user-visible": 100 }),
+    modelCatalog,
+    providerDiagnostics: {
+      codex: { enabled: true, command: "codex", appServerPort: 8899 },
+      claudeCode: { enabled: false },
+    },
+    updateSourceUrl: "http://127.0.0.1:8787/rcodex/version.json",
+    gatewayUpdate: null,
+    appCompatibility: null,
+  });
+
+  assert.equal(summary.counts.sessions, 2);
+  assert.equal(summary.counts.visibleSessions, 1);
+  assert.equal(summary.counts.hidden, 1);
+  assert.deepEqual(
+    ("sessions" in summary ? summary.sessions : undefined)?.map((row) => row.id),
+    ["user-visible"],
+  );
 });

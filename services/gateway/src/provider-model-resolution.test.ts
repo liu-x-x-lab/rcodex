@@ -64,6 +64,20 @@ function provider(
         defaultModel: "model-a",
         ...overrides,
       } as StoredProviderConfig;
+    case "antigravity":
+    case "deveco-code":
+      return {
+        id: `${type}-provider`,
+        type,
+        displayName: type,
+        enabled: true,
+        models: [],
+        defaultModel: "",
+        modelsSource: "manual" as const,
+        updatedAt: "2026-12-14T00:00:00.000Z",
+        order: 0,
+        ...overrides,
+      } as StoredProviderConfig;
   }
 }
 
@@ -142,5 +156,36 @@ test("模型目录默认描述不抛错并保留真实来源", () => {
       provider("pi-agent", { defaultModel: "", models: ["model-a"] }),
     ),
     { defaultModel: undefined, defaultModelSource: "unconfigured" },
+  );
+});
+
+test("antigravity 显式配置 defaultModel 生效，留空回退 CLI runtime-default，deveco-code 不变", () => {
+  assert.deepEqual(
+    describeProviderDefaultModel(provider("antigravity", { defaultModel: "claude-sonnet-4-5" })),
+    { defaultModel: "claude-sonnet-4-5", defaultModelSource: "provider-default" },
+  );
+  assert.deepEqual(
+    resolveProviderModelForStart(provider("antigravity", { defaultModel: "claude-sonnet-4-5" }), undefined),
+    { model: "claude-sonnet-4-5", source: "provider-default" },
+  );
+  assert.deepEqual(
+    resolveProviderModelForStart(provider("antigravity", { defaultModel: "claude-sonnet-4-5" }), "gemini-2.5-pro"),
+    { model: "gemini-2.5-pro", source: "explicit" },
+  );
+  assert.deepEqual(
+    describeProviderDefaultModel(provider("antigravity", { defaultModel: "" })),
+    { defaultModel: undefined, defaultModelSource: "runtime-default" },
+  );
+  assert.deepEqual(
+    resolveProviderModelForStart(provider("antigravity", { defaultModel: "" }), undefined),
+    { source: "runtime-default" },
+  );
+  assert.deepEqual(
+    describeProviderDefaultModel(provider("deveco-code", { defaultModel: "ignored" })),
+    { defaultModelSource: "runtime-default" },
+  );
+  assert.deepEqual(
+    resolveProviderModelForStart(provider("deveco-code", { defaultModel: "ignored" }), undefined),
+    { source: "runtime-default" },
   );
 });

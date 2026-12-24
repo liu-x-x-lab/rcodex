@@ -270,3 +270,38 @@ test("最终状态落盘前后失败都不能造成日志已完成但文件被�
     await restarted.flush();
   }
 });
+
+test("ENOSPC 不锁死 beginRun，恢复后可再次捕获和撤销", async t => {
+  const f = await fixture(t);
+  await f.store.flush();
+  const rename = fs.rename;
+  let full = true;
+  t.mock.method(fs, "rename", async (...args: Parameters<typeof fs.rename>) => {
+    if (full && String(args[1]).endsWith("index.json")) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    return rename(...args);
+  });
+  await f.record("failed", patch("a"), { a: "new\n" });
+  (await f.service.beginRun(f.work))();
+  full = false;
+  await f.record("next", patch("b"), { b: "new\n" });
+  assert.equal((await f.apply("undo", "next")).state, "undone");
+});
+
+test("工作树回收与启动互斥，活跃和近期会话受保护", async t => {
+  const f = await fixture(t);
+  const cutoff = Date.now() - 86400000;
+  let calls = 0;
+  const check = () => f.service.withIdleWorkspace(f.work, cutoff, async () => {
+    calls++;
+    await assert.rejects(f.service.beginRun(f.work), { code: "workspace_busy" });
+  });
+  f.session.lastUpdatedAt = new Date().toISOString();
+  await check();
+  f.session.lastUpdatedAt = new Date(0).toISOString();
+  f.session.status = "running";
+  await check();
+  assert.equal(calls, 0);
+  f.session.status = "completed";
+  await check();
+  assert.equal(calls, 1);
+});

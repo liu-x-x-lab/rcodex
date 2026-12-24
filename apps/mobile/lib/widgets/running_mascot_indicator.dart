@@ -1,11 +1,12 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme_tokens.dart';
+import 'app_brand_mark.dart';
 
 enum SessionMascotState { idle, working, waiting, blocked }
 
+/// 极简会话状态脉冲指示器：以语义细环与实心圆点替代旧版拟人形象，
+/// 进行中与等待授权时轻量脉冲提示，空闲/阻塞保持平静收敛。
 class SessionMascotIndicator extends StatefulWidget {
   const SessionMascotIndicator({
     super.key,
@@ -30,27 +31,33 @@ class _SessionMascotIndicatorState extends State<SessionMascotIndicator>
     vsync: this,
     duration: _animationDuration(widget.state),
   );
-  bool? _animationsDisabled;
+  bool _animationsDisabled = false;
+
+  bool get _shouldAnimate =>
+      !_animationsDisabled &&
+      (widget.state == SessionMascotState.working ||
+          widget.state == SessionMascotState.waiting);
+
+  void _syncAnimation() {
+    if (_shouldAnimate) {
+      if (!_controller.isAnimating) {
+        _controller.repeat();
+      }
+      return;
+    }
+    // 空闲/阻塞或系统关闭动画时停止逐帧调度，零额外重绘开销。
+    if (_controller.isAnimating || _controller.value != 0) {
+      _controller
+        ..stop()
+        ..value = 0;
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final animationsDisabled =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (_animationsDisabled == animationsDisabled) {
-      return;
-    }
-
-    _animationsDisabled = animationsDisabled;
-    if (animationsDisabled) {
-      // 遵循系统“减少动画”设置，同时停止无意义的逐帧调度。
-      _controller
-        ..stop()
-        ..value = 0;
-      return;
-    }
-
-    _controller.repeat();
+    _animationsDisabled = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _syncAnimation();
   }
 
   @override
@@ -58,13 +65,13 @@ class _SessionMascotIndicatorState extends State<SessionMascotIndicator>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.state != widget.state) {
       _controller.duration = _animationDuration(widget.state);
-      if (_animationsDisabled == true) {
-        _controller.value = 0;
-        return;
+      if (_shouldAnimate) {
+        _controller
+          ..reset()
+          ..repeat();
+      } else {
+        _syncAnimation();
       }
-      _controller
-        ..reset()
-        ..repeat();
     }
   }
 
@@ -76,101 +83,81 @@ class _SessionMascotIndicatorState extends State<SessionMascotIndicator>
 
   Duration _animationDuration(SessionMascotState state) {
     return switch (state) {
-      SessionMascotState.idle => const Duration(milliseconds: 3600),
-      SessionMascotState.working => const Duration(milliseconds: 1900),
-      SessionMascotState.waiting => const Duration(milliseconds: 2400),
-      SessionMascotState.blocked => const Duration(milliseconds: 2800),
+      SessionMascotState.idle => const Duration(milliseconds: 2800),
+      SessionMascotState.working => const Duration(milliseconds: 1600),
+      SessionMascotState.waiting => const Duration(milliseconds: 2100),
+      SessionMascotState.blocked => const Duration(milliseconds: 2400),
     };
   }
 
-  _MascotPalette _palette(BuildContext context) {
-    final tokens = context.appThemeTokens;
+  Color _resolveSemanticColor(BuildContext context, AppThemeTokens tokens) {
     return switch (widget.state) {
-      SessionMascotState.idle => _MascotPalette.fromTokens(tokens.mascotIdle),
-      SessionMascotState.working => _MascotPalette.fromTokens(
-        tokens.mascotWorking,
-      ),
-      SessionMascotState.waiting => _MascotPalette.fromTokens(
-        tokens.mascotWaiting,
-      ),
-      SessionMascotState.blocked => _MascotPalette.fromTokens(
-        tokens.mascotError,
-      ),
-    };
-  }
-
-  IconData? get _badgeIcon {
-    if (!widget.showBadge) {
-      return null;
-    }
-    return switch (widget.state) {
-      SessionMascotState.idle => Icons.nightlight_round,
-      SessionMascotState.working => Icons.bolt_rounded,
-      SessionMascotState.waiting => Icons.priority_high_rounded,
-      SessionMascotState.blocked => Icons.close_rounded,
+      SessionMascotState.idle => tokens.textMuted,
+      SessionMascotState.working =>
+        HSLColor.fromColor(tokens.primary).saturation >= 0.15
+            ? tokens.primary
+            : tokens.mascotWorking.end,
+      SessionMascotState.waiting => tokens.mascotWaiting.end,
+      SessionMascotState.blocked => tokens.mascotError.end,
     };
   }
 
   @override
   Widget build(BuildContext context) {
-    final palette = _palette(context);
+    final tokens = context.appThemeTokens;
+    final semanticColor = _resolveSemanticColor(context, tokens);
+    final boxSize = widget.size * (widget.compact ? 1.05 : 1.2);
+    final dotSize = (widget.size * 0.42).clamp(6.0, 22.0);
+    final ringSize = (widget.size * 0.78).clamp(11.0, 42.0);
+    final strokeWidth = widget.size <= 24 ? 1.25 : 1.5;
+
     return RepaintBoundary(
       key: const ValueKey('session-mascot-repaint-boundary'),
       child: AnimatedBuilder(
         animation: _controller,
-        builder: (context, child) {
-          final progress = Curves.easeInOut.transform(_controller.value);
-          final wave = math.sin(progress * math.pi * 2);
-          final pulse = switch (widget.state) {
-            SessionMascotState.idle => 0.94 + (wave + 1) * 0.035,
-            SessionMascotState.working => 0.86 + (wave + 1) * 0.08,
-            SessionMascotState.waiting => 0.9 + (wave + 1) * 0.06,
-            SessionMascotState.blocked => 0.96 + (wave + 1) * 0.025,
-          };
-          final bobOffset = switch (widget.state) {
-            SessionMascotState.idle => wave * widget.size * 0.025,
-            SessionMascotState.working => wave * widget.size * 0.08,
-            SessionMascotState.waiting => wave * widget.size * 0.055,
-            SessionMascotState.blocked => wave * widget.size * 0.018,
-          };
-          final haloOpacity = switch (widget.state) {
-            SessionMascotState.idle => 0.08 + (wave + 1) * 0.05,
-            SessionMascotState.working => 0.12 + (wave + 1) * 0.1,
-            SessionMascotState.waiting => 0.12 + (wave + 1) * 0.08,
-            SessionMascotState.blocked => 0.07 + (wave + 1) * 0.05,
-          };
-          final eyeOffset = switch (widget.state) {
-            SessionMascotState.idle => wave * widget.size * 0.006,
-            SessionMascotState.working => wave * widget.size * 0.015,
-            SessionMascotState.waiting => wave * widget.size * 0.012,
-            SessionMascotState.blocked => widget.size * 0.02,
-          };
+        builder: (context, _) {
+          final progress = _shouldAnimate ? _controller.value : 0.0;
+          final ease = Curves.easeOut.transform(progress);
+          final pulseScale = _shouldAnimate ? 0.88 + ease * 0.34 : 1.0;
+          final pulseAlpha = _shouldAnimate
+              ? (1.0 - ease) * 0.55
+              : (widget.state == SessionMascotState.blocked ? 0.36 : 0.22);
+          final dotScale = _shouldAnimate
+              ? 0.94 +
+                    0.12 * Curves.easeInOut.transform((progress * 2) % 1.0)
+              : 1.0;
 
-          return SizedBox(
-            width: widget.size * (widget.compact ? 1.15 : 1.4),
-            height: widget.size * (widget.compact ? 1.15 : 1.4),
+          return SizedBox.square(
+            dimension: boxSize,
             child: Stack(
               alignment: Alignment.center,
               children: [
                 Transform.scale(
-                  scale: pulse,
+                  scale: pulseScale,
                   child: Container(
-                    width: widget.size * 1.16,
-                    height: widget.size * 1.16,
+                    width: ringSize,
+                    height: ringSize,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: palette.halo.withValues(alpha: haloOpacity),
+                      color: semanticColor.withValues(
+                        alpha: _shouldAnimate ? 0.08 * (1.0 - ease) : 0.06,
+                      ),
+                      border: Border.all(
+                        color: semanticColor.withValues(alpha: pulseAlpha),
+                        width: strokeWidth,
+                      ),
                     ),
                   ),
                 ),
-                Transform.translate(
-                  offset: Offset(0, bobOffset),
-                  child: _MascotBody(
-                    size: widget.size,
-                    compact: widget.compact,
-                    palette: palette,
-                    eyeOffset: eyeOffset,
-                    badgeIcon: _badgeIcon,
+                Transform.scale(
+                  scale: dotScale,
+                  child: Container(
+                    width: dotSize,
+                    height: dotSize,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: semanticColor,
+                    ),
                   ),
                 ),
               ],
@@ -182,7 +169,8 @@ class _SessionMascotIndicatorState extends State<SessionMascotIndicator>
   }
 }
 
-class RunningMascotIndicator extends StatelessWidget {
+/// 加载与等待场景使用的轻呼吸品牌标志，替代旧版动效小人。
+class RunningMascotIndicator extends StatefulWidget {
   const RunningMascotIndicator({
     super.key,
     this.size = 36,
@@ -195,164 +183,56 @@ class RunningMascotIndicator extends StatelessWidget {
   final bool showBadge;
 
   @override
-  Widget build(BuildContext context) {
-    return SessionMascotIndicator(
-      state: SessionMascotState.working,
-      size: size,
-      compact: compact,
-      showBadge: showBadge,
-    );
-  }
+  State<RunningMascotIndicator> createState() => _RunningMascotIndicatorState();
 }
 
-class _MascotPalette {
-  const _MascotPalette({
-    required this.halo,
-    required this.start,
-    required this.middle,
-    required this.end,
-    required this.shadow,
-    required this.badge,
-    required this.eye,
-  });
+class _RunningMascotIndicatorState extends State<RunningMascotIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2200),
+  );
+  bool _animationsDisabled = false;
 
-  final Color halo;
-  final Color start;
-  final Color middle;
-  final Color end;
-  final Color shadow;
-  final Color badge;
-  final Color eye;
-
-  factory _MascotPalette.fromTokens(AppMascotTokens tokens) {
-    return _MascotPalette(
-      halo: tokens.halo,
-      start: tokens.start,
-      middle: tokens.middle,
-      end: tokens.end,
-      shadow: tokens.shadow,
-      badge: tokens.badge,
-      eye: tokens.eye,
-    );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _animationsDisabled = disabled;
+    if (disabled) {
+      _controller
+        ..stop()
+        ..value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
   }
-}
 
-class _MascotBody extends StatelessWidget {
-  const _MascotBody({
-    required this.size,
-    required this.compact,
-    required this.palette,
-    required this.eyeOffset,
-    required this.badgeIcon,
-  });
-
-  final double size;
-  final bool compact;
-  final _MascotPalette palette;
-  final double eyeOffset;
-  final IconData? badgeIcon;
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final surfaceColor = Theme.of(context).colorScheme.surface;
-    final bodyColor = Color.alphaBlend(
-      palette.start.withValues(alpha: 0.22),
-      palette.middle,
-    );
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: bodyColor,
-        border: Border.all(
-          color: palette.end.withValues(alpha: compact ? 0.14 : 0.18),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: palette.shadow.withValues(alpha: 0.14),
-            blurRadius: compact ? 8 : 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            top: size * 0.18,
-            left: size * 0.2,
-            child: Container(
-              width: size * 0.22,
-              height: size * 0.12,
-              decoration: BoxDecoration(
-                color: surfaceColor.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(size),
-              ),
-            ),
-          ),
-          Transform.translate(
-            offset: Offset(0, eyeOffset),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _MascotEye(size: size * 0.17, color: palette.eye),
-                SizedBox(width: size * 0.1),
-                _MascotEye(size: size * 0.17, color: palette.eye),
-              ],
-            ),
-          ),
-          if (badgeIcon != null)
-            Positioned(
-              right: size * 0.04,
-              bottom: size * 0.04,
-              child: Container(
-                width: size * 0.28,
-                height: size * 0.28,
-                decoration: BoxDecoration(
-                  color: palette.badge,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: surfaceColor,
-                    width: compact ? 1 : 2,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: palette.shadow.withValues(alpha: 0.22),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Icon(badgeIcon, size: size * 0.16, color: palette.eye),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MascotEye extends StatelessWidget {
-  const _MascotEye({required this.size, required this.color});
-
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final surfaceColor = Theme.of(context).colorScheme.surface;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(color: surfaceColor, shape: BoxShape.circle),
-      child: Align(
-        alignment: const Alignment(0.15, 0.2),
-        child: Container(
-          width: size * 0.42,
-          height: size * 0.42,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
+    final mark = AppBrandMark(size: widget.size, showShadow: false);
+    if (_animationsDisabled) {
+      return mark;
+    }
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        child: mark,
+        builder: (context, child) {
+          final wave = Curves.easeInOut.transform(_controller.value);
+          final scale = 0.97 + wave * 0.04;
+          final opacity = 0.80 + wave * 0.20;
+          return Opacity(
+            opacity: opacity,
+            child: Transform.scale(scale: scale, child: child),
+          );
+        },
       ),
     );
   }

@@ -6,7 +6,8 @@ import { removeRetiredBundledCodexSkills } from "./retired-codex-skills.js";
 import { buildCodexCommandInvocation } from "./codex-command.js";
 import { buildCodexModelCatalog } from "./codex-model-catalog.js";
 import { applyCodexModelCatalogPathToToml, applyCodexProviderConfigsToToml,
-  applyCodexUpdatePlanToolConfigToToml, codexProviderApiKeyEnvName } from "./codex-provider-config.js";
+  applyCodexUpdatePlanToolConfigToToml, codexProviderApiKeyEnvName,
+  removeManagedCodexModelCatalogPathFromToml } from "./codex-provider-config.js";
 import type { GatewayConfig } from "./config.js";
 import type { CodexProviderConfig, OpenAiCompatibleProviderConfig } from "./provider-config.js";
 import type { RuntimeModelOption } from "./runtime-models.js";
@@ -56,6 +57,39 @@ async function privateWrite(filePath: string, content: string): Promise<void> {
   await fs.chmod(filePath, 0o600);
 }
 
+const PROVIDER_ID_PATTERN = /^[a-z0-9_-]{1,128}$/i;
+const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+export function parseCodexRuntimeKey(runtimeKey: string): { providerId: string; accountId?: string } {
+  const sep = runtimeKey.indexOf("::");
+  const providerId = sep >= 0 ? runtimeKey.slice(0, sep) : runtimeKey;
+  const rawAccountId = sep >= 0 ? runtimeKey.slice(sep + 2) : undefined;
+  if (!PROVIDER_ID_PATTERN.test(providerId)) {
+    throw new Error("invalid_codex_provider_id");
+  }
+  if (rawAccountId !== undefined) {
+    if (!ACCOUNT_ID_PATTERN.test(rawAccountId)) {
+      throw new Error("invalid_codex_account_id");
+    }
+    return {
+      providerId,
+      ...(rawAccountId !== "default" ? { accountId: rawAccountId } : {}),
+    };
+  }
+  return { providerId };
+}
+
+export function formatCodexRuntimeKey(providerId: string, accountId?: string): string {
+  const trimmedAccount = accountId?.trim();
+  if (!trimmedAccount || trimmedAccount === "default") {
+    return providerId;
+  }
+  if (!ACCOUNT_ID_PATTERN.test(trimmedAccount)) {
+    throw new Error("invalid_codex_account_id");
+  }
+  return `${providerId}::${trimmedAccount}`;
+}
+
 /** 只管理 Gateway 自己的目录，永不访问用户全局 auth.json。 */
 export class CodexProviderRuntimeConfig {
   readonly rootPath: string;
@@ -68,9 +102,10 @@ export class CodexProviderRuntimeConfig {
     this.rootPath = path.join(path.resolve(config.dataDir), "codex-providers");
   }
 
-  homePath(providerId: string): string {
-    if (!/^[a-z0-9_-]{1,128}$/i.test(providerId)) throw new Error("invalid_codex_provider_id");
-    return path.join(this.rootPath, providerId);
+  homePath(runtimeKey: string): string {
+    const { providerId, accountId } = parseCodexRuntimeKey(runtimeKey);
+    const dirName = accountId ? `${providerId}__${accountId}` : providerId;
+    return path.join(this.rootPath, dirName);
   }
 
   setDiscoveredModels(providerId: string, models: RuntimeModelOption[]): void {
@@ -79,17 +114,22 @@ export class CodexProviderRuntimeConfig {
 
   forget(providerId: string): void { this.discovered.delete(providerId); }
 
-  async prepare(provider: CodexRuntimeProvider): Promise<PreparedCodexRuntime> {
-    const previous = this.preparations.get(provider.id) ?? Promise.resolve();
-    // 创建、发现和启动可能同时准备同一份配置；只串行化目标 ID，不阻塞其他实例。
-    const task = previous.catch(() => undefined).then(() => this.prepareLocked(provider));
-    this.preparations.set(provider.id, task);
-    try { return await task; }
-    finally { if (this.preparations.get(provider.id) === task) this.preparations.delete(provider.id); }
+  /** Codex CLI 安装、更新或卸载后清理进程内 bundled 模板缓存，避免沿用旧版本元数据。 */
+  invalidateBundledCatalog(): void {
+    this.catalogTask = undefined;
   }
 
-  private async prepareLocked(provider: CodexRuntimeProvider): Promise<PreparedCodexRuntime> {
-    const homePath = this.homePath(provider.id);
+  async prepare(provider: CodexRuntimeProvider, runtimeKey = provider.id): Promise<PreparedCodexRuntime> {
+    const previous = this.preparations.get(runtimeKey) ?? Promise.resolve();
+    // 创建、发现和启动可能同时准备同一份配置；只串行化目标实例键，不阻塞其他槽位或实例。
+    const task = previous.catch(() => undefined).then(() => this.prepareLocked(provider, runtimeKey));
+    this.preparations.set(runtimeKey, task);
+    try { return await task; }
+    finally { if (this.preparations.get(runtimeKey) === task) this.preparations.delete(runtimeKey); }
+  }
+
+  private async prepareLocked(provider: CodexRuntimeProvider, runtimeKey: string): Promise<PreparedCodexRuntime> {
+    const homePath = this.homePath(runtimeKey);
     const configPath = path.join(homePath, "config.toml");
     await fs.mkdir(this.rootPath, { recursive: true, mode: 0o700 });
     if ((await fs.lstat(this.rootPath)).isSymbolicLink()) throw new Error("codex_provider_home_symlink_unsupported");
@@ -120,26 +160,34 @@ export class CodexProviderRuntimeConfig {
     if (provider.type === "openai-compatible") {
       const envKey = codexProviderApiKeyEnvName(provider.id);
       if (provider.apiKey?.trim()) environment[envKey] = provider.apiKey.trim();
+      // 第三方端点普遍不支持 OpenAI 原生服务端 web_search 工具，默认在隔离配置中关闭。
+      toml = setRootValue(toml, "web_search", '"disabled"');
       toml = applyCodexProviderConfigsToToml(toml, [{ config: provider, envKey: provider.apiKey ? envKey : undefined,
         requiresOpenAiAuth: false }], name, [], true);
       // 显式 false，不能让第三方端点请求走官方账号认证。
       toml = toml.replace(`[model_providers.${name}]`, `[model_providers.${name}]\nwire_api = "responses"\nrequires_openai_auth = false`);
       commandOverrides.push("-c", `model_providers.${name}={name=${JSON.stringify(provider.displayName)},base_url=${JSON.stringify(provider.baseUrl)},wire_api="responses",requires_openai_auth=false${provider.apiKey ? `,env_key=${JSON.stringify(envKey)}` : ""}}`);
     }
-    // 官方与兼容都注入相同策略；官方无保存名单时仅使用 CLI 原生可见名单。
-    const bundled = await this.bundledCatalog();
-    const discovered = this.discovered.get(provider.id) ?? [];
-    let models = (provider.models.length ? provider.models : discovered.map((model) => model.id)).slice(0, 256);
-    if (provider.type === "codex" && !models.length) {
-      const entries = (bundled as { models?: Array<{ slug?: unknown; visibility?: unknown }> })?.models;
-      models = Array.isArray(entries) ? entries.filter((model) => typeof model.slug === "string"
-        && model.visibility !== "hidden").map((model) => model.slug as string).slice(0, 256) : [];
-    }
     const catalogPath = path.join(homePath, "rcodex-model-catalog.json");
-    await privateWrite(catalogPath, JSON.stringify(buildCodexModelCatalog(bundled, models,
-      { providerConfigId: provider.id, ...(provider.type === "openai-compatible" ? { useResponsesLite: false } : {}) }), null, 2));
-    toml = applyCodexModelCatalogPathToToml(toml, catalogPath);
-    commandOverrides.push("-c", `model_catalog_json=${JSON.stringify(catalogPath)}`);
+    if (provider.type === "openai-compatible") {
+      // 仅第三方兼容端点注入静态目录与工具兼容策略；官方 Codex 保留原生远端模型目录。
+      const bundled = await this.bundledCatalog();
+      const discovered = this.discovered.get(provider.id) ?? [];
+      const models = (provider.models.length ? provider.models : discovered.map((model) => model.id)).slice(0, 256);
+      await privateWrite(catalogPath, JSON.stringify(buildCodexModelCatalog(bundled, models,
+        {
+          providerConfigId: provider.id,
+          useResponsesLite: false,
+          functionToolsOnly: true,
+        }), null, 2));
+      toml = applyCodexModelCatalogPathToToml(toml, catalogPath);
+      commandOverrides.push("-c", `model_catalog_json=${JSON.stringify(catalogPath)}`);
+    } else {
+      // 官方 Codex 解除 model_catalog_json 自锁，并清理历史残留的静态目录配置与文件。
+      toml = removeManagedCodexModelCatalogPathFromToml(toml, catalogPath);
+      toml = setRootValue(toml, "model_catalog_json", undefined);
+      await fs.rm(catalogPath, { force: true }).catch(() => undefined);
+    }
     toml = applyCodexUpdatePlanToolConfigToToml(toml);
     await privateWrite(configPath, toml);
     await removeRetiredBundledCodexSkills(homePath);

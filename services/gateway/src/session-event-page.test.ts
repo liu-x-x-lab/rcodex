@@ -448,3 +448,108 @@ test("after 原始候选超过限制时即使过滤后较少也报告 hasMore", 
     ["2026-06-01T00:03:00.000Z"],
   );
 });
+
+test("客户端历史分页聚合思考 textDelta 为单条且不被空 item/completed 误删", () => {
+  const reasoningDelta = (index: number, chunk: string): SessionTimelineEntry => entry({
+    type: "session-output",
+    sessionId: "s1",
+    timestamp: new Date(Date.UTC(2026, 5, 1, 0, 0, index)).toISOString(),
+    payload: {
+      sessionId: "s1",
+      stream: "event",
+      chunk,
+      format: "jsonl",
+      eventType: "item/reasoning/textDelta",
+      jsonPayload: {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        itemId: "rs-1",
+        delta: chunk,
+      },
+    },
+  });
+  const emptyCompleted: SessionTimelineEntry = entry({
+    type: "session-output",
+    sessionId: "s1",
+    timestamp: new Date(Date.UTC(2026, 5, 1, 0, 15, 0)).toISOString(),
+    payload: {
+      sessionId: "s1",
+      stream: "event",
+      format: "jsonl",
+      eventType: "item/completed",
+      jsonPayload: {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        item: { type: "reasoning", id: "rs-1" },
+      },
+    },
+  });
+  const entries = [
+    entry({ ...userInput(1), timestamp: "2026-06-01T00:00:00.500Z" }),
+    ...Array.from({ length: 600 }, (_, i) => reasoningDelta(i + 1, "思")),
+    emptyCompleted,
+  ];
+
+  const page = buildClientSessionEventPage({
+    includeRaw: false,
+    limit: 10,
+    direction: "latest",
+    rawScanBatchSize: 500,
+    maxRawEntriesToScan: 2_000,
+    loadEntries: loadBefore(entries),
+  });
+
+  // 600 条思考碎片合并成 1 条，单页就能穿透回更早的用户提问且完整保留思考正文。
+  assert.equal(page.events.length, 3);
+  assert.equal(page.events[0]?.message.type, "session-user-input");
+  const merged = page.events[1]?.message;
+  assert.equal(merged?.type, "session-output");
+  if (merged?.type === "session-output") {
+    assert.equal(merged.payload.eventType, "item/reasoning/textDelta");
+    assert.equal(merged.payload.chunk, "思".repeat(600));
+  }
+  assert.equal(page.hasMore, false);
+});
+
+test("已有携带正文的 item/reasoning/completed 时丢弃对应思考 delta", () => {
+  const entries: SessionTimelineEntry[] = [
+    entry({
+      type: "session-output",
+      sessionId: "s1",
+      timestamp: "2026-06-01T00:00:01.000Z",
+      payload: {
+        sessionId: "s1",
+        stream: "event",
+        chunk: "part1",
+        format: "jsonl",
+        eventType: "item/reasoning/textDelta",
+        jsonPayload: { itemId: "rs-2", delta: "part1" },
+      },
+    }),
+    entry({
+      type: "session-output",
+      sessionId: "s1",
+      timestamp: "2026-06-01T00:00:02.000Z",
+      payload: {
+        sessionId: "s1",
+        stream: "event",
+        format: "jsonl",
+        eventType: "item/reasoning/completed",
+        jsonPayload: { itemId: "rs-2", text: "完整思考总结" },
+      },
+    }),
+  ];
+
+  const page = buildClientSessionEventPage({
+    includeRaw: false,
+    limit: 10,
+    direction: "latest",
+    loadEntries: loadBefore(entries),
+  });
+
+  assert.equal(page.events.length, 1);
+  assert.equal(page.events[0]?.message.type, "session-output");
+  if (page.events[0]?.message.type === "session-output") {
+    assert.equal(page.events[0].message.payload.eventType, "item/reasoning/completed");
+  }
+});

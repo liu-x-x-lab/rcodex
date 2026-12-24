@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -35,6 +36,7 @@ const RUNTIME_IGNORED_PREFIXES = [
 // 本地 IDE 与工具链生成且已被 .gitignore 忽略的路径：repo 模式跳过，export 模式严禁存在。
 const REPO_ONLY_IGNORED_DIR_NAMES = new Set([".idea"]);
 const REPO_ONLY_IGNORED_FILES = new Set([
+  "apps/desktop_flutter/.flutter-plugins-dependencies",
   "apps/mobile/.flutter-plugins",
   "apps/mobile/.flutter-plugins-dependencies",
   "apps/mobile/android/local.properties",
@@ -54,6 +56,7 @@ const REPO_INTERNAL_PREFIXES = [
   "docs/plans/",
   "docs/research/",
   "docs/archive/",
+  "docs/internal/",
   "docs/superpowers/",
   "deploy/version/tests/",
 ];
@@ -69,8 +72,16 @@ const EXPORT_FORBIDDEN_PATHS = [
   "docs/plans",
   "docs/research",
   "docs/archive",
+  "docs/internal",
   "docs/superpowers",
+  "deploy/version/releases",
   "deploy/version/tests",
+  "apps/desktop_flutter",
+  "packages/rcodex_desktop_host",
+  "scripts/build_desktop_flutter_local.sh",
+  "scripts/build_desktop_flutter_local.ps1",
+  "scripts/package_desktop_gateway_runtime.sh",
+  "scripts/package_desktop_gateway_runtime.ps1",
   "docs/deploy/desktop-release-runbook.md",
   "docs/deploy/private-docker-distribution.md",
   "config/desktop-build.env.example",
@@ -91,6 +102,25 @@ const EXPORT_FORBIDDEN_PATHS = [
   "scripts/export_opensource_repo.sh",
   "scripts/review",
   "apps/website",
+  "services/relay",
+  "docs/deploy/relay-internal-beta.md",
+  "scripts/relay_internal_beta_smoke.mjs",
+  "scripts/archive_logs.py",
+  "scripts/test_archive_logs.py",
+  "scripts/recover_usage_ledger_history.mjs",
+  "scripts/export_usage_history_supplement.mjs",
+  "scripts/lib/usage_ledger_recovery.mjs",
+  "scripts/usage_ledger_recovery.test.mjs",
+  "scripts/openai-image-mcp",
+  "scripts/android_local_device.ps1",
+  "scripts/generate_mobile_app_icons.py",
+  "scripts/build_skill_marketplace_index.mjs",
+  "scripts/skill-marketplace-sources.json",
+  "scripts/gateway_service.sh",
+  "scripts/gateway_watchdog.sh",
+  "scripts/gateway_watchdog.test.mjs",
+  "design/rcodex-logo-redraw",
+  ".agents",
 ];
 
 const BINARY_EXTENSIONS = new Set([
@@ -135,7 +165,6 @@ const REQUIRED_GOVERNANCE_FILES = [
 
 const SUBPACKAGE_JSON_PATHS = [
   "services/gateway/package.json",
-  "services/relay/package.json",
   "apps/desktop/package.json",
   "plugins/feishu/package.json",
 ];
@@ -159,6 +188,23 @@ const SECRET_PATTERNS = [
     regex: new RegExp("\\bAKIA" + "[0-9A-Z]{16}\\b"),
   },
 ];
+
+function findMainRepoPrivatePatterns(startDir) {
+  try {
+    const commonDir = execFileSync("git", ["rev-parse", "--git-common-dir"], {
+      cwd: startDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (!commonDir) return "";
+    const resolvedCommonDir = path.resolve(startDir, commonDir);
+    const mainRoot = path.dirname(resolvedCommonDir);
+    const candidate = path.join(mainRoot, ".local/audit-private-patterns.json");
+    return existsSync(candidate) ? candidate : "";
+  } catch {
+    return "";
+  }
+}
 
 async function loadPrivatePatterns(privatePatternsPath) {
   if (!privatePatternsPath || !existsSync(privatePatternsPath)) {
@@ -249,14 +295,15 @@ export async function auditOpensourceReadiness({
 
   const resolvedRoot = path.resolve(rootDir);
   const defaultLocalPatterns = path.join(resolvedRoot, ".local/audit-private-patterns.json");
-  const scriptLocalPatterns = path.resolve(import.meta.dirname, "../.local/audit-private-patterns.json");
+  const scriptRoot = path.resolve(import.meta.dirname, "..");
+  const scriptLocalPatterns = path.join(scriptRoot, ".local/audit-private-patterns.json");
   const resolvedPrivatePatterns = privatePatternsFile
     ? path.resolve(privatePatternsFile)
     : existsSync(defaultLocalPatterns)
       ? defaultLocalPatterns
       : existsSync(scriptLocalPatterns)
         ? scriptLocalPatterns
-        : "";
+        : findMainRepoPrivatePatterns(resolvedRoot) || findMainRepoPrivatePatterns(scriptRoot);
   const privatePatterns = await loadPrivatePatterns(resolvedPrivatePatterns);
   const errors = [];
 
@@ -380,6 +427,8 @@ export async function auditOpensourceReadiness({
     rootDir: resolvedRoot,
     scannedFiles: files.length,
     skippedFiles,
+    privatePatternsFile: resolvedPrivatePatterns || null,
+    privatePatternsCount: privatePatterns.length,
     errors,
   };
 }
@@ -414,6 +463,11 @@ const entryPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1]))
 if (import.meta.url === entryPath) {
   const args = parseArgs(process.argv.slice(2));
   const result = await auditOpensourceReadiness(args);
+  if (result.privatePatternsCount === 0) {
+    console.warn(
+      `[WARN] 未加载任何私有敏感规则（.local/audit-private-patterns.json 未找到或为空），当前仅执行通用凭据与边界校验。`,
+    );
+  }
   if (!result.ok) {
     console.error(`开源就绪审计失败 (${result.mode})，共 ${result.errors.length} 项问题:`);
     for (const error of result.errors) {

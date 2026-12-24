@@ -60,6 +60,44 @@ class SessionOverlayPreferencesTest {
         assertEquals(0.72f, restored.loadPlacement().verticalFraction)
     }
 
+    @Test
+    fun `seen keys isolate by target kind while preserving legacy session key`() {
+        val store = InMemoryOverlayPreferenceStore()
+        val preferences = SessionOverlayPreferences(store)
+        val groupItem = WidgetOverlaySessionSummary(
+            id = "shared-1",
+            title = "协作群",
+            status = "completed",
+            lastActivityAt = "2026-12-09T08:00:00Z",
+            resultMarker = "botgroup:2026-12-09T08:00:00Z",
+            kind = "botgroup",
+            summary = "最新群发言",
+        )
+        val sessionItem = WidgetOverlaySessionSummary(
+            id = "shared-1",
+            title = "普通会话",
+            status = "completed",
+            lastActivityAt = "2026-12-09T08:01:00Z",
+            resultMarker = "completed:2026-12-09T08:01:00Z",
+            kind = "session",
+        )
+
+        assertTrue(preferences.unreadSessionIds("space-a", listOf(groupItem, sessionItem)).isEmpty())
+
+        val nextGroup = groupItem.copy(resultMarker = "botgroup:2026-12-09T09:00:00Z")
+        val nextSession = sessionItem.copy(resultMarker = "completed:2026-12-09T09:01:00Z")
+        assertEquals(
+            setOf("botgroup:shared-1", "shared-1"),
+            preferences.unreadSessionIds("space-a", listOf(nextGroup, nextSession)),
+        )
+
+        preferences.markSeen("space-a", "shared-1", nextGroup.resultMarker.orEmpty(), kind = "botgroup")
+        assertEquals(
+            setOf("shared-1"),
+            preferences.unreadSessionIds("space-a", listOf(nextGroup, nextSession)),
+        )
+    }
+
     private fun session(id: String, marker: String) = WidgetOverlaySessionSummary(
         id = id,
         title = "任务 $id",

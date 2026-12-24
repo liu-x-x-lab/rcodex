@@ -4,10 +4,11 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../di/service_registry.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
 import '../models/gateway_namespace.dart';
-import 'generated_image_cache_service.dart';
+import 'apns_push_service.dart';
 import 'local_storage_service.dart';
 
 class GatewayNamespaceValidationException implements Exception {
@@ -21,15 +22,22 @@ class GatewayNamespaceValidationException implements Exception {
 
 class GatewayNamespaceRepository {
   GatewayNamespaceRepository({
+    this.apnsPush,
     LocalStorageService? localStorageService,
     String Function()? idFactory,
     Future<void> Function(String namespaceId)? clearNamespaceImageCache,
+    Future<void> Function(String namespaceId)? clearNamespaceAttachmentCache,
   }) : _localStorageService = localStorageService ?? LocalStorageService(),
        _idFactory = idFactory ?? _createNamespaceId,
+       _clearNamespaceAttachmentCache =
+           clearNamespaceAttachmentCache ??
+           ServiceRegistry.attachmentFileCache.clearNamespace,
        _clearNamespaceImageCache =
            clearNamespaceImageCache ??
-           GeneratedImageCacheService.instance.clearNamespace;
+           ServiceRegistry.generatedImageCache.clearNamespace;
 
+  final Future<void> Function(String) _clearNamespaceAttachmentCache;
+  final ApnsPushService? apnsPush;
   static const maxNamespaces = 20;
   static const _namespacesKey = 'gateway_namespaces_v1';
   static const _activeIdKey = 'active_gateway_namespace_id_v1';
@@ -225,7 +233,10 @@ class GatewayNamespaceRepository {
       await _writeState(
         const GatewayNamespaceState(namespaces: [], activeId: null),
       );
-      // 空间切换是用户关键路径，缓存目录删除采用后台尽力清理，避免大缓存阻塞界面。
+      await _ignoreCacheClearFailure(
+        () => _localStorageService.clearNamespaceLaunchState(target.id),
+      );
+      // 空间切换是用户关键路径，磁盘缓存目录删除采用后台尽力清理，避免大缓存阻塞界面。
       unawaited(_clearRemovedNamespaceCache(target.id));
       return null;
     }
@@ -237,14 +248,20 @@ class GatewayNamespaceRepository {
     await _writeState(
       GatewayNamespaceState(namespaces: remaining, activeId: next.id),
     );
+    await _ignoreCacheClearFailure(
+      () => _localStorageService.clearNamespaceLaunchState(target.id),
+    );
     unawaited(_clearRemovedNamespaceCache(target.id));
     return next;
   }
 
   Future<void> _clearRemovedNamespaceCache(String namespaceId) async {
-    await _ignoreCacheClearFailure(
-      () => _clearNamespaceImageCache(namespaceId),
-    );
+    await Future.wait([
+      _ignoreCacheClearFailure(() => _clearNamespaceImageCache(namespaceId)),
+      _ignoreCacheClearFailure(
+        () => _clearNamespaceAttachmentCache(namespaceId),
+      ),
+    ]);
   }
 
   Future<void> _ignoreCacheClearFailure(
@@ -314,6 +331,7 @@ class GatewayNamespaceRepository {
         'items': state.namespaces.map((item) => item.toJson()).toList(),
       }),
     );
+    await (apnsPush ?? ServiceRegistry.apnsPush).updateSpaces(state);
     if (!syncActiveConfig) {
       return;
     }

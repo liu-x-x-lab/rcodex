@@ -211,7 +211,7 @@ void main() {
             namespaceId: 'space-a',
             config: _config,
             repository: AgentProviderRepository(
-              api: _ProviderSelectorGatewayApi(),
+              api: _ProviderSelectorGatewayApi(devOnlyProviderIds: {'provider-b'}),
             ),
             selectedProvider: 'codex',
             selectedProviderConfigId: 'provider-a',
@@ -234,6 +234,48 @@ void main() {
       find.byKey(const ValueKey('session-provider-option-provider-b')),
       findsNothing,
     );
+  });
+  testWidgets('切换至日常助手时，当前选择不支持则自动回落至首个支持日常助手的 Provider', (tester) async {
+    final selections = <SessionProviderSelection>[];
+    final readyStates = <bool>[];
+    final repository = AgentProviderRepository(
+      api: _ProviderSelectorGatewayApi(
+        devOnlyProviderIds: {'provider-b'},
+        includeAntigravity: true,
+      ),
+    );
+    var sessionType = 'development';
+    late StateSetter setHostState;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              setHostState = setState;
+              return SessionProviderSelector(
+                namespaceId: 'space-a',
+                config: _config,
+                repository: repository,
+                selectedProvider: 'pi-agent',
+                selectedProviderConfigId: 'provider-b',
+                sessionType: sessionType,
+                onChanged: selections.add,
+                onReadyChanged: readyStates.add,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(selections.last.providerConfigId, 'provider-b');
+    expect(readyStates.last, isTrue);
+
+    setHostState(() => sessionType = 'assistant');
+    await tester.pumpAndSettle();
+
+    expect(selections.last.providerConfigId, 'provider-a');
+    expect(readyStates.last, isTrue);
   });
   testWidgets('显式失效配置不自动切换，重新选择后才能提交', (tester) async {
     SessionProviderSelection? selection;
@@ -418,9 +460,15 @@ class _RefreshingProviderGatewayApi extends _ProviderSelectorGatewayApi {
 }
 
 class _ProviderSelectorGatewayApi extends GatewayApi {
-  _ProviderSelectorGatewayApi({this.notFound = false});
+  _ProviderSelectorGatewayApi({
+    this.notFound = false,
+    this.devOnlyProviderIds = const {},
+    this.includeAntigravity = false,
+  });
 
   final bool notFound;
+  final Set<String> devOnlyProviderIds;
+  final bool includeAntigravity;
 
   @override
   Future<List<AgentProviderConfigModel>> fetchProviders(
@@ -444,6 +492,12 @@ class _ProviderSelectorGatewayApi extends GatewayApi {
         type: AgentProviderType.piAgent,
         name: 'Provider B',
       ),
+      if (includeAntigravity)
+        _provider(
+          id: 'provider-agy',
+          type: AgentProviderType.antigravity,
+          name: 'Antigravity',
+        ),
       _provider(
         id: 'provider-disabled',
         type: AgentProviderType.claudeCode,
@@ -459,6 +513,18 @@ class _ProviderSelectorGatewayApi extends GatewayApi {
     required String name,
     bool enabled = true,
   }) {
+    final fallbackCapabilities = ProviderCapabilitiesModel.fallback(
+      providerType: type.wireValue,
+      sessionProvider: type.sessionProvider,
+    );
+    final capabilities = devOnlyProviderIds.contains(id)
+        ? ProviderCapabilitiesModel(
+            sessionTypes: const ['development'],
+            actions: fallbackCapabilities.actions,
+            runtimeConfig: fallbackCapabilities.runtimeConfig,
+            features: fallbackCapabilities.features,
+          )
+        : fallbackCapabilities;
     return AgentProviderConfigModel(
       id: id,
       type: type,
@@ -471,10 +537,7 @@ class _ProviderSelectorGatewayApi extends GatewayApi {
       defaultModel: '$id-default',
       modelsSource: 'manual',
       order: 0,
-      capabilities: ProviderCapabilitiesModel.fallback(
-        providerType: type.wireValue,
-        sessionProvider: type.sessionProvider,
-      ),
+      capabilities: capabilities,
     );
   }
 }

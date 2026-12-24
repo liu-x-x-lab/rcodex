@@ -48,3 +48,60 @@
 @media (prefers-reduced-motion: reduce) {
   .console-load-progress::after { width: 100%; opacity: 0.35; animation: none; }
 }
+
+/* 统一小助手 / BOT群 / 记忆页的加载蒙层定位，复用会话页 .session-restore-loading 视觉体系 */
+.taskbots-content,
+.botgroups-content,
+.memory-content,
+.taskbots-workbench,
+.taskbots-workbench > .console-workbench-main,
+.botgroups-workbench,
+.botgroups-main {
+  position: relative;
+}
+
+.taskbots-content,
+.botgroups-content,
+.memory-content {
+  min-height: 0;
+  height: 100%;
+}
+
+/* 仅覆盖右侧主内容区（如切换小助手、切换群组、切换子页签）时的半透明加载蒙层 */
+.session-restore-loading.is-main-only {
+  grid-template-columns: minmax(0, 1fr);
+  pointer-events: auto;
+}
+
+.session-restore-loading.is-main-only .session-restore-sidebar {
+  display: none;
+}
+
+.session-restore-loading.is-main-only .session-restore-main {
+  grid-column: 1;
+  background: color-mix(in srgb, var(--surface-section) 86%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.botgroups-workbench.is-sidebar-collapsed > .session-restore-loading {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.botgroups-workbench.is-sidebar-collapsed > .session-restore-loading .session-restore-sidebar {
+  display: none;
+}
+
+.botgroups-workbench.is-sidebar-collapsed > .session-restore-loading .session-restore-main {
+  grid-column: 1;
+}
+
+.console-view-load-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--text-muted);
+  font-size: var(--font-size-content);
+  text-align: center;
+}

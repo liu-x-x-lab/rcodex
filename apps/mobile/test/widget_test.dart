@@ -8,7 +8,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/app.dart';
 import 'package:remote_vibecoding_mobile/services/app_appearance_settings_service.dart';
 
@@ -16,20 +16,26 @@ void main() {
   testWidgets('app shell renders', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({'app_locale_preset': 'zh'});
     await tester.pumpWidget(const RemoteVibeCodingApp());
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
 
-    expect(find.text('连接网关'), findsOneWidget);
+    // 冷启动展示扫码和手动登录；“连接网关”标题仅在设置页添加空间时出现。
+    expect(find.byKey(const ValueKey('app-shell-loading')), findsNothing);
+    expect(find.byKey(const ValueKey('app-shell-login')), findsOneWidget);
+    expect(find.text('扫码登录').hitTestable(), findsOneWidget);
+    expect(find.text('手动连接服务器'), findsOneWidget);
+    await tester.tap(find.text('手动连接服务器'));
+    await tester.pumpAndSettle();
+    expect(find.text('登录并进入'), findsOneWidget);
     expect(
       tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
       ThemeMode.system,
     );
   });
 
-  testWidgets('Paseo 浅色在深色系统下仍为浅色且切换后可恢复', (tester) async {
+  testWidgets('暖纸浅色在深色系统下仍为浅色且切换后可恢复', (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_locale_preset': 'zh',
-      'app_theme_preset': 'paseoLight',
+      'app_theme_preset': 'warmPaper',
     });
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
@@ -41,18 +47,18 @@ void main() {
     expect(app().theme!.scaffoldBackgroundColor, const Color(0xFFF7F7F5));
     expect(app().theme!.colorScheme.primary.computeLuminance(), lessThan(0.05));
 
-    final service = AppAppearanceSettingsService.instance;
-    expect(service.themePreset.storageValue, 'paseoLight');
+    final service = ServiceRegistry.appAppearanceSettings;
+    expect(service.themePreset.storageValue, 'warmPaper');
     await service.saveThemePreset(AppThemePreset.developerDark);
     await tester.pumpAndSettle();
     expect(app().themeMode, ThemeMode.dark);
 
     await service.saveThemePreset(
-      AppThemePreset.fromStorageValue('paseoLight'),
+      AppThemePreset.fromStorageValue('warmPaper'),
     );
     await tester.pumpAndSettle();
     expect(app().theme!.scaffoldBackgroundColor, const Color(0xFFF7F7F5));
-    expect((await service.loadThemePreset()).storageValue, 'paseoLight');
+    expect((await service.loadThemePreset()).storageValue, 'warmPaper');
     expect(tester.takeException(), isNull);
   });
 }

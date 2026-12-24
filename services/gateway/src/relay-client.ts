@@ -1,7 +1,12 @@
+import { createWebSocketProxyAgent, onRelayProxyChange } from "./network-proxy-dispatcher.js";
 import http from "node:http";
 import { randomInt, randomUUID } from "node:crypto";
 import WebSocket, { type RawData } from "ws";
 import {
+  GATEWAY_RELAY_CAPABILITY_HTTP_CHUNKED,
+  GATEWAY_RELAY_CAPABILITY_HTTP_INLINE_SMALL,
+  GATEWAY_RELAY_HTTP_CHUNK_BYTES,
+  GATEWAY_RELAY_HTTP_INLINE_MAX_BYTES,
   GATEWAY_RELAY_PROTOCOL_VERSION,
   parseGatewayRelayFrame,
   type GatewayRelayFrame,
@@ -29,8 +34,10 @@ import {
   type RelayE2eeIdentityKeyPair,
   type RelayE2eeSessionKeys,
 } from "./relay-e2ee.js";
+import { matchRemoteNodeSocketPath } from "./remote-nodes/types.js";
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
+const MAX_STREAMED_BODY_BYTES = 512 * 1024 * 1024;
 const MAX_FRAME_BYTES = 28 * 1024 * 1024;
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 const CONTROL_FRAME_RESERVE_BYTES = 64 * 1024;
@@ -38,7 +45,12 @@ const MAX_ACTIVE_REQUESTS = 20;
 const MAX_ACTIVE_STREAMS = 5;
 const LOOPBACK_REQUEST_TIMEOUT_MS = 120_000;
 const LOOPBACK_HANDSHAKE_TIMEOUT_MS = 15_000;
-const LOOPBACK_WEBSOCKET_PATHS = new Set(["/ws", "/console-ws"]);
+const DEFAULT_HEARTBEAT_TIMEOUT_MS = 45_000;
+const DEFAULT_HEARTBEAT_CHECK_INTERVAL_MS = 10_000;
+function isLoopbackWebSocketPath(pathname: string): boolean {
+  return pathname === "/ws" || pathname === "/console-ws" || Boolean(matchRemoteNodeSocketPath(pathname))
+    || /^\/computer-use\/sessions\/[A-Za-z0-9_-]{3,128}\/stream$/.test(pathname);
+}
 const ALLOWED_HTTP_METHODS = new Set([
   "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
 ]);
@@ -92,6 +104,21 @@ interface E2eeStreamState {
   queuedData: QueuedStreamData[];
   queuedBytes: number;
 }
+interface ChunkedInboundHttpRequest {
+  requestId: string;
+  connectionId: string;
+  method: string;
+  path: string;
+  headers: GatewayRelayHeaders;
+  mode: "e2ee-handshake" | "e2ee-rpc" | "loopback";
+  nextSeq: number;
+  bytesReceived: number;
+  chunks: Buffer[];
+  loopbackRequest?: http.ClientRequest;
+  idleTimer: NodeJS.Timeout;
+  cancelled: boolean;
+}
+
 type RelaySendResult =
   | { ok: true; bytes: number }
   | {
@@ -114,12 +141,19 @@ export interface GatewayRelayClientConfig {
 export class GatewayRelayClient {
   private socket: WebSocket | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
+  private heartbeatWatchdogTimer: NodeJS.Timeout | undefined;
   private reconnectAttempt = 0;
+  private lastInboundAt = 0;
   private stopped = true;
   private registered = false;
+  private relaySupportsHttpChunked = false;
   private authenticationFailed = false;
   private connectionState: GatewayRelayConnectionState = "stopped";
+  private readonly heartbeatTimeoutMs: number;
+  private readonly heartbeatCheckIntervalMs: number;
   private readonly requests = new Map<string, http.ClientRequest>();
+  private readonly chunkedRequests = new Map<string, ChunkedInboundHttpRequest>();
+  private readonly cancelledRequests = new Set<string>();
   private readonly streams = new Map<string, WebSocket>();
   private readonly queuedStreamData = new Map<string, QueuedStreamData[]>();
   private readonly queuedStreamBytes = new Map<string, number>();
@@ -130,6 +164,7 @@ export class GatewayRelayClient {
   constructor(
     private readonly config: GatewayRelayClientConfig,
     private readonly connector: RelayWebSocketConnector = (url) => new WebSocket(url, {
+      agent: createWebSocketProxyAgent(url, { forRelay: true }),
       maxPayload: MAX_FRAME_BYTES,
     }),
     private readonly reconnectDelay: RelayReconnectDelay = defaultReconnectDelay,
@@ -138,7 +173,14 @@ export class GatewayRelayClient {
       maxPayload: MAX_FRAME_BYTES,
       handshakeTimeout: LOOPBACK_HANDSHAKE_TIMEOUT_MS,
     }),
+    options: {
+      heartbeatTimeoutMs?: number;
+      heartbeatCheckIntervalMs?: number;
+    } = {},
   ) {
+    this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
+    this.heartbeatCheckIntervalMs =
+      options.heartbeatCheckIntervalMs ?? DEFAULT_HEARTBEAT_CHECK_INTERVAL_MS;
     this.e2eeManager = config.e2eeIdentity
       ? new RelayE2eeSessionManager({
           gatewayId: config.gatewayId,
@@ -149,11 +191,16 @@ export class GatewayRelayClient {
     this.requireE2ee = config.requireE2ee ?? Boolean(this.e2eeManager);
   }
 
+  private unsubscribeProxy?: () => void;
+
   start(): void {
     if (!this.stopped) {
       return;
     }
     this.stopped = false;
+    this.unsubscribeProxy = onRelayProxyChange(() => {
+      if (this.socket) closeRelaySocket(this.socket, 1001, "proxy_changed", "更新 Relay 代理");
+    });
     this.connectionState = "connecting";
     this.connect();
   }
@@ -163,13 +210,18 @@ export class GatewayRelayClient {
   }
 
   async stop(): Promise<void> {
+    this.unsubscribeProxy?.();
     this.stopped = true;
     this.registered = false;
+    this.relaySupportsHttpChunked = false;
     this.connectionState = "stopped";
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }
+    this.stopHeartbeatWatchdog();
+    this.abortAllChunkedRequests("gateway_relay_stopped");
+    this.cancelledRequests.clear();
     for (const request of this.requests.values()) {
       request.destroy(new Error("gateway_relay_stopped"));
     }
@@ -218,6 +270,19 @@ export class GatewayRelayClient {
     }
     this.socket = socket;
     socket.on("open", () => {
+      if (this.socket !== socket || this.stopped) {
+        return;
+      }
+      this.lastInboundAt = Date.now();
+      const underlying = (socket as unknown as {
+        _socket?: {
+          setNoDelay?: (noDelay?: boolean) => unknown;
+          setKeepAlive?: (enable?: boolean, initialDelay?: number) => unknown;
+        };
+      })._socket;
+      underlying?.setNoDelay?.(true);
+      underlying?.setKeepAlive?.(true, 15_000);
+      this.startHeartbeatWatchdog(socket, connectionId);
       this.authenticationFailed = false;
       this.connectionState = "registering";
       this.send({
@@ -227,8 +292,15 @@ export class GatewayRelayClient {
           gatewayId: this.config.gatewayId,
           token: this.config.gatewayToken,
           gatewayVersion: this.config.gatewayVersion,
+          capabilities: [
+            GATEWAY_RELAY_CAPABILITY_HTTP_CHUNKED,
+            GATEWAY_RELAY_CAPABILITY_HTTP_INLINE_SMALL,
+          ],
         },
       });
+    });
+    socket.on("pong", () => {
+      this.lastInboundAt = Date.now();
     });
     socket.on("message", (data, isBinary) => {
       if (isBinary) {
@@ -240,25 +312,13 @@ export class GatewayRelayClient {
         closeRelaySocket(socket, 1008, "relay_frame_invalid", "拒绝非法 Relay 帧");
         return;
       }
+      this.lastInboundAt = Date.now();
       void this.handleFrame(frame, connectionId).catch((error: unknown) => {
         this.handleFrameFailure(frame, connectionId, error);
       });
     });
     socket.on("close", (code, reason) => {
-      if (this.socket === socket) {
-        this.socket = undefined;
-      }
-      this.registered = false;
-      if (code === 1008 && reason.toString().includes("authentication")) {
-        this.authenticationFailed = true;
-      }
-      this.connectionState = this.stopped
-        ? "stopped"
-        : this.authenticationFailed
-          ? "authentication_failed"
-          : "reconnecting";
-      this.closeLoopbackResources("relay_disconnected");
-      this.scheduleReconnect();
+      this.handleControlSocketClosed(socket, code, reason);
     });
     socket.on("error", (error) => {
       logGatewayRelayWarning("control_connection_error", {
@@ -280,6 +340,8 @@ export class GatewayRelayClient {
         return;
       }
       this.registered = true;
+      this.relaySupportsHttpChunked = Array.isArray(frame.payload.capabilities)
+        && frame.payload.capabilities.includes(GATEWAY_RELAY_CAPABILITY_HTTP_CHUNKED);
       this.reconnectAttempt = 0;
       this.connectionState = "connected";
       return;
@@ -302,9 +364,23 @@ export class GatewayRelayClient {
       case "http-request":
         await this.handleHttpRequest(frame, connectionId);
         break;
+      case "http-request-start":
+        await this.handleHttpRequestStart(frame, connectionId);
+        break;
+      case "http-request-chunk":
+        this.handleHttpRequestChunk(frame, connectionId);
+        break;
+      case "http-request-end":
+        await this.handleHttpRequestEnd(frame, connectionId);
+        break;
       case "cancel-request":
         if (frame.requestId) {
+          this.cancelledRequests.add(frame.requestId);
           this.requests.get(frame.requestId)?.destroy(new Error("relay_request_cancelled"));
+          const chunked = this.chunkedRequests.get(frame.requestId);
+          if (chunked) {
+            this.cleanupChunkedRequest(chunked, "relay_request_cancelled");
+          }
         }
         break;
       case "stream-open":
@@ -366,16 +442,12 @@ export class GatewayRelayClient {
         timeoutMs: LOOPBACK_REQUEST_TIMEOUT_MS,
         onRequest: (request) => this.requests.set(frame.requestId!, request),
       });
-      const sendResult = this.send({
-        version: GATEWAY_RELAY_PROTOCOL_VERSION,
-        type: "http-response",
-        requestId: frame.requestId,
-        payload: {
-          statusCode: response.statusCode,
-          headers: response.headers,
-          bodyBase64: response.body.toString("base64"),
-        },
-      }, "data");
+      const sendResult = await this.sendHttpResponse(
+        frame.requestId,
+        response.statusCode,
+        response.headers,
+        response.body,
+      );
       if (!sendResult.ok) {
         const responseTooLarge = sendResult.reason === "too_large";
         this.sendHttpError(
@@ -410,6 +482,374 @@ export class GatewayRelayClient {
       }, error);
     } finally {
       this.requests.delete(frame.requestId);
+      this.cancelledRequests.delete(frame.requestId);
+    }
+  }
+
+  private async handleHttpRequestStart(
+    frame: GatewayRelayFrame,
+    connectionId: string,
+  ): Promise<void> {
+    const requestId = frame.requestId;
+    if (!requestId) {
+      return;
+    }
+    if (this.requests.has(requestId) || this.chunkedRequests.has(requestId)) {
+      if (this.socket) {
+        closeRelaySocket(this.socket, 1008, "relay_request_id_duplicate", "拒绝重复请求 ID");
+      }
+      return;
+    }
+    if (this.requests.size + this.chunkedRequests.size >= MAX_ACTIVE_REQUESTS) {
+      this.sendHttpError(requestId, 503, "relay_gateway_busy", "Gateway 转发请求已达上限。");
+      return;
+    }
+
+    const method = typeof frame.payload.method === "string"
+      ? frame.payload.method.toUpperCase()
+      : "";
+    const outerPath = normalizeLoopbackPath(frame.payload.path);
+    const headers = normalizeHeaders(frame.payload.headers);
+    const hasInlineBody = frame.payload.bodyBase64 !== undefined;
+    const endInline = frame.payload.end;
+    if (
+      !ALLOWED_HTTP_METHODS.has(method)
+      || !outerPath
+      || !headers
+      || (hasInlineBody && typeof frame.payload.bodyBase64 !== "string")
+      || (endInline !== undefined && typeof endInline !== "boolean")
+    ) {
+      this.sendHttpError(requestId, 400, "relay_http_request_invalid", "Relay 请求格式无效。");
+      return;
+    }
+    const outerPathname = new URL(outerPath, "http://127.0.0.1").pathname;
+    let mode: ChunkedInboundHttpRequest["mode"] = "loopback";
+    if (outerPathname === RELAY_E2EE_HANDSHAKE_PATH) {
+      mode = "e2ee-handshake";
+    } else if (outerPathname === RELAY_E2EE_RPC_PATH) {
+      mode = "e2ee-rpc";
+    } else if (this.requireE2ee && !isPlaintextAllowedOverRelay(outerPathname)) {
+      this.sendHttpError(
+        requestId,
+        426,
+        "relay_e2ee_required",
+        "当前远程连接已启用端到端加密，请升级客户端后重试。",
+      );
+      return;
+    }
+
+    const inlineBody = hasInlineBody
+      ? Buffer.from(String(frame.payload.bodyBase64), "base64")
+      : undefined;
+    if (inlineBody) {
+      const inlineLimit = Math.min(
+        GATEWAY_RELAY_HTTP_INLINE_MAX_BYTES,
+        mode === "loopback" ? MAX_STREAMED_BODY_BYTES : MAX_BODY_BYTES,
+      );
+      if (inlineBody.length > inlineLimit) {
+        this.sendHttpError(requestId, 413, "relay_request_too_large", "内联请求体超过传输上限。");
+        return;
+      }
+    }
+
+    const startIdleTimer = () => {
+      const timer = setTimeout(() => {
+        const active = this.chunkedRequests.get(requestId);
+        if (!active) return;
+        this.cleanupChunkedRequest(active, "relay_request_timeout");
+        this.sendHttpError(requestId, 504, "relay_request_timeout", "分片请求接收超时。");
+      }, LOOPBACK_REQUEST_TIMEOUT_MS);
+      timer.unref?.();
+      return timer;
+    };
+
+    const state: ChunkedInboundHttpRequest = {
+      requestId,
+      connectionId,
+      method,
+      path: outerPath,
+      headers,
+      mode,
+      nextSeq: 0,
+      bytesReceived: inlineBody?.length ?? 0,
+      chunks: inlineBody && inlineBody.length > 0 && mode !== "loopback" ? [inlineBody] : [],
+      idleTimer: startIdleTimer(),
+      cancelled: false,
+    };
+    this.chunkedRequests.set(requestId, state);
+
+    if (mode === "loopback") {
+      this.startStreamingLoopbackHttp(state);
+      if (inlineBody && inlineBody.length > 0 && state.loopbackRequest && !state.loopbackRequest.destroyed) {
+        state.loopbackRequest.write(inlineBody);
+      }
+    }
+
+    if (endInline === true) {
+      await this.handleHttpRequestEnd(
+        {
+          version: GATEWAY_RELAY_PROTOCOL_VERSION,
+          type: "http-request-end",
+          requestId,
+          payload: {},
+        },
+        connectionId,
+      );
+    }
+  }
+
+  private handleHttpRequestChunk(
+    frame: GatewayRelayFrame,
+    _connectionId: string,
+  ): void {
+    const requestId = frame.requestId;
+    if (!requestId) return;
+    const state = this.chunkedRequests.get(requestId);
+    if (!state || state.cancelled) return;
+
+    const seq = frame.payload.seq;
+    const dataBase64 = frame.payload.dataBase64;
+    if (
+      typeof seq !== "number"
+      || !Number.isSafeInteger(seq)
+      || seq !== state.nextSeq
+      || typeof dataBase64 !== "string"
+    ) {
+      this.cleanupChunkedRequest(state, "relay_http_request_chunk_invalid");
+      this.sendHttpError(requestId, 400, "relay_http_request_invalid", "分片序号或内容无效。");
+      return;
+    }
+    const chunk = Buffer.from(dataBase64, "base64");
+    state.nextSeq += 1;
+    state.bytesReceived += chunk.length;
+    const limit = state.mode === "loopback" ? MAX_STREAMED_BODY_BYTES : MAX_BODY_BYTES;
+    if (state.bytesReceived > limit) {
+      this.cleanupChunkedRequest(state, "relay_request_too_large");
+      this.sendHttpError(requestId, 413, "relay_request_too_large", "请求内容超过传输上限。");
+      return;
+    }
+
+    clearTimeout(state.idleTimer);
+    state.idleTimer = setTimeout(() => {
+      const active = this.chunkedRequests.get(requestId);
+      if (!active) return;
+      this.cleanupChunkedRequest(active, "relay_request_timeout");
+      this.sendHttpError(requestId, 504, "relay_request_timeout", "分片请求接收超时。");
+    }, LOOPBACK_REQUEST_TIMEOUT_MS);
+    state.idleTimer.unref?.();
+
+    if (state.mode === "loopback") {
+      if (chunk.length > 0 && state.loopbackRequest && !state.loopbackRequest.destroyed) {
+        state.loopbackRequest.write(chunk);
+      }
+      return;
+    }
+    if (chunk.length > 0) {
+      state.chunks.push(chunk);
+    }
+  }
+
+  private async handleHttpRequestEnd(
+    frame: GatewayRelayFrame,
+    connectionId: string,
+  ): Promise<void> {
+    const requestId = frame.requestId;
+    if (!requestId) return;
+    const state = this.chunkedRequests.get(requestId);
+    if (!state || state.cancelled) return;
+
+    clearTimeout(state.idleTimer);
+    this.chunkedRequests.delete(requestId);
+
+    if (state.mode === "loopback") {
+      if (state.loopbackRequest && !state.loopbackRequest.destroyed) {
+        state.loopbackRequest.end();
+      }
+      return;
+    }
+
+    const bodyBuffer = Buffer.concat(state.chunks, state.bytesReceived);
+    state.chunks = [];
+    const syntheticFrame: GatewayRelayFrame = {
+      version: GATEWAY_RELAY_PROTOCOL_VERSION,
+      type: "http-request",
+      requestId,
+      payload: {
+        method: state.method,
+        path: state.path,
+        headers: state.headers,
+        bodyBase64: bodyBuffer.toString("base64"),
+      },
+    };
+    if (state.mode === "e2ee-handshake") {
+      this.handleE2eeHandshakeRequest(syntheticFrame);
+      return;
+    }
+    await this.handleE2eeRpcRequest(syntheticFrame, connectionId);
+  }
+
+  private startStreamingLoopbackHttp(state: ChunkedInboundHttpRequest): void {
+    const { requestId, connectionId } = state;
+    const outboundHeaders = { ...state.headers, "x-rcodex-relay-proxy": "1" };
+    const request = http.request({
+      host: "127.0.0.1",
+      port: this.config.gatewayPort,
+      path: state.path,
+      method: state.method,
+      headers: outboundHeaders,
+    }, (response) => {
+      void (async () => {
+        try {
+          const statusCode = response.statusCode ?? 502;
+          const responseHeaders = sanitizeHeaders(response.headers);
+          if (!this.relaySupportsHttpChunked) {
+            const chunks: Buffer[] = [];
+            let total = 0;
+            for await (const raw of response) {
+              const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+              total += buf.length;
+              if (total > MAX_BODY_BYTES) {
+                throw new Error("relay_http_response_too_large");
+              }
+              chunks.push(buf);
+            }
+            const res = await this.sendHttpResponse(
+              requestId,
+              statusCode,
+              responseHeaders,
+              Buffer.concat(chunks, total),
+            );
+            if (!res.ok) {
+              this.sendHttpError(requestId, 503, "relay_control_backpressure", "Gateway Relay 控制通道繁忙，请稍后重试。");
+            }
+            return;
+          }
+
+          const startSent = await this.sendWithBackpressure({
+            version: GATEWAY_RELAY_PROTOCOL_VERSION,
+            type: "http-response-start",
+            requestId,
+            payload: { statusCode, headers: responseHeaders },
+          }, "data", requestId);
+          if (!startSent.ok) {
+            response.destroy();
+            return;
+          }
+
+          let seq = 0;
+          let sentBytes = 0;
+          for await (const raw of response) {
+            if (this.cancelledRequests.has(requestId)) {
+              response.destroy();
+              return;
+            }
+            const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+            if (buf.length === 0) continue;
+            sentBytes += buf.length;
+            if (sentBytes > MAX_STREAMED_BODY_BYTES) {
+              response.destroy(new Error("relay_http_response_too_large"));
+              return;
+            }
+            for (let offset = 0; offset < buf.length; offset += GATEWAY_RELAY_HTTP_CHUNK_BYTES) {
+              const slice = buf.subarray(
+                offset,
+                Math.min(buf.length, offset + GATEWAY_RELAY_HTTP_CHUNK_BYTES),
+              );
+              const chunkSent = await this.sendWithBackpressure({
+                version: GATEWAY_RELAY_PROTOCOL_VERSION,
+                type: "http-response-chunk",
+                requestId,
+                payload: { seq: seq++, dataBase64: slice.toString("base64") },
+              }, "data", requestId);
+              if (!chunkSent.ok) {
+                response.destroy();
+                return;
+              }
+            }
+          }
+
+          if (!this.cancelledRequests.has(requestId)) {
+            await this.sendWithBackpressure({
+              version: GATEWAY_RELAY_PROTOCOL_VERSION,
+              type: "http-response-end",
+              requestId,
+              payload: {},
+            }, "data", requestId);
+          }
+        } catch (error) {
+          if (!this.cancelledRequests.has(requestId)) {
+            const responseTooLarge = isErrorMessage(error, "relay_http_response_too_large");
+            this.sendHttpError(
+              requestId,
+              responseTooLarge ? 413 : 502,
+              responseTooLarge ? "relay_response_too_large" : "relay_loopback_failed",
+              responseTooLarge
+                ? "Gateway 响应超过 Relay 传输限制。"
+                : "Gateway 本地接口转发失败。",
+            );
+            logGatewayRelayWarning("http_forward_failed", {
+              gatewayId: this.config.gatewayId,
+              connectionId,
+              frameType: "http-request-start",
+              requestId,
+              method: state.method,
+              path: redactRelayRequestPath(state.path),
+              reason: responseTooLarge ? "response_too_large" : "loopback_failed",
+            }, error);
+          }
+        } finally {
+          this.requests.delete(requestId);
+          this.cancelledRequests.delete(requestId);
+        }
+      })();
+    });
+
+    state.loopbackRequest = request;
+    this.requests.set(requestId, request);
+    request.on("error", (error) => {
+      this.requests.delete(requestId);
+      const active = this.chunkedRequests.get(requestId);
+      if (active) {
+        clearTimeout(active.idleTimer);
+        this.chunkedRequests.delete(requestId);
+      }
+      if (!this.cancelledRequests.has(requestId)) {
+        this.sendHttpError(requestId, 502, "relay_loopback_failed", "Gateway 本地接口转发失败。");
+        logGatewayRelayWarning("http_forward_failed", {
+          gatewayId: this.config.gatewayId,
+          connectionId,
+          frameType: "http-request-start",
+          requestId,
+          method: state.method,
+          path: redactRelayRequestPath(state.path),
+          reason: "loopback_failed",
+        }, error);
+      }
+      this.cancelledRequests.delete(requestId);
+    });
+    request.setTimeout(LOOPBACK_REQUEST_TIMEOUT_MS, () => {
+      request.destroy(new Error("relay_loopback_request_timeout"));
+    });
+  }
+
+  private cleanupChunkedRequest(
+    state: ChunkedInboundHttpRequest,
+    reason: string,
+  ): void {
+    state.cancelled = true;
+    this.cancelledRequests.add(state.requestId);
+    clearTimeout(state.idleTimer);
+    this.chunkedRequests.delete(state.requestId);
+    state.chunks = [];
+    if (state.loopbackRequest && !state.loopbackRequest.destroyed) {
+      state.loopbackRequest.destroy(new Error(reason));
+    }
+    this.requests.delete(state.requestId);
+  }
+
+  private abortAllChunkedRequests(reason: string): void {
+    for (const state of [...this.chunkedRequests.values()]) {
+      this.cleanupChunkedRequest(state, reason);
     }
   }
 
@@ -515,6 +955,8 @@ export class GatewayRelayClient {
           bodyBase64: innerRequest.bodyBase64,
         },
       };
+      // 透传客户端 accept-encoding / if-none-match 并原样封装回环返回的 gzip 字节与 content-encoding / etag 头，
+      // 确保压缩发生在 AES-GCM 加密之前（不携带 accept-encoding 的旧端仍获明文 JSON，保持向后兼容）。
       const response = await forwardLoopbackHttp({
         frame: syntheticFrame,
         port: this.config.gatewayPort,
@@ -534,19 +976,15 @@ export class GatewayRelayClient {
         innerResponsePlaintext,
       );
       const encodedEnvelope = Buffer.from(JSON.stringify(encryptedEnvelope), "utf8");
-      const sendResult = this.send({
-        version: GATEWAY_RELAY_PROTOCOL_VERSION,
-        type: "http-response",
+      const sendResult = await this.sendHttpResponse(
         requestId,
-        payload: {
-          statusCode: 200,
-          headers: {
-            "content-type": "application/json; charset=utf-8",
-            "cache-control": "no-store",
-          },
-          bodyBase64: encodedEnvelope.toString("base64"),
+        200,
+        {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
         },
-      }, "data");
+        encodedEnvelope,
+      );
       if (!sendResult.ok) {
         const responseTooLarge = sendResult.reason === "too_large";
         this.sendHttpError(
@@ -581,6 +1019,7 @@ export class GatewayRelayClient {
       }, error);
     } finally {
       this.requests.delete(requestId);
+      this.cancelledRequests.delete(requestId);
     }
   }
 
@@ -614,7 +1053,7 @@ export class GatewayRelayClient {
 
     const path = normalizeLoopbackPath(
       frame.payload.path,
-      LOOPBACK_WEBSOCKET_PATHS,
+      isLoopbackWebSocketPath,
     );
     const headers = normalizeHeaders(frame.payload.headers);
     if (!path || !headers) {
@@ -865,7 +1304,7 @@ export class GatewayRelayClient {
         this.failStream(streamId, 1008, "e2ee_ws_open_expected", connectionId, "e2ee_ws_open_expected");
         return;
       }
-      const innerPath = normalizeLoopbackPath(message.path, LOOPBACK_WEBSOCKET_PATHS);
+      const innerPath = normalizeLoopbackPath(message.path, isLoopbackWebSocketPath);
       const innerHeaders = mergeInnerAndTrustedHeaders(
         message.headers,
         state.outerTrustedHeaders,
@@ -874,6 +1313,7 @@ export class GatewayRelayClient {
         this.failStream(streamId, 1008, "relay_stream_open_invalid", connectionId, "e2ee_ws_open_invalid");
         return;
       }
+      if (innerPath.startsWith("/computer-use/")) innerHeaders["x-rcodex-vm-relay"] = "1";
       let loopbackSocket: WebSocket;
       try {
         loopbackSocket = this.loopbackConnector(
@@ -1131,6 +1571,96 @@ export class GatewayRelayClient {
     }, "control");
   }
 
+  private async sendHttpResponse(
+    requestId: string,
+    statusCode: number,
+    headers: GatewayRelayHeaders,
+    body: Buffer,
+  ): Promise<RelaySendResult> {
+    if (!this.relaySupportsHttpChunked || body.length <= GATEWAY_RELAY_HTTP_CHUNK_BYTES) {
+      return this.send({
+        version: GATEWAY_RELAY_PROTOCOL_VERSION,
+        type: "http-response",
+        requestId,
+        payload: {
+          statusCode,
+          headers,
+          bodyBase64: body.toString("base64"),
+        },
+      }, "data");
+    }
+
+    const startResult = await this.sendWithBackpressure({
+      version: GATEWAY_RELAY_PROTOCOL_VERSION,
+      type: "http-response-start",
+      requestId,
+      payload: {
+        statusCode,
+        headers,
+      },
+    }, "data", requestId);
+    if (!startResult.ok) {
+      return startResult;
+    }
+
+    let totalBytes = startResult.bytes;
+    let seq = 0;
+    for (let offset = 0; offset < body.length; offset += GATEWAY_RELAY_HTTP_CHUNK_BYTES) {
+      if (this.cancelledRequests.has(requestId)) {
+        return { ok: false, reason: "disconnected", bytes: totalBytes, bufferedBytes: 0 };
+      }
+      const slice = body.subarray(
+        offset,
+        Math.min(body.length, offset + GATEWAY_RELAY_HTTP_CHUNK_BYTES),
+      );
+      const chunkResult = await this.sendWithBackpressure({
+        version: GATEWAY_RELAY_PROTOCOL_VERSION,
+        type: "http-response-chunk",
+        requestId,
+        payload: {
+          seq: seq++,
+          dataBase64: slice.toString("base64"),
+        },
+      }, "data", requestId);
+      if (!chunkResult.ok) {
+        return chunkResult;
+      }
+      totalBytes += chunkResult.bytes;
+    }
+
+    const endResult = await this.sendWithBackpressure({
+      version: GATEWAY_RELAY_PROTOCOL_VERSION,
+      type: "http-response-end",
+      requestId,
+      payload: {},
+    }, "data", requestId);
+    if (!endResult.ok) {
+      return endResult;
+    }
+    return { ok: true, bytes: totalBytes + endResult.bytes };
+  }
+
+  private async sendWithBackpressure(
+    frame: GatewayRelayFrame,
+    priority: "control" | "data" = "data",
+    requestId?: string,
+  ): Promise<RelaySendResult> {
+    const deadline = Date.now() + LOOPBACK_REQUEST_TIMEOUT_MS;
+    while (true) {
+      if (requestId && this.cancelledRequests.has(requestId)) {
+        return { ok: false, reason: "disconnected", bytes: 0, bufferedBytes: 0 };
+      }
+      const result = this.send(frame, priority);
+      if (result.ok || result.reason !== "backpressure") {
+        return result;
+      }
+      if (Date.now() >= deadline) {
+        return result;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
   private send(
     frame: GatewayRelayFrame,
     priority: "control" | "data" = "control",
@@ -1254,6 +1784,68 @@ export class GatewayRelayClient {
     };
   }
 
+  private startHeartbeatWatchdog(socket: WebSocket, connectionId: string): void {
+    this.stopHeartbeatWatchdog();
+    this.heartbeatWatchdogTimer = setInterval(() => {
+      if (
+        this.stopped
+        || this.socket !== socket
+        || this.connectionState !== "connected"
+        || !this.registered
+      ) {
+        return;
+      }
+      const idleMs = Date.now() - this.lastInboundAt;
+      if (idleMs <= this.heartbeatTimeoutMs) {
+        return;
+      }
+      logGatewayRelayWarning("control_heartbeat_timeout", {
+        gatewayId: this.config.gatewayId,
+        connectionId,
+        reason: `heartbeat_timeout_${idleMs}ms`,
+      });
+      this.stopHeartbeatWatchdog();
+      if (typeof socket.terminate === "function") {
+        socket.terminate();
+      } else {
+        closeRelaySocket(socket, 1001, "relay_heartbeat_timeout", "心跳超时主动重连");
+      }
+      this.handleControlSocketClosed(socket, 1006, Buffer.from("relay_heartbeat_timeout"));
+    }, this.heartbeatCheckIntervalMs);
+    this.heartbeatWatchdogTimer.unref?.();
+  }
+
+  private stopHeartbeatWatchdog(): void {
+    if (this.heartbeatWatchdogTimer) {
+      clearInterval(this.heartbeatWatchdogTimer);
+      this.heartbeatWatchdogTimer = undefined;
+    }
+  }
+
+  private handleControlSocketClosed(
+    socket: WebSocket,
+    code: number,
+    reason: Buffer,
+  ): void {
+    if (this.socket !== socket) {
+      return;
+    }
+    this.socket = undefined;
+    this.stopHeartbeatWatchdog();
+    this.registered = false;
+    this.relaySupportsHttpChunked = false;
+    if (code === 1008 && reason.toString().includes("authentication")) {
+      this.authenticationFailed = true;
+    }
+    this.connectionState = this.stopped
+      ? "stopped"
+      : this.authenticationFailed
+        ? "authentication_failed"
+        : "reconnecting";
+    this.closeLoopbackResources("relay_disconnected");
+    this.scheduleReconnect();
+  }
+
   private scheduleReconnect(): void {
     if (this.stopped || this.reconnectTimer) {
       return;
@@ -1268,6 +1860,8 @@ export class GatewayRelayClient {
   }
 
   private closeLoopbackResources(reason: string): void {
+    this.abortAllChunkedRequests(reason);
+    this.cancelledRequests.clear();
     for (const request of this.requests.values()) {
       request.destroy(new Error(reason));
     }
@@ -1316,6 +1910,7 @@ export async function forwardLoopbackHttp(input: {
       headers: {
         ...headers,
         "content-length": String(body.length),
+        "x-rcodex-relay-proxy": "1",
       },
     }, (response) => {
       const declaredLength = Number(response.headers["content-length"] ?? 0);
@@ -1353,7 +1948,7 @@ export async function forwardLoopbackHttp(input: {
 
 function normalizeLoopbackPath(
   value: unknown,
-  requiredPathnames?: ReadonlySet<string>,
+  allowPathname?: (pathname: string) => boolean,
 ): string | undefined {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.length > 16 * 1024) {
     return undefined;
@@ -1361,7 +1956,7 @@ function normalizeLoopbackPath(
   const parsed = new URL(value, "http://127.0.0.1");
   if (
     parsed.origin !== "http://127.0.0.1"
-    || (requiredPathnames && !requiredPathnames.has(parsed.pathname))
+    || (allowPathname && !allowPathname(parsed.pathname))
   ) {
     return undefined;
   }
@@ -1409,11 +2004,14 @@ function rawDataToBuffer(data: RawData): Buffer {
   return Buffer.from(data);
 }
 
-function defaultReconnectDelay(attempt: number, authenticationFailed: boolean): number {
+export function defaultReconnectDelay(attempt: number, authenticationFailed: boolean): number {
   if (authenticationFailed) {
     return 60_000;
   }
-  const base = Math.min(30_000, 1_000 * (2 ** Math.min(attempt, 5)));
+  if (attempt <= 0) {
+    return 200 + randomInt(0, 201);
+  }
+  const base = Math.min(30_000, 1_000 * (2 ** Math.min(attempt - 1, 5)));
   return base + randomInt(0, Math.max(1, Math.floor(base * 0.2)));
 }
 

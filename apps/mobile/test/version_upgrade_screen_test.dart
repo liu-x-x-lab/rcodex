@@ -18,13 +18,13 @@ void main() {
       ),
     );
 
-    expect(find.widgetWithText(FilledButton, '下载 APK'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '下载更新'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, '更新说明'), findsNothing);
-    expect(find.widgetWithText(OutlinedButton, 'Gateway 升级说明'), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, '服务端升级指引'), findsNothing);
     expect(find.text('更新说明'), findsOneWidget);
-    expect(find.text('Gateway 升级说明'), findsOneWidget);
-    expect(find.text('查看本次 App 版本变化'), findsOneWidget);
-    expect(find.text('查看网关部署和回滚说明'), findsOneWidget);
+    expect(find.text('服务端升级指引'), findsOneWidget);
+    expect(find.text('查看本次 App 版本变化'), findsNothing);
+    expect(find.text('查看服务端部署和回滚说明'), findsNothing);
   });
 
   testWidgets('version actions show unavailable state without apk url', (
@@ -42,10 +42,10 @@ void main() {
       ),
     );
 
-    expect(find.widgetWithText(FilledButton, '下载 APK'), findsNothing);
-    expect(find.text('暂无可下载 APK'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '下载更新'), findsNothing);
+    expect(find.text('暂无可下载 安装包'), findsOneWidget);
     expect(find.text('更新说明'), findsOneWidget);
-    expect(find.text('Gateway 升级说明'), findsOneWidget);
+    expect(find.text('服务端升级指引'), findsOneWidget);
   });
 
   testWidgets('version actions hide download when app is already latest', (
@@ -64,12 +64,12 @@ void main() {
       ),
     );
 
-    expect(find.widgetWithText(FilledButton, '下载 APK'), findsNothing);
+    expect(find.widgetWithText(FilledButton, '下载更新'), findsNothing);
     expect(find.text('当前已是最新版本'), findsOneWidget);
-    expect(find.text('暂无可下载 APK'), findsNothing);
+    expect(find.text('暂无可下载 安装包'), findsNothing);
   });
 
-  testWidgets('version actions show IPA download for iOS package', (
+  testWidgets('iOS shows release notes without external downloads', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
@@ -77,6 +77,7 @@ void main() {
         home: Scaffold(
           body: VersionActionPanel(
             packageLabel: 'IPA',
+            showPackage: false,
             onDownloadPackage: () {},
             onOpenReleaseNotes: () {},
             onOpenGatewayUpgrade: () {},
@@ -85,8 +86,9 @@ void main() {
       ),
     );
 
-    expect(find.widgetWithText(FilledButton, '下载 IPA'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '下载 APK'), findsNothing);
+    expect(find.widgetWithText(FilledButton, '下载 IPA'), findsNothing);
+    expect(find.widgetWithText(FilledButton, '下载更新'), findsNothing);
+    expect(find.text("更新说明"), findsOneWidget);
   });
 
   testWidgets('version actions show apk download progress', (
@@ -107,7 +109,7 @@ void main() {
     );
 
     final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '正在下载 APK 42%'),
+      find.widgetWithText(FilledButton, '正在下载 安装包 42%'),
     );
     expect(button.onPressed, isNull);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
@@ -130,6 +132,6 @@ void main() {
     );
 
     expect(find.text('暂无可下载 IPA'), findsOneWidget);
-    expect(find.text('暂无可下载 APK'), findsNothing);
+    expect(find.text('暂无可下载 安装包'), findsNothing);
   });
 }

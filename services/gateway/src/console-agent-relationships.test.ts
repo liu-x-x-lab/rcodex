@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createAgentIcon, labelAgentIcon } from "./console-assets/console-agent-icons.js";
 import { createAgentRelationships, agentRelationshipText, groupAgentRelationships, sortAgentRelationships } from "./console-assets/console-agent-relationships.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 // 只模拟面板使用的 DOM 行为，验证真实 sync 路径而非另写一套归属算法。
 class Node {
@@ -220,7 +221,7 @@ test("图标操作保留名称和最新任务回调，停止中不破坏图标",
 });
 
 test("抽屉停止按钮使用图标并保留停止中与回调语义", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const body = source.slice(source.indexOf("function sessionAgentStopButton("), source.indexOf("let sessionAgentRelationships;"));
   const stopped: unknown[] = [];
   let status = "ready";
@@ -335,7 +336,7 @@ test("任务目录就地展开且高度有界，不再浮出或失焦自动收�
   assert.match(body, /max-width: min\(100%, 290px\)/);
   assert.match(body, /overflow-x: auto/);
   assert.doesNotMatch(body, /z-index|bottom:|box-shadow/);
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   assert.doesNotMatch(source, /sessionAgentPanel\.addEventListener\("focusout"/);
   assert.match(source, /sessionAgentToggle\.addEventListener\("click"/);
 });

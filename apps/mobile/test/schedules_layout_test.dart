@@ -165,13 +165,14 @@ void main() {
     await tester.pumpAndSettle();
     final surface = find.byKey(const ValueKey('app-modal-sheet-surface'));
     final rect = tester.getRect(surface);
-    // 表面全宽铺到侧边安全区，安全留白由正文承担，不能恢复旧的悬浮外边距。
-    expect(rect.left, 24);
-    expect(rect.right, 320);
-    expect(rect.bottom, lessThanOrEqualTo(640 - 240 - 12));
+    // 320dp 窄屏保留 8dp 悬浮外距，安全区和正文内距另算。
+    const inset = 8.0;
+    expect(rect.left, 24 + inset);
+    expect(rect.right, 320 - inset);
+    expect(rect.bottom, lessThanOrEqualTo(640 - 240 - inset));
     final search = tester.getRect(find.byType(TextField));
-    expect(search.left, greaterThanOrEqualTo(24 + 16));
-    expect(search.right, lessThanOrEqualTo(320 - 16));
+    expect(search.left, greaterThanOrEqualTo(24 + inset + 12));
+    expect(search.right, lessThanOrEqualTo(320 - inset - 12));
     final scroll = tester.state<ScrollableState>(
       find.descendant(of: surface, matching: find.byType(Scrollable)).first,
     );
@@ -181,8 +182,8 @@ void main() {
     final last = tester.getRect(find.text('会话 49'));
     expect(last.top, greaterThanOrEqualTo(rect.top));
     expect(last.bottom, lessThanOrEqualTo(finish.top));
-    expect(finish.left, greaterThanOrEqualTo(24 + 16));
-    expect(finish.right, lessThanOrEqualTo(320 - 16));
+    expect(finish.left, greaterThanOrEqualTo(24 + inset + 12));
+    expect(finish.right, lessThanOrEqualTo(320 - inset - 12));
     expect(finish.bottom, lessThanOrEqualTo(rect.bottom - 16));
     expect(finish.top, greaterThanOrEqualTo(rect.top));
     await tester.tap(find.text('完成'));

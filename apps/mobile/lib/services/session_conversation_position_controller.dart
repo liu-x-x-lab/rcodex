@@ -1,3 +1,4 @@
+import '../di/platform_binding.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -9,10 +10,15 @@ import 'session_conversation_scroll_controller.dart';
 /// Screen 只发送跟随最新、定位搜索等语义命令；用户阅读意图、命令取消及其
 /// ScrollController 的布局校准集中维护，避免异步入口互相覆盖位置。
 final class SessionConversationPositionController extends ChangeNotifier {
-  SessionConversationPositionController({ScrollController? scrollController})
-    : scrollController =
-          scrollController ?? SessionConversationScrollController(),
-      _ownsScrollController = scrollController == null {
+  final void Function(void Function(Duration)) addPostFrameCallback;
+  final VoidCallback scheduleFrame;
+  SessionConversationPositionController({
+    ScrollController? scrollController,
+    this.addPostFrameCallback = PlatformBinding.addPostFrameCallback,
+    this.scheduleFrame = PlatformBinding.scheduleFrame,
+  }) : scrollController =
+           scrollController ?? SessionConversationScrollController(),
+       _ownsScrollController = scrollController == null {
     this.scrollController.addListener(_handleMetricsChanged);
     final controller = this.scrollController;
     if (controller is SessionConversationScrollController) {
@@ -59,8 +65,12 @@ final class SessionConversationPositionController extends ChangeNotifier {
     _runAfterFrame(() {
       final target = childKey.currentContext;
       if (target != null && _isCommandCurrent(command)) {
-        unawaited(Scrollable.ensureVisible(target,
-            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd));
+        unawaited(
+          Scrollable.ensureVisible(
+            target,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ),
+        );
       }
     });
   }
@@ -314,9 +324,9 @@ final class SessionConversationPositionController extends ChangeNotifier {
   }
 
   void _runAfterFrame(VoidCallback callback) {
-    WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+    addPostFrameCallback((_) => callback());
     // 纯控制器命令未必伴随页面 setState；显式请求一帧，避免回调永久等待。
-    WidgetsBinding.instance.scheduleFrame();
+    scheduleFrame();
   }
 
   Future<void> _animateToBottom(int command) async {

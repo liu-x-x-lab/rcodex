@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../features/session_detail/state/conversation_access.dart';
 import '../models/assistant_content_block.dart';
 import '../models/auth_config.dart';
 import '../models/chat_message.dart';
-import '../services/gateway_api.dart';
 import 'inline_visualization_card.dart';
 import 'markdown_message_content.dart';
 

@@ -126,7 +126,7 @@ static void build_pairing_uri(char *buf, size_t buf_len)
 
     /* boardUrl 只包含固定格式 http://IP:9876，手工百分号编码更清晰。 */
     snprintf(buf, buf_len,
-             "rcodex-board://pair?boardId=%s&boardUrl=http%%3A%%2F%%2F%s%%3A%d&name=rCodex%%20Cute%%20Board",
+             "rcodex-board://pair?boardId=%s&boardUrl=http%%3A%%2F%%2F%s%%3A%d&name=rCodex%%20Board",
              board_id, wifi_comm_get_ip(), BOARD_HTTP_PORT);
 }
 
@@ -141,7 +141,7 @@ static esp_err_t status_handler(httpd_req_t *req)
 
     httpd_resp_set_type(req, "application/json");
     snprintf(response, sizeof(response),
-             "{\"ready\":true,\"device\":\"rCodex Cute Board\",\"name\":\"rCodex Cute Board\",\"boardId\":\"%s\",\"boardUrl\":\"%s\",\"paired\":%s,\"ip\":\"%s\"}",
+             "{\"ready\":true,\"device\":\"rCodex Board\",\"name\":\"rCodex Board\",\"boardId\":\"%s\",\"boardUrl\":\"%s\",\"paired\":%s,\"ip\":\"%s\"}",
              board_id,
              board_url,
              board_config_has_gateway() ? "true" : "false",
@@ -233,7 +233,7 @@ static esp_err_t pairing_info_handler(httpd_req_t *req)
 
     httpd_resp_set_type(req, "application/json");
     snprintf(response, sizeof(response),
-             "{\"boardId\":\"%s\",\"boardUrl\":\"%s\",\"pairingUri\":\"%s\",\"name\":\"rCodex Cute Board\",\"paired\":%s,\"ip\":\"%s\"}",
+             "{\"boardId\":\"%s\",\"boardUrl\":\"%s\",\"pairingUri\":\"%s\",\"name\":\"rCodex Board\",\"paired\":%s,\"ip\":\"%s\"}",
              board_id,
              board_url,
              pairing_uri,
@@ -245,20 +245,8 @@ static esp_err_t pairing_info_handler(httpd_req_t *req)
 
 static void show_gateway_configured(void)
 {
-    const board_config_t *config = board_config_get();
-    board_ui_snapshot_t snapshot = {0};
-
-    snapshot.state = BOARD_UI_STATE_DONE;
-    snapshot.energy_percent = 28;
-    snprintf(snapshot.title, sizeof(snapshot.title), "绑定成功");
-    snprintf(snapshot.subtitle, sizeof(snapshot.subtitle), "我会自己去 Gateway 看状态");
-    snprintf(snapshot.activity, sizeof(snapshot.activity), "配置已写入，下一轮刷新会同步任务数据");
-    snprintf(snapshot.gateway_name, sizeof(snapshot.gateway_name), "%s",
-             config->device_name[0] ? config->device_name : "rCodex Cute Board");
-    snprintf(snapshot.gateway_url, sizeof(snapshot.gateway_url), "%s", config->gateway_url);
-    snprintf(snapshot.wifi_ssid, sizeof(snapshot.wifi_ssid), "%s", wifi_comm_get_ssid());
-    snprintf(snapshot.ip, sizeof(snapshot.ip), "%s", wifi_comm_get_ip());
-    board_ui_show_snapshot(&snapshot);
+    /* 避免在 HTTP 任务栈上分配完整看板快照。 */
+    board_ui_show_status(BOARD_UI_STATE_DONE, "绑定成功", "正在同步网关", 28);
 }
 
 static esp_err_t configure_handler(httpd_req_t *req)

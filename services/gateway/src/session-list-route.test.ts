@@ -131,7 +131,7 @@ test("会话路由忽略其他路径和方法", () => {
 });
 
 test("Gateway 主入口按 pathname 委托会话分页路由", async () => {
-  const source = await fs.readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const source = await fs.readFile(new URL("./routes/console-api-routes.ts", import.meta.url), "utf8");
   assert.match(source, /handleSessionListRoute\(\{/);
   assert.match(source, /pathname,\s*searchParams: requestUrl\.searchParams/);
   assert.doesNotMatch(source, /method === "GET" && url === "\/sessions"/);

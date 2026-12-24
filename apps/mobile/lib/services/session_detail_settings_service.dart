@@ -1,10 +1,8 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SessionDetailSettingsService {
-  SessionDetailSettingsService._();
+  SessionDetailSettingsService();
 
-  static final SessionDetailSettingsService instance =
-      SessionDetailSettingsService._();
   static const String _showRawEventsKey = 'session_detail_show_raw_events';
 
   // 原始事件会包含完整底层 JSON、diff 和命令输出，默认关闭以避免每次发消息后产生 MB 级流量。

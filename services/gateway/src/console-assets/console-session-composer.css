@@ -1,0 +1,883 @@
+.session-input-box {
+  width: 100%;
+  max-width: 820px;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  margin: 0 auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--input);
+  box-shadow: 0 8px 26px rgba(9, 14, 24, 0.11);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.session-input-box:focus-within {
+  border-color: color-mix(in srgb, var(--blue), var(--border-strong) 48%);
+  box-shadow: 0 8px 28px rgba(9, 14, 24, 0.13), 0 0 0 2px color-mix(in srgb, var(--blue), transparent 84%);
+}
+
+.session-input-box.drag-active {
+  border-color: color-mix(in srgb, var(--blue), var(--border-strong) 26%);
+  box-shadow: 0 8px 28px rgba(9, 14, 24, 0.13), 0 0 0 2px color-mix(in srgb, var(--blue) 64%, transparent);
+}
+
+.session-composer-body {
+  min-width: 0;
+}
+
+.session-context-menu-wrap {
+  position: relative;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.session-context-button {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0;
+}
+
+.session-context-button:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--text);
+}
+
+.session-context-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.session-context-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.session-context-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 7px);
+  z-index: 36;
+  width: 190px;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+
+.session-context-menu-item {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0 9px;
+  font-size: var(--font-size-control); line-height: var(--line-height-control);
+  text-align: left;
+}
+
+.session-context-menu-item:hover:not(:disabled),
+.session-context-menu-item:focus-visible {
+  background: var(--soft);
+  color: var(--text);
+}
+
+.session-context-menu-item svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+}
+
+.session-pending-context {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 8px 0;
+}
+
+.session-pending-item {
+  width: min(310px, 100%);
+  min-width: 0;
+  min-height: 38px;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 28px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.session-pending-badge {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--font-size-meta); line-height: var(--line-height-meta);
+  font-weight: var(--weight-title);
+}
+
+.session-pending-item.reference .session-pending-badge {
+  color: var(--blue-text);
+  background: var(--blue-soft);
+}
+
+.session-pending-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding: 5px 8px;
+}
+
+.session-pending-copy strong,
+.session-pending-copy span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-pending-copy strong {
+  color: var(--text);
+  font-size: var(--font-size-name);
+  line-height: var(--line-height-name);
+}
+
+.session-pending-copy span {
+  color: var(--text-muted);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+}
+
+.session-pending-remove {
+  width: 28px;
+  height: 38px;
+  min-height: 38px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 0;
+  font-size: var(--font-size-icon-glyph);
+}
+
+.session-pending-remove:hover:not(:disabled) {
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+
+.session-composer-toolbar {
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 7px 7px;
+}
+
+.session-input-box textarea {
+  min-width: 0;
+  min-height: 44px;
+  max-height: 126px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  padding: 12px 13px 6px;
+  box-shadow: none;
+  resize: none;
+  overflow-y: hidden;
+  font-size: var(--font-size-reading);
+  line-height: var(--line-height-reading);
+}
+
+.session-input-box textarea:focus-visible {
+  outline: 0;
+}
+
+.session-runtime-config-wrap {
+  position: relative;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+.session-runtime-config-button {
+  width: auto;
+  max-width: 100%;
+  height: 34px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  overflow: hidden;
+  color: var(--text-secondary);
+  padding: 0 7px 0 9px;
+  font-size: var(--font-size-control); line-height: var(--line-height-control);
+  font-weight: var(--weight-body);
+}
+
+.session-runtime-config-button:hover:not(:disabled),
+.session-runtime-config-button[aria-expanded="true"] {
+  border-color: transparent;
+  background: var(--soft);
+  color: var(--text);
+}
+
+.session-runtime-config-button:disabled {
+  cursor: not-allowed;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.session-runtime-config-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-context-usage {
+  --session-context-usage-progress-offset: 100;
+  min-width: 47px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  overflow: visible;
+  color: var(--green-text);
+}
+
+.session-context-usage.is-warning {
+  color: var(--amber-text);
+}
+
+.session-context-usage.is-danger {
+  color: var(--red-text);
+}
+
+.session-context-usage-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.session-context-usage-track,
+.session-context-usage-progress {
+  fill: none;
+}
+
+.session-context-usage-track {
+  stroke: var(--border-strong);
+  stroke-width: 1.4;
+}
+
+.session-context-usage-progress {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 100 100;
+  stroke-dashoffset: var(--session-context-usage-progress-offset);
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+  transition: stroke-dashoffset 450ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+
+.session-context-usage-percent {
+  /* 百分比按真实字宽占位，避免 100% 溢出到相邻模型摘要。 */
+  min-width: 28px;
+  flex: 0 0 auto;
+  overflow: visible;
+  color: currentColor;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.session-runtime-config-button svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-runtime-config-popover {
+  --runtime-accent: #3b6df6;
+  --runtime-ultra: #7c4dff;
+  --runtime-accent-text: color-mix(in srgb, var(--runtime-accent), var(--text) 22%);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 42;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 24px));
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border-strong), transparent 38%);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--card), transparent 4%);
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(14px);
+  padding: 4px 12px 12px;
+  font-size: var(--font-size-control);
+  line-height: var(--line-height-control);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+
+.session-permission-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  margin-right: auto;
+}
+
+.session-permission-button {
+  height: 34px;
+  min-width: 34px;
+  max-width: 118px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0 8px;
+  font-size: var(--font-size-control); line-height: var(--line-height-control);
+  white-space: nowrap;
+}
+
+.session-permission-button:hover:not(:disabled),
+.session-permission-button[aria-expanded="true"] {
+  background: var(--soft);
+  color: var(--text);
+}
+
+.session-permission-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.session-permission-icon {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  display: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-permission-button.is-ask .session-permission-icon-ask,
+.session-permission-button.is-auto .session-permission-icon-auto,
+.session-permission-button.is-full .session-permission-icon-full {
+  display: block;
+}
+
+.session-permission-button.is-auto {
+  color: var(--blue-text);
+}
+
+.session-permission-button.is-full {
+  color: var(--amber-text);
+}
+
+.session-permission-button.is-full .session-permission-icon-full {
+  fill: none;
+  stroke: currentColor;
+}
+
+.session-permission-button.is-full .session-permission-alert-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.session-permission-button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-permission-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 7px);
+  z-index: 43;
+  width: min(304px, calc(100vw - 24px));
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  padding: 4px;
+}
+
+.session-permission-heading {
+  padding: 8px 10px 6px;
+  color: var(--text);
+  font-size: var(--font-size-meta); line-height: var(--line-height-meta);
+}
+
+.session-permission-options {
+  display: grid;
+  gap: 2px;
+}
+
+.session-permission-option {
+  width: 100%;
+  min-height: 54px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.session-permission-option:hover:not(:disabled),
+.session-permission-option[aria-checked="true"] {
+  background: var(--soft);
+}
+
+.session-permission-option[data-permission-mode="full"] {
+  color: var(--amber-text);
+}
+
+.session-permission-option-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.session-permission-option-copy strong,
+.session-permission-option-copy span {
+  overflow-wrap: anywhere;
+}
+
+.session-permission-option-copy strong {
+  font-size: var(--font-size-name); line-height: var(--line-height-name);
+}
+
+.session-permission-option-copy span {
+  color: var(--text-muted);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+}
+
+.session-permission-check {
+  justify-self: center;
+  color: currentColor;
+  font-size: var(--font-size-icon-glyph);
+}
+
+.session-runtime-config-panel {
+  min-height: 0;
+  display: grid;
+  overscroll-behavior: contain;
+}
+
+.session-runtime-config-panel.hidden {
+  display: none;
+}
+
+/* 顶部摘要：左侧快速开关，中间是推理强度标题与模型入口，右侧留同宽占位保证居中。 */
+.session-runtime-summary-row {
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 4px;
+}
+
+.session-runtime-fast-toggle {
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-muted), transparent 18%);
+  padding: 0;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.session-runtime-fast-toggle svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+  stroke: none;
+}
+
+.session-runtime-fast-toggle:hover:not(:disabled),
+.session-runtime-fast-toggle:focus-visible {
+  background: var(--soft);
+}
+
+.session-runtime-fast-toggle.active {
+  color: var(--runtime-accent);
+}
+
+.session-runtime-fast-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.session-runtime-fast-toggle.is-placeholder {
+  visibility: hidden;
+}
+
+.session-runtime-summary-copy {
+  min-width: 0;
+  grid-column: 2;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.session-runtime-summary-title {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-section);
+  font-weight: 800;
+  line-height: var(--line-height-section);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 160ms ease;
+}
+
+.session-runtime-root-panel.has-reasoning .session-runtime-summary-title {
+  color: var(--runtime-accent);
+}
+
+.session-runtime-root-panel.has-reasoning.is-ultra .session-runtime-summary-title {
+  color: var(--runtime-ultra);
+}
+
+.session-runtime-model-entry {
+  max-width: min(100%, 220px);
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 1px 4px 1px 6px;
+  font-size: var(--font-size-control); line-height: var(--line-height-control);
+  font-weight: var(--weight-title);
+}
+
+.session-runtime-model-entry span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-runtime-model-entry:hover:not(:disabled),
+.session-runtime-model-entry:focus-visible {
+  background: var(--soft);
+  color: var(--text);
+}
+
+.session-runtime-model-entry svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-runtime-model-entry svg {
+  color: var(--text-muted);
+}
+
+/* 推理强度滑轨：圆点表示档位，填充和白色滑块标出当前档位，可点击、拖动或用方向键切换。 */
+.session-runtime-effort-section {
+  margin-top: 4px;
+  padding: 0 8px;
+}
+
+.session-runtime-effort-section.hidden {
+  display: none;
+}
+
+.session-runtime-effort-track {
+  --effort-height: 44px;
+  --effort-progress: 0;
+  --effort-thumb: calc(var(--effort-height) - 6px);
+  --effort-inset: calc(var(--effort-thumb) / 2 + 2px);
+  --effort-center: calc(var(--effort-inset) + (100% - var(--effort-inset) * 2) * var(--effort-progress));
+  --effort-color: var(--runtime-accent);
+  position: relative;
+  height: var(--effort-height);
+  margin: calc((48px - var(--effort-height)) / 2) 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border), transparent 30%);
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.session-runtime-effort-track.is-dense {
+  margin-inline: -8px;
+}
+
+.session-runtime-root-panel.is-ultra .session-runtime-effort-track {
+  --effort-color: var(--runtime-ultra);
+}
+
+.session-runtime-effort-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(100%, calc(var(--effort-center) + var(--effort-thumb) / 2 + 3px));
+  border-radius: inherit;
+  background-color: var(--effort-color);
+  pointer-events: none;
+  transition: width 180ms cubic-bezier(0.2, 0, 0, 1), background-color 180ms ease;
+}
+
+/* 开启快速时在填充区域叠加流动的光点，对应 App 的快速粒子效果。 */
+.session-runtime-effort-track.is-fast .session-runtime-effort-fill {
+  background-image:
+    radial-gradient(circle at 20% 30%, rgba(255, 255, 255, 0.42) 0 1.1px, transparent 1.6px),
+    radial-gradient(circle at 70% 68%, rgba(255, 255, 255, 0.32) 0 1.3px, transparent 1.8px),
+    radial-gradient(circle at 45% 82%, rgba(255, 255, 255, 0.24) 0 0.9px, transparent 1.4px);
+  background-size: 46px 100%, 62px 100%, 38px 100%;
+  animation: session-runtime-fast-flow 1.4s linear infinite;
+}
+
+@keyframes session-runtime-fast-flow {
+  from { background-position: 0 0, 0 0, 0 0; }
+  to { background-position: 46px 0, 62px 0, 38px 0; }
+}
+
+.session-runtime-effort-stops {
+  position: absolute;
+  inset: 0;
+}
+
+.session-runtime-effort-stop {
+  position: absolute;
+  top: 0;
+  left: calc(var(--effort-inset) + (100% - var(--effort-inset) * 2) * var(--stop-progress) - 12px);
+  width: 24px;
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.session-runtime-effort-stop:focus-visible {
+  outline: 0;
+}
+
+.session-runtime-effort-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-muted), transparent 72%);
+  pointer-events: none;
+}
+
+.session-runtime-effort-stop.is-filled .session-runtime-effort-dot {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.session-runtime-effort-thumb {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--effort-center) - var(--effort-thumb) / 2);
+  width: var(--effort-thumb);
+  height: var(--effort-thumb);
+  border: 1px solid color-mix(in srgb, var(--effort-color), transparent 82%);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.14);
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: left 180ms cubic-bezier(0.2, 0, 0, 1), box-shadow 160ms ease;
+}
+
+.session-runtime-effort-track:has(.session-runtime-effort-stop:focus-visible) .session-runtime-effort-thumb {
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.14), 0 0 0 3px color-mix(in srgb, var(--effort-color), transparent 62%);
+}
+
+/* 未选中档位：隐藏填充和滑块，只留圆点供点选。 */
+.session-runtime-effort-track.is-unset:not(.is-dragging) .session-runtime-effort-fill,
+.session-runtime-effort-track.is-unset:not(.is-dragging) .session-runtime-effort-thumb {
+  opacity: 0;
+}
+
+.session-runtime-effort-track.is-dragging .session-runtime-effort-fill,
+.session-runtime-effort-track.is-dragging .session-runtime-effort-thumb {
+  transition: none;
+}
+
+.session-runtime-config-popover[aria-busy="true"] .session-runtime-effort-track {
+  cursor: progress;
+}
+
+/* 推理档位等单选行：圆角胶囊，选中项浅蓝底并带实心勾；模型列表改由分组菜单呈现。 */
+.session-runtime-config-option {
+  width: 100%;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  padding: 0 12px 0 16px;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.session-runtime-config-option:hover:not(:disabled),
+.session-runtime-config-option:focus-visible {
+  background: var(--surface-active);
+}
+
+.session-runtime-config-option:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--runtime-accent), transparent 55%);
+  outline-offset: -2px;
+}
+
+.session-runtime-config-option[aria-checked="true"] {
+  background: color-mix(in srgb, var(--runtime-accent), var(--card) 91%);
+  color: var(--runtime-accent-text);
+}
+
+.session-runtime-config-option:disabled,
+.session-runtime-config-option[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.session-runtime-config-option-label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-control);
+  font-weight: var(--weight-label);
+  line-height: var(--line-height-control);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-runtime-config-option[aria-checked="true"] .session-runtime-config-option-label {
+  font-weight: var(--weight-title);
+}
+
+.session-runtime-config-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--runtime-accent);
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  padding: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-runtime-effort-fill,
+  .session-runtime-effort-thumb,
+  .session-runtime-fast-toggle,
+  .session-runtime-summary-title {
+    transition: none;
+  }
+
+  .session-runtime-effort-track.is-fast .session-runtime-effort-fill {
+    animation: none;
+  }
+}
+
+.session-send-button {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+}
+
+/* 发送与中断共用稳定尺寸，避免全局 18px SVG 将停止方块缩成小点。 */
+.session-send-button > svg {
+  width: 24px;
+  height: 24px;
+}
+
+.session-send-button.is-interrupt {
+  border-color: var(--red);
+  background: var(--red);
+  color: var(--primary-foreground);
+}
+
+.session-stop-icon {
+  display: none;
+}
+
+.session-stop-icon rect {
+  fill: currentColor;
+  stroke: none;
+}
+
+.session-send-button.is-interrupt .session-send-icon {
+  display: none;
+}
+
+.session-send-button.is-interrupt .session-stop-icon {
+  display: block;
+}
+

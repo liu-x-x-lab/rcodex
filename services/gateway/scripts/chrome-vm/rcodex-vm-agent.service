@@ -1,0 +1,28 @@
+[Unit]
+Description=rCodex Chrome guest channel
+After=network.target rcodex-xvfb.service rcodex-openbox.service
+Wants=rcodex-xvfb.service rcodex-openbox.service
+StartLimitIntervalSec=0
+
+[Service]
+User=browser
+Group=browser
+Environment=DISPLAY=:99
+Environment=HOME=/home/browser
+Environment=XAUTHORITY=/home/browser/.Xauthority
+StateDirectory=rcodex
+StateDirectoryMode=0700
+ExecStartPre=/bin/mkdir -p -m 0700 /var/lib/rcodex/browser-profiles
+# 等待宿主连接后再启动 Chrome；设备断开时结束整个服务组。
+ExecStart=/usr/local/libexec/rcodex-channel
+Restart=always
+RestartSec=0.5
+KillMode=control-group
+TimeoutStopSec=5
+UMask=0077
+ProtectSystem=full
+ReadWritePaths=/var/lib/rcodex/browser-profiles /dev/virtio-ports/org.rcodex.vm-agent
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

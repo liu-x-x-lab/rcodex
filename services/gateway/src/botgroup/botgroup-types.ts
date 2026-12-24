@@ -1,0 +1,888 @@
+import type { InputRequest } from "../input-request.js";
+import type { TaskBotAvatarConfig, TaskBotLiveStep, TaskBotSkillBinding } from "../taskbot-types.js";
+import type { PlanSnapshot } from "../protocol.js";
+import type { SessionAttachment, SessionProvider } from "../session.js";
+import type { BotTurnUsage } from "../session/bot-turn-usage.js";
+
+export type { BotTurnUsage };
+
+/** 研发群的容量、并发与性能边界常量，防止大消息流或过度并发拖垮 Gateway。 */
+export const BOTGROUP_MAX_GROUPS = 50;
+export const BOTGROUP_MAX_MEMBERS = 12;
+export const BOTGROUP_MAX_MESSAGE_BYTES = 12 * 1024;
+export const BOTGROUP_MAX_SEGMENT_LINES = 2_000;
+export const BOTGROUP_MAX_SEGMENT_BYTES = 8 * 1024 * 1024;
+export const BOTGROUP_MAX_INPUT_BYTES = 256 * 1024;
+export const BOTGROUP_MAX_SUMMARY_BYTES = 8 * 1024;
+export const BOTGROUP_MAX_MENTIONS_PER_TURN = 6;
+export const BOTGROUP_DEFAULT_AUTONOMOUS_HOPS = 20;
+export const BOTGROUP_MAX_AUTONOMOUS_HOPS = 30;
+export const BOTGROUP_MAX_DELEGATES_PER_TURN = 6;
+export const BOTGROUP_MAX_GUIDELINES_CHARS = 6_000;
+export const BOTGROUP_MAX_DELIVERY_BATCH = 8;
+export const BOTGROUP_PINGPONG_LIMIT = 5;
+export const BOTGROUP_DEFAULT_PINGPONG_LIMIT = BOTGROUP_PINGPONG_LIMIT;
+export const BOTGROUP_MAX_PINGPONG_LIMIT = 20;
+export const BOTGROUP_DEFAULT_PER_BOT_CONCURRENCY = 3;
+export const BOTGROUP_DEFAULT_GLOBAL_CONCURRENCY = 8;
+export const BOTGROUP_MIN_PER_BOT_CONCURRENCY = 1;
+export const BOTGROUP_MAX_PER_BOT_CONCURRENCY = 16;
+export const BOTGROUP_MIN_GLOBAL_CONCURRENCY = 1;
+export const BOTGROUP_MAX_GLOBAL_CONCURRENCY = 32;
+export const BOTGROUP_MEMBER_SESSION_MAX_TURNS = 40;
+export const BOTGROUP_MEMBER_SESSION_HISTORY_MAX = 200;
+export const BOTGROUP_SESSION_LIST_DEFAULT_LIMIT = 50;
+export const BOTGROUP_SESSION_LIST_MAX_LIMIT = 200;
+export const BOTGROUP_SESSION_EVENT_DEFAULT_LIMIT = 200;
+export const BOTGROUP_SESSION_EVENT_MAX_LIMIT = 500;
+export const BOTGROUP_SESSION_EVENT_MAX_BYTES = 120 * 1024;
+export const BOTGROUP_INITIAL_MESSAGES_CHAR_BUDGET = 4_000;
+export const BOTGROUP_INITIAL_RECENT_COUNT = 4;
+export const BOTGROUP_INITIAL_RECENT_MSG_MAX_CHARS = 600;
+export const BOTGROUP_INITIAL_OLDER_MSG_MAX_CHARS = 150;
+export const BOTGROUP_INITIAL_ROLLING_SUMMARY_MAX_CHARS = 1_200;
+export const BOTGROUP_HANDOVER_CAPSULE_MAX_CHARS = 600;
+export const BOTGROUP_REBUILD_DETAIL_MAX_CHARS = 120;
+export const BOTGROUP_DEFAULT_PAGE_LIMIT = 50;
+export const BOTGROUP_MAX_PAGE_LIMIT = 200;
+export const BOTGROUP_MAX_PENDING_ASKS = 20;
+
+export type BotGroupAskUserStatus = "pending" | "resolved" | "dismissed";
+
+export function parseBotGroupAskUserStatus(raw: unknown): BotGroupAskUserStatus | undefined {
+  if (raw === "pending" || raw === "resolved" || raw === "dismissed") {
+    return raw;
+  }
+  return undefined;
+}
+
+export interface BotGroupPendingAskItem {
+  messageId: string;
+  seq: number;
+  botId: string;
+  senderName: string;
+  question: string;
+  options?: string[];
+  createdAt: string;
+}
+
+export interface BotGroupAskChangeItem {
+  messageId: string;
+  seq: number;
+  askUserStatus: BotGroupAskUserStatus;
+  askResolvedBySeq?: number;
+  askResolvedReply?: string;
+  askResolvedAt?: string;
+}
+
+export interface BotGroupAskUpdatedPayload {
+  changes: BotGroupAskChangeItem[];
+  pendingAsk: boolean;
+  pendingAskCount: number;
+  pendingAskQuestion?: string;
+  pendingAsks: BotGroupPendingAskItem[];
+}
+
+export const BOTGROUP_ROLES = ["lead", "dev", "ops", "reviewer", "specialist"] as const;
+export type BotGroupRole = (typeof BOTGROUP_ROLES)[number];
+
+export const BOTGROUP_WORKTREE_MODES = ["isolated", "direct"] as const;
+export type BotGroupWorktreeMode = (typeof BOTGROUP_WORKTREE_MODES)[number];
+
+export function parseBotGroupWorktreeMode(
+  value: unknown,
+  fallback: BotGroupWorktreeMode = "isolated",
+): BotGroupWorktreeMode {
+  if (value === undefined || value === null || value === "") return fallback;
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === "isolated" || normalized === "direct") {
+    return normalized;
+  }
+  throw new BotGroupValidationError(
+    "worktreeMode 仅支持 isolated 或 direct",
+    "botgroup_invalid_worktree_mode",
+    400,
+  );
+}
+
+export const BOTGROUP_MESSAGE_KINDS = [
+  "chat",
+  "stage_event",
+  "bot_progress",
+] as const;
+export type BotGroupMessageKind = (typeof BOTGROUP_MESSAGE_KINDS)[number];
+
+/** 判断群消息是否属于过程性播报（实时上屏但不入模型上下文、不触发路由或覆盖群摘要）。 */
+export function isBotGroupProgressMessage(
+  msg: Pick<BotGroupMessage, "kind" | "meta">,
+): boolean {
+  return msg.kind === "bot_progress" || (msg.kind === "stage_event" && msg.meta?.progress === true);
+}
+
+export class BotGroupValidationError extends Error {
+  readonly code: string;
+  readonly statusCode: number;
+
+  constructor(
+    message: string, code = "botgroup_invalid_request", statusCode = 400,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "BotGroupValidationError";
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
+export interface BotGroupMemberBinding {
+  botId: string;
+  role: BotGroupRole;
+  handle: string;
+  focus: string;
+}
+
+export interface BotGroupMemberPublicView extends BotGroupMemberBinding {
+  name: string;
+  description: string;
+  avatar?: TaskBotAvatarConfig;
+  skills?: TaskBotSkillBinding[];
+  provider?: SessionProvider;
+  providerConfigId?: string;
+  model?: string;
+  /** 当前成员实时生效的推理强度档位（已按显式配置或模型默认档位解析，无档位概念时不返回）。 */
+  reasoningEffort?: string;
+  canSteer?: boolean;
+  available: boolean;
+  unavailableReason?: string;
+}
+
+/** 跨重启稳定的持久化任务主键为 `${groupId}:${rootSeq}` */
+export type BotGroupTaskId = `${string}:${number}`;
+
+export type BotGroupTaskOrigin = "human" | "schedule" | "dispatch" | "deploy_verify";
+
+export interface BotGroupTaskIdentity {
+  /** 持久主键 `${groupId}:${rootSeq}` */
+  taskId: BotGroupTaskId;
+  groupId: string;
+  /** 发起本任务的根消息序号（用户消息 / 定时触发消息 / 投放首条消息 / 部署回执消息） */
+  rootSeq: number;
+  origin: BotGroupTaskOrigin;
+  /** 定时任务单次执行 ID（仅 origin === "schedule"） */
+  scheduleRunId?: string;
+  /** 单聊/跨群投放 ID（仅 origin === "dispatch"） */
+  dispatchId?: string;
+  /** 部署交接 ID（仅 origin === "deploy_verify"） */
+  deployHandoffId?: string;
+}
+
+/** 缺省值只在运行时解析，避免保存群配置时固化应急降级。 */
+export function resolveTaskIsolationMode(group: Pick<BotGroupConfig, "orchestration">) {
+  const explicit = group.orchestration.taskIsolationMode;
+  if (explicit) return explicit;
+  const mode = process.env.GATEWAY_BOTGROUP_TASK_ISOLATION_MODE;
+  return mode === "legacy" || mode === "shadow" ? mode : "enforced";
+}
+
+export interface BotGroupOrchestrationConfig {
+  taskIsolationMode?: "legacy" | "shadow" | "enforced";
+  /** 是否启用按职能自主找人协作（默认 true，成员可通过显式交棒原语唤醒其他职能成员）。 */
+  autonomousEnabled?: boolean;
+  /** 单次用户消息触发的自主协作最大接力跳数（默认 12，防止异常死循环空转）。 */
+  maxAutonomousHops?: number;
+  /** 单链内同一对成员允许连续往复交接的最大轮数（默认 5，合法范围 1~20，用于防乒乓空转）。 */
+  maxPingPongRounds?: number;
+  /** 可选的自然语言团队协作约定，注入所有成员上下文指导自主分工。 */
+  guidelines?: string;
+  autoRouteProviderConfigId?: string;
+  autoRouteModel?: string;
+  autoRouteReasoningEffort?: string;
+}
+
+export interface BotGroupHandoffRecord {
+  botId: string;
+  handle: string;
+  name: string;
+  task: string;
+}
+
+/** 管理员不带 @ 发消息后，群成员按职能主动认领该消息的拟人化记录。 */
+export interface BotGroupClaimRecord {
+  botId: string;
+  handle: string;
+  name: string;
+  /** 面向管理员的第一人称自然接单语（视觉上作弱化副文案展示）。 */
+  note: string;
+}
+
+/** 全局群聊编排设置（由系统设置页维护，所有群默认继承，单群可选覆盖）。 */
+export interface BotGroupGlobalSettings {
+  autoRouteProviderConfigId?: string;
+  autoRouteModel?: string;
+  autoRouteReasoningEffort?: string;
+  /** 同一 botId 跨不同群聊允许同时执行的回合数。 */
+  maxPerBotConcurrency?: number;
+  /** 所有群聊与成员合计允许同时执行的回合数。 */
+  maxGlobalConcurrency?: number;
+  updatedAt?: string;
+}
+
+export interface UpdateBotGroupGlobalSettingsInput {
+  autoRouteProviderConfigId?: string | null;
+  autoRouteModel?: string | null;
+  autoRouteReasoningEffort?: string | null;
+  maxPerBotConcurrency?: number | null;
+  maxGlobalConcurrency?: number | null;
+}
+
+export const BOTGROUP_SESSION_REBUILD_REASONS = [
+  "initial",
+  "continue_failed",
+  "max_turns",
+  "bootstrap_changed",
+  "provider_changed",
+  "workspace_changed",
+  "session_missing",
+  "manual_reset",
+] as const;
+export type BotGroupSessionRebuildReason = (typeof BOTGROUP_SESSION_REBUILD_REASONS)[number];
+
+/** 零成本规则提取的成员工作现场胶囊，仅在非手动重置重建时注入新会话首轮。 */
+export interface BotGroupHandoverCapsule {
+  updatedAt: string;
+  workspaceBranch?: string;
+  headCommit?: string;
+  recentFiles: string[];
+  lastReplySummary: string;
+}
+
+/**
+ * 持久化记录群内每位成员绑定的原生会话，用于多轮协作时通过 continueSession 复用 Prompt Cache 与代码上下文。
+ */
+export interface BotGroupMemberSessionBinding {
+  botId: string;
+  sessionId: string;
+  provider: SessionProvider;
+  providerConfigId?: string;
+  model?: string;
+  workspacePath?: string;
+  /** 硬引导上下文摘要（仅包含影响权限/模型/工作区/核心人设/工具能力的字段），变化时才重建会话。 */
+  bootstrapHash: string;
+  /** 软配置摘要（群名/简介/名录/协作约定/个人记忆/知识库索引），变化时不重建会话，仅追加精简增量提示。 */
+  softConfigHash?: string;
+  /** 该成员上次回合结束时已消费到的群消息最大 seq，下轮仅投递增量消息。 */
+  lastSeenSeq: number;
+  /** 当轮已被实时 steer 引导消化掉的消息 seq 列表，防止下轮 delta 续聊重复投递。 */
+  steeredSeqs?: number[];
+  /** 本会话最近一次已注入的 L0 Repo Map 提交锚点，续聊且提交未变时跳过重复注入。 */
+  lastInjectedRepoMapCommit?: string;
+  /** 已在该底层会话上连续执行的回合数，用于防超长会话上下文膨胀。 */
+  turnCount: number;
+  rebuildReason?: BotGroupSessionRebuildReason;
+  rebuildDetail?: string;
+  handoverCapsule?: BotGroupHandoverCapsule;
+  handoverCapsuleChars?: number;
+  updatedAt: string;
+}
+
+/**
+ * 持久化在群目录 member-session-history.json 的成员会话历史索引条目，
+ * 按 sessionId 去重并限制上限，供群内「会话集合」审计接口 O(1) 读取。
+ */
+export interface BotGroupSessionHistoryRecord {
+  sessionId: string;
+  botId: string;
+  botName?: string;
+  botHandle?: string;
+  botRole?: BotGroupRole;
+  provider: SessionProvider;
+  providerConfigId?: string;
+  model?: string;
+  workspacePath?: string;
+  turnCount: number;
+  promptChars?: number;
+  estimatedPromptTokens?: number;
+  usage?: BotGroupMessageUsage;
+  rebuildReason?: BotGroupSessionRebuildReason;
+  rebuildDetail?: string;
+  handoverCapsuleChars?: number;
+  startedAt?: string;
+  updatedAt: string;
+}
+
+export type BotGroupMemberSessionHistoryEntry = BotGroupSessionHistoryRecord;
+
+export type BotGroupSessionStatus =
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting_approval"
+  | "waiting_input"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "unknown";
+
+export interface BotGroupTurnCachePoint {
+  turn: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  hitRate: number;
+  at?: string;
+}
+
+export interface BotGroupSessionSummary {
+  sessionId: string;
+  botId: string;
+  botName: string;
+  botHandle: string;
+  botRole?: BotGroupRole;
+  provider?: SessionProvider;
+  model?: string;
+  status: BotGroupSessionStatus;
+  isCurrentBinding: boolean;
+  isPendingSession?: boolean;
+  turnCount: number;
+  queuedTaskCount?: number;
+  eventCount?: number;
+  promptChars?: number;
+  estimatedPromptTokens?: number;
+  usage?: BotGroupMessageUsage;
+  cacheHitRate?: number;
+  rebuildReason?: BotGroupSessionRebuildReason;
+  rebuildDetail?: string;
+  handoverCapsuleChars?: number;
+  startedAt?: string;
+  updatedAt: string;
+}
+
+export interface BotGroupSessionAuditSummary {
+  turnCount: number;
+  totalPromptChars: number;
+  estimatedPromptTokens: number;
+  memoryBlocksCount: number;
+  memoryChars: number;
+  toolCallCount: number;
+  truncated: boolean;
+  cacheHitRate?: number;
+  turnCacheTrend?: BotGroupTurnCachePoint[];
+}
+
+export interface BotGroupConfig {
+  id: string;
+  name: string;
+  description: string;
+  workspacePath?: string;
+  /** 代码仓工作区隔离策略：isolated（默认，按群共享独立 Git worktree）或 direct（直接操作绑定目录）。 */
+  worktreeMode?: BotGroupWorktreeMode;
+  enabled: boolean;
+  /** 若该协作群源自组织蓝图模板库，则记录来源蓝图 ID。 */
+  sourceBlueprintId?: string;
+  /** 创建该群时快照固化的独立托管数据根目录（为空时回退 Gateway 默认 dataDir）。 */
+  managedDataRoot?: string;
+  members: BotGroupMemberBinding[];
+  orchestration: BotGroupOrchestrationConfig;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BotGroupWorktreePublicView {
+  mode: BotGroupWorktreeMode;
+  active: boolean;
+  path?: string;
+  branch?: string;
+}
+
+export interface BotGroupScheduleSummary {
+  totalCount: number;
+  activeCount: number;
+  runningCount: number;
+  nextRunAt?: string;
+}
+
+export interface BotGroupPublicView extends Omit<BotGroupConfig, "members"> {
+  members: BotGroupMemberPublicView[];
+  stats: {
+    messageCount: number;
+    latestSeq: number;
+    /** 最新一条有效群消息的单行缩略文案（≤120 字，剥离 Markdown 标记）。 */
+    lastMessagePreview?: string;
+    lastMessageSenderName?: string;
+    lastMessageAt?: string;
+    /** 当前活跃成员数（兼容旧客户端），含执行、审批与排队。 */
+    activeWorkerCount?: number;
+    activeWorkerSummary?: string;
+    runningWorkerCount?: number;
+    queuedWorkerCount?: number;
+    /** 当前群内处于等待人工审批的高危操作数量。 */
+    pendingApprovalCount?: number;
+    /** 当前群内处于等待运行时提问回答的数量（独立于回合后 ask_user）。 */
+    pendingInputCount?: number;
+    /** 当前是否存在尚未被管理员回复的待拍板 askUser 问询。 */
+    pendingAsk: boolean;
+    /** 最近一条待拍板 askUser 的精简问题文案（单行、去换行并截断）。 */
+    pendingAskQuestion?: string;
+    /** 当前群内未决待拍板 askUser 数量（与 pendingAsks.length 严格一致）。 */
+    pendingAskCount: number;
+    /** 当前群内按 seq 升序排列的未决待拍板条目列表（有界上限 BOTGROUP_MAX_PENDING_ASKS）。 */
+    pendingAsks: BotGroupPendingAskItem[];
+  };
+  /** 关联到本群的定时任务运行与调度摘要。 */
+  scheduleSummary?: BotGroupScheduleSummary;
+  /** 绑定代码仓时的群共享隔离 worktree 当前状态。 */
+  worktree?: BotGroupWorktreePublicView;
+  /** 当 Lead 与 Dev 使用同一模型时给出友好提示，便于用户优化模型异构性。 */
+  diversityHint?: string;
+}
+
+export type BotGroupMessageUsage = BotTurnUsage;
+
+export interface BotGroupDispatchedFromMeta {
+  autoCallback?: boolean;
+  wakeSourceBot?: boolean;
+  sourceBotId: string;
+  sourceBotName: string;
+  sourceThreadId: string;
+  sourceMessageId?: string;
+  dispatchId: string;
+}
+
+export interface BotGroupMessageMeta extends Record<string, unknown> {
+  synthesisRecovery?: { taskId: BotGroupTaskId; waveKey: string; branchSeqs: number[] };
+  todoId?: string;
+  todoMode?: BotGroupTodoAutoMode;
+  todoDispatchSource?: "manual" | "auto";
+  /** 与本轮实时预览配对，旧消息无此字段。 */
+  liveTurnId?: string;
+  taskId?: BotGroupTaskId;
+  waveKey?: string;
+}
+
+export interface BotGroupMessage {
+  seq: number;
+  id: string;
+  groupId: string;
+  senderType: "user" | "bot" | "system";
+  senderBotId?: string;
+  senderName: string;
+  senderRole?: BotGroupRole;
+  senderModel?: string;
+  /** 发言届时实际生效的推理强度档位快照（历史消息缺字段时保持 undefined）。 */
+  senderReasoningEffort?: string;
+  senderAvatar?: TaskBotAvatarConfig;
+  kind: BotGroupMessageKind | string;
+  mentions: string[];
+  content: string;
+  attachments?: SessionAttachment[];
+  truncated?: boolean;
+  /** 可选扩展元信息字典（正式回复可附带 `plan?: PlanSnapshot` 等结构化摘要）。 */
+  meta?: BotGroupMessageMeta;
+  createdAt: string;
+}
+
+export interface BotGroupPendingApproval {
+  id: string;
+  sessionId: string;
+  summary: string;
+  reason?: string;
+  allowedDecisions?: string[];
+  createdAt?: string;
+}
+
+export interface BotGroupLiveMemberActivity {
+  turnId?: string;
+  groupId: string;
+  botId: string;
+  botName: string;
+  botAvatar?: TaskBotAvatarConfig;
+  role?: BotGroupRole;
+  model?: string;
+  stage?: "chat";
+  status: "queued" | "running" | "waiting_approval" | "waiting_input";
+  /** 此条活动之外的待办数；活动本身排队时单独计为一项。 */
+  queuedCount?: number;
+  label: string;
+  pendingApproval?: BotGroupPendingApproval;
+  pendingInput?: InputRequest;
+  steps?: TaskBotLiveStep[];
+  plan?: PlanSnapshot;
+  reasoning?: string;
+  preview?: string;
+  sessionId?: string;
+  /** 触发本轮执行的消息 seq 列表，用于前端将实时活动精确绑定到对应阶段的派发卡片。 */
+  sourceMessageSeqs?: number[];
+  startedAt?: string;
+  updatedAt: string;
+}
+
+export interface BotGroupMessageSegmentMeta {
+  fileName: string;
+  minSeq: number;
+  maxSeq: number;
+  count: number;
+}
+
+export interface BotGroupMessageIndex {
+  latestSeq: number;
+  totalCount: number;
+  rollingSummary: string;
+  segments: BotGroupMessageSegmentMeta[];
+  lastMessagePreview?: string;
+  lastMessageSenderName?: string;
+  lastMessageAt?: string;
+  /** 当前尚未被管理员回复的待拍板状态与精简问题摘要（O(1) 增量维护）。 */
+  pendingAsk?: boolean;
+  pendingAskQuestion?: string;
+  pendingAsks?: BotGroupPendingAskItem[];
+  updatedAt: string;
+}
+
+export interface BotGroupTimelineResponse {
+  group: BotGroupPublicView;
+  messages: BotGroupMessage[];
+  latestSeq: number;
+  hasMore: boolean;
+  targetFound?: boolean;
+  liveActivities: BotGroupLiveMemberActivity[];
+}
+
+export interface CreateBotGroupInput {
+  id?: string;
+  name: string;
+  description?: string;
+  workspacePath?: string;
+  worktreeMode?: BotGroupWorktreeMode;
+  enabled?: boolean;
+  /** 若从组织蓝图创建协作群，记录来源蓝图 ID。 */
+  sourceBlueprintId?: string;
+  members: Array<{
+    botId: string;
+    role: BotGroupRole;
+    handle?: string;
+    focus?: string;
+  }>;
+  orchestration?: Partial<BotGroupOrchestrationConfig>;
+}
+
+export interface UpdateBotGroupInput {
+  name?: string;
+  description?: string;
+  workspacePath?: string | null;
+  worktreeMode?: BotGroupWorktreeMode;
+  enabled?: boolean;
+  members?: Array<{
+    botId: string;
+    role: BotGroupRole;
+    handle?: string;
+    focus?: string;
+  }>;
+  orchestration?: Partial<BotGroupOrchestrationConfig>;
+}
+
+export interface BotGroupStreamEvent {
+  type: "message" | "live" | "group" | "memory" | "task_board_changed" | "todos_changed" | "ask_updated" | "ping";
+  groupId: string;
+  seq?: number;
+  payload: unknown;
+  at: string;
+}
+
+const VALID_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const VALID_ROLE_SET = new Set<string>(BOTGROUP_ROLES);
+
+export function parseGlobalSettings(
+  input: UpdateBotGroupGlobalSettingsInput | BotGroupGlobalSettings | undefined,
+  base?: BotGroupGlobalSettings,
+  nowIso?: string,
+): BotGroupGlobalSettings {
+  const defaults = base ?? {
+    maxPerBotConcurrency: BOTGROUP_DEFAULT_PER_BOT_CONCURRENCY,
+    maxGlobalConcurrency: BOTGROUP_DEFAULT_GLOBAL_CONCURRENCY,
+  };
+  const inputUpdatedAtValue = (input as { updatedAt?: unknown } | undefined)?.updatedAt;
+  const inputUpdatedAt = typeof inputUpdatedAtValue === "string"
+    ? inputUpdatedAtValue.trim() || undefined
+    : undefined;
+  const autoRouteProviderConfigId = input?.autoRouteProviderConfigId !== undefined
+    ? (String(input.autoRouteProviderConfigId ?? "").trim() || undefined)
+    : defaults.autoRouteProviderConfigId;
+  const autoRouteModel = input?.autoRouteModel !== undefined
+    ? (String(input.autoRouteModel ?? "").trim() || undefined)
+    : (autoRouteProviderConfigId ? defaults.autoRouteModel : undefined);
+  const autoRouteReasoningEffort = input?.autoRouteReasoningEffort !== undefined
+    ? (String(input.autoRouteReasoningEffort ?? '').trim() || undefined)
+    : (autoRouteProviderConfigId ? defaults.autoRouteReasoningEffort : undefined);
+  const maxPerBotConcurrency = parseConcurrencyLimit(
+    input?.maxPerBotConcurrency,
+    defaults.maxPerBotConcurrency ?? BOTGROUP_DEFAULT_PER_BOT_CONCURRENCY,
+    "maxPerBotConcurrency",
+    BOTGROUP_MIN_PER_BOT_CONCURRENCY,
+    BOTGROUP_MAX_PER_BOT_CONCURRENCY,
+  );
+  const maxGlobalConcurrency = parseConcurrencyLimit(
+    input?.maxGlobalConcurrency,
+    defaults.maxGlobalConcurrency ?? BOTGROUP_DEFAULT_GLOBAL_CONCURRENCY,
+    "maxGlobalConcurrency",
+    BOTGROUP_MIN_GLOBAL_CONCURRENCY,
+    BOTGROUP_MAX_GLOBAL_CONCURRENCY,
+  );
+  return {
+    ...(autoRouteProviderConfigId ? { autoRouteProviderConfigId } : {}),
+    ...(autoRouteProviderConfigId && autoRouteModel ? { autoRouteModel } : {}),
+    ...(autoRouteProviderConfigId && autoRouteReasoningEffort ? { autoRouteReasoningEffort } : {}),
+    maxPerBotConcurrency,
+    maxGlobalConcurrency,
+    ...(nowIso
+      ? { updatedAt: nowIso }
+      : defaults.updatedAt
+        ? { updatedAt: defaults.updatedAt }
+        : inputUpdatedAt
+          ? { updatedAt: inputUpdatedAt }
+          : {}),
+  };
+}
+
+function parseConcurrencyLimit(
+  value: unknown,
+  fallback: number,
+  field: string,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new BotGroupValidationError(
+      `${field} 必须是 ${min}~${max} 之间的整数`,
+      "botgroup_invalid_concurrency",
+      400,
+    );
+  }
+  return value;
+}
+
+export function assertValidGroupId(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  if (!VALID_ID_RE.test(normalized) || normalized === "settings") {
+    throw new BotGroupValidationError(
+      "研发群 ID 仅支持小写字母、数字、连字符和下划线（1~64 位，且不能使用保留名 settings）",
+      "botgroup_invalid_id",
+      400,
+    );
+  }
+  return normalized;
+}
+
+export function slugifyGroupId(name: string): string {
+  const ascii = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return ascii || "group";
+}
+
+export function normalizeMemberHandle(raw: string | undefined, fallback: string): string {
+  const candidate = (raw || fallback || "bot")
+    .trim()
+    .replace(/^@+/, "")
+    .replace(/\s+/g, "-")
+    .slice(0, 32);
+  return candidate || "bot";
+}
+
+export function parseBotGroupRole(value: unknown): BotGroupRole {
+  if (typeof value !== "string" || !VALID_ROLE_SET.has(value)) {
+    throw new BotGroupValidationError(
+      `不支持的群成员角色: ${String(value)}`,
+      "botgroup_invalid_role",
+      400,
+    );
+  }
+  return value as BotGroupRole;
+}
+
+export function clampInteger(value: unknown, fallback: number, min: number, max: number): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(parsed)));
+}
+
+export function parseOrchestrationConfig(
+  input: Partial<BotGroupOrchestrationConfig> | undefined,
+  base?: BotGroupOrchestrationConfig,
+): BotGroupOrchestrationConfig {
+  const defaults: BotGroupOrchestrationConfig = base ?? {
+    autonomousEnabled: true,
+    maxAutonomousHops: BOTGROUP_DEFAULT_AUTONOMOUS_HOPS,
+    maxPingPongRounds: BOTGROUP_DEFAULT_PINGPONG_LIMIT,
+  };
+  const autonomousEnabled = input?.autonomousEnabled !== undefined
+    ? Boolean(input.autonomousEnabled)
+    : (defaults.autonomousEnabled ?? true);
+  const maxAutonomousHops = clampInteger(
+    input?.maxAutonomousHops,
+    defaults.maxAutonomousHops ?? BOTGROUP_DEFAULT_AUTONOMOUS_HOPS,
+    1,
+    BOTGROUP_MAX_AUTONOMOUS_HOPS,
+  );
+  const maxPingPongRounds = clampInteger(
+    input?.maxPingPongRounds,
+    defaults.maxPingPongRounds ?? BOTGROUP_DEFAULT_PINGPONG_LIMIT,
+    1,
+    BOTGROUP_MAX_PINGPONG_LIMIT,
+  );
+  const guidelines = input?.guidelines !== undefined
+    ? (String(input.guidelines ?? "").trim().slice(0, BOTGROUP_MAX_GUIDELINES_CHARS) || undefined)
+    : defaults.guidelines;
+  const autoRouteProviderConfigId = input?.autoRouteProviderConfigId !== undefined
+    ? (input.autoRouteProviderConfigId?.trim() || undefined)
+    : defaults.autoRouteProviderConfigId;
+  const autoRouteModel = input?.autoRouteModel !== undefined
+    ? (input.autoRouteModel?.trim() || undefined)
+    : (autoRouteProviderConfigId ? defaults.autoRouteModel : undefined);
+  const autoRouteReasoningEffort = input?.autoRouteReasoningEffort !== undefined
+    ? (input.autoRouteReasoningEffort?.trim() || undefined)
+    : (autoRouteProviderConfigId ? defaults.autoRouteReasoningEffort : undefined);
+  const mode = input?.taskIsolationMode ?? defaults.taskIsolationMode;
+  if (mode !== undefined && !["legacy", "shadow", "enforced"].includes(mode)) {
+    throw new BotGroupValidationError("无效任务隔离模式");
+  }
+  return {
+    ...(mode ? { taskIsolationMode: mode } : {}),
+    autonomousEnabled,
+    maxAutonomousHops,
+    maxPingPongRounds,
+    ...(guidelines ? { guidelines } : {}),
+    ...(autoRouteProviderConfigId ? { autoRouteProviderConfigId } : {}),
+    ...(autoRouteProviderConfigId && autoRouteModel ? { autoRouteModel } : {}),
+    ...(autoRouteProviderConfigId && autoRouteReasoningEffort ? { autoRouteReasoningEffort } : {}),
+  };
+}
+
+export interface BotGroupGitChangeFile {
+  path: string;
+  originalPath?: string;
+  status: "A" | "M" | "D" | "R";
+  additions: number;
+  deletions: number;
+  committed?: boolean;
+}
+
+export interface BotGroupGitChangeCommit {
+  hash: string;
+  shortHash: string;
+  subject: string;
+}
+
+export type BotGroupGitCommitState = "committed" | "uncommitted" | "partial";
+
+/** 研发类成员单轮产出关联的精简 Git 变更摘要（仅含路径/状态/增删行/关联 Commit，不落盘 Diff 正文）。 */
+export interface BotGroupGitChangesMeta {
+  branch?: string;
+  baseSha?: string;
+  headSha?: string;
+  commits: BotGroupGitChangeCommit[];
+  files: BotGroupGitChangeFile[];
+  totalFiles: number;
+  additions: number;
+  deletions: number;
+  truncated?: boolean;
+  /** 本轮研发改动提交状态：全部已提交(committed)、全部未提交(uncommitted)、部分已提交部分未提交(partial)。 */
+  commitState?: BotGroupGitCommitState;
+  /** 本轮改动中仍处于未提交状态的文件数（不受 files 截断上限影响）。 */
+  uncommittedCount?: number;
+}
+
+export function truncateUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) {
+    return { text, truncated: false };
+  }
+  // 按字符边界安全截断，避免多字节中文被劈成乱码。
+  let end = Math.max(0, maxBytes - 48);
+  let slice = buf.subarray(0, end).toString("utf8");
+  while (slice.endsWith("\uFFFD") && end > 0) {
+    end -= 1;
+    slice = buf.subarray(0, end).toString("utf8");
+  }
+  return {
+    text: `${slice.trimEnd()}\n\n…（正文超出单条消息上限，已截断）`,
+    truncated: true,
+  };
+}
+
+/** 限制并发上限的异步映射工具，避免列表聚合时同时打开过多文件句柄。 */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrencyLimit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  const workerCount = Math.max(1, Math.min(Math.floor(concurrencyLimit) || 1, items.length));
+  let cursor = 0;
+  const runWorker = async (): Promise<void> => {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      results[idx] = await worker(items[idx]!, idx);
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+export type BotGroupTodoCategory = "idea" | "bug";
+export type BotGroupTodoPriority = "P0" | "P1" | "P2";
+export type BotGroupTodoStatus = "note" | "ready" | "in_progress" | "interrupted" | "done";
+export type BotGroupTodoAutoMode = "plan_only" | "standard_flow";
+
+export const MAX_TODO_ATTACHMENTS = 5;
+
+export interface BotGroupTodoItem {
+  attachments?: SessionAttachment[];
+  id: string;                        // `todo_${randomUUID().slice(0, 12)}`
+  groupId: string;
+  title: string;                     // trim 后 1..120 字符
+  description?: string;              // 选填，≤1000 字符
+  category: BotGroupTodoCategory;    // "idea" | "bug"，默认 "idea"
+  priority: BotGroupTodoPriority;    // "P0" | "P1" | "P2"，默认 "P1"
+  status: BotGroupTodoStatus;        // 默认 "note"（仅记录防误领）
+  /** 交办/自动领取后绑定的群消息与持久任务键，防重且支持点击直达现场 */
+  linkedMessageSeq?: number;
+  linkedTaskId?: BotGroupTaskId;
+  /** 本次交办的稳定幂等键，防并发双击/重入重复派发 */
+  dispatchToken?: string;
+  /** 手动群忙排队时标记 true，成员开跑后清 false（不新增第 6 种 UI 主状态） */
+  queuedForDispatch?: boolean;
+  dispatchSource?: "manual" | "auto";
+  /** 终态/中断简短回执（≤160 字符） */
+  lastRunSummary?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  dispatchedAt?: string;
+  completedAt?: string;
+}
+
+export interface BotGroupTodoAutoConfig {
+  enabled: boolean;                  // 默认 false
+  idleThresholdMinutes: 5 | 10 | 30; // 默认 10
+  dailyLimit: number;                // 1..10，默认 3
+  mode: BotGroupTodoAutoMode;        // 默认 "plan_only"（只读出方案拍板）
+}
+
+export interface BotGroupTodoDailyQuota {
+  dateKey: string;                   // 宿主机本地自然日 YYYY-MM-DD
+  usedCount: number;                 // 仅计自动推进消耗；手动交办不扣自动配额
+}
+
+export interface BotGroupTodoFile {
+  schemaVersion: 1;
+  groupId: string;
+  revision: number;
+  autoConfig: BotGroupTodoAutoConfig;
+  dailyQuota: BotGroupTodoDailyQuota;
+  items: BotGroupTodoItem[];         // 硬上限 200 条
+  updatedAt: string;
+}

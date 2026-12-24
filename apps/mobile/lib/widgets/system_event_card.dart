@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../routing/app_router.dart';
+import '../features/session_detail/state/preview_access.dart';
 import '../l10n/app_text.dart';
 import '../models/chat_message.dart';
-import '../services/session_event_tone.dart';
 import 'session_event_style.dart';
 import '../theme/app_theme_tokens.dart';
 import '../utils/interaction_time_formatter.dart';
@@ -11,6 +12,7 @@ import 'permission_denied_notice.dart';
 import 'code_document_view.dart';
 import 'session_content_link.dart';
 import 'markdown_message_content.dart';
+import 'motion/neon_shimmer_text.dart';
 
 class SystemEventCard extends StatelessWidget {
   const SystemEventCard({super.key, required this.message});
@@ -204,23 +206,26 @@ class _CompactSystemEventTileState extends State<_CompactSystemEventTile> {
                 ),
               ),
             ),
-          if (_expanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(13, 1, 0, 5),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (widget.permissionDenied case final denial?)
-                    PermissionDeniedNotice(denial: denial),
-                  for (final detail in widget.details)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 5),
-                      child: _CommandDetailSection(
-                        detail: detail,
-                        accentColor: widget.accentColor,
+          if (hasDetails)
+            SpringAccordion(
+              expanded: _expanded,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(13, 1, 0, 5),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.permissionDenied case final denial?)
+                      PermissionDeniedNotice(denial: denial),
+                    for (final detail in widget.details)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: _CommandDetailSection(
+                          detail: detail,
+                          accentColor: widget.accentColor,
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
         ],
@@ -262,13 +267,12 @@ class _CommandDetailSection extends StatelessWidget {
               final load = context
                   .getInheritedWidgetOfExactType<HistoricalDiffScope>()!
                   .load;
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PiHistoricalDiffPage(
-                    contentRef: detail.diffContentRef!,
-                    path: detail.filePath,
-                    load: load,
-                  ),
+              AppRouter.pushPage<void>(
+                context,
+                (_) => PiHistoricalDiffPage(
+                  contentRef: detail.diffContentRef!,
+                  path: detail.filePath,
+                  load: load,
                 ),
               );
             },
@@ -306,6 +310,46 @@ class _CommandDetailSection extends StatelessWidget {
                   foregroundColor: tokens.textPrimary,
                   codeBackgroundColor: tokens.surfaceSoft,
                   quoteAccentColor: accentColor,
+                )
+              : detail.body.split('\n').length > 20
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  child: Stack(
+                    children: [
+                      SingleChildScrollView(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: SelectableText(
+                          detail.body,
+                          style: const TextStyle(
+                            fontFamily: 'JetBrainsMono',
+                            fontFamilyFallback: ['monospace'],
+                            fontSize: 10.5,
+                            height: 1.3,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: 20,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  tokens.surfaceSoft.withValues(alpha: 0.0),
+                                  tokens.surfaceSoft,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 )
               : SelectableText(
                   detail.body,

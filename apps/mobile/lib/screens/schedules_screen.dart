@@ -1,8 +1,10 @@
+import '../di/app_scope.dart';
+import '../routing/app_router.dart';
+import '../features/schedules/state/schedules_list_controller.dart';
+import '../widgets/target_controller_state.dart';
 import '../l10n/app_text.dart';
 import 'package:flutter/material.dart';
 import '../models/scheduled_task.dart';
-import '../models/scheduled_run.dart';
-import '../services/schedule_repository.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/settings_scaffold.dart';
 import '../widgets/schedules/schedule_auto_refresh.dart';
@@ -22,170 +24,55 @@ class SchedulesScreen extends StatefulWidget {
 }
 
 class _SchedulesScreenState extends State<SchedulesScreen>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        TargetControllerState<SchedulesScreen, SchedulesListController> {
+  @override
+  Object identityOf(SchedulesScreen page) => (page.repository,);
+  @override
+  SchedulesListController createController() => SchedulesListController(
+    repository: widget.repository,
+    binding: AppScope.read(context).binding,
+  );
   late final TabController _tabController;
-  int _tab = 0;
-  int _generation = 0;
-  bool _loading = false;
-  String? _error;
-  String _filter = '';
-  String _search = '';
-  final _searchController = TextEditingController();
-  List<ScheduledTask> _tasks = [];
-  List<ScheduledRun> _runs = [];
-  int _total = 0;
-  int _nextOffset = 0;
-  final _scroll = ScrollController();
-  final Map<int, _ScheduleTabSnapshot> _tabs = {};
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    _load();
   }
 
   @override
-  void didUpdateWidget(covariant SchedulesScreen oldWidget) {
+  void didUpdateWidget(SchedulesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.repository != widget.repository) {
-      _tabs.clear();
-      _filter = '';
-      _search = '';
-      _searchController.clear();
-      _reset();
-    }
+    if (oldWidget.repository != widget.repository) _tabController.index = 0;
   }
 
-  void _reset() {
-    _tabs.remove(_tab);
-    _generation++;
-    _loading = false;
-    _tasks = [];
-    _runs = [];
-    _nextOffset = 0;
-    if (_scroll.hasClients) _scroll.jumpTo(0);
-    _load();
-  }
-
-  void _switchTab(int tab) {
-    if (tab == _tab) return;
-    if (!_loading && _error == null) {
-      _tabs[_tab] = _ScheduleTabSnapshot(
-        _tasks,
-        _runs,
-        _filter,
-        _search,
-        _total,
-        _nextOffset,
-        _scroll.hasClients ? _scroll.offset : 0,
-      );
-    }
-    final saved = _tabs[tab];
-    setState(() {
-      _generation++;
-      _loading = false;
-      _error = null;
-      _tab = tab;
-      _tasks = saved?.tasks ?? [];
-      _runs = saved?.runs ?? [];
-      _filter = saved?.filter ?? '';
-      _search = saved?.search ?? '';
-      _searchController.text = _search;
-      _total = saved?.total ?? 0;
-      _nextOffset = saved?.nextOffset ?? 0;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _tab == tab && _scroll.hasClients) {
-        _scroll.jumpTo(
-          (saved?.position ?? 0).clamp(0, _scroll.position.maxScrollExtent),
-        );
-      }
-    });
-    if (saved == null) _load();
-  }
-
-  Future<void> _load({bool more = false}) async {
-    if (_loading) return;
-    final generation = _generation;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final offset = more ? _nextOffset : 0;
-      if (_tab == 0) {
-        final page = await widget.repository.tasks(
-          offset: offset,
-          status: _filter,
-          search: _search,
-        );
-        if (!mounted || generation != _generation) return;
-        setState(() {
-          _tasks = more
-              ? {
-                  ...{for (final t in _tasks) t.id: t},
-                  ...{for (final t in page.items) t.id: t},
-                }.values.toList()
-              : page.items;
-          _total = page.total;
-          _nextOffset = page.offset + page.items.length;
-        });
-      } else {
-        final page = await widget.repository.runs(
-          offset: offset,
-          status: _filter,
-        );
-        if (!mounted || generation != _generation) return;
-        setState(() {
-          _runs = more
-              ? {
-                  ...{for (final r in _runs) r.id: r},
-                  ...{for (final r in page.items) r.id: r},
-                }.values.toList()
-              : page.items;
-          _total = page.total;
-          _nextOffset = page.offset + page.items.length;
-        });
-      }
-    } catch (error) {
-      if (mounted && generation == _generation) {
-        setState(() => _error = scheduleError(error));
-      }
-    } finally {
-      if (mounted && generation == _generation) {
-        setState(() => _loading = false);
-      }
-    }
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
   }
 
   Future<void> _open(Widget page) async {
-    final result = await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<Object?>(builder: (_) => page));
-    if (!mounted) return;
-    _tabs.clear();
+    final controller = this.controller;
+    final result = await AppRouter.pushPage<Object?>(context, (_) => page);
+    if (!mounted || !controller.active) return;
+    controller.invalidateTabs();
     if (page is ScheduleEditorScreen && result is ScheduledTask) {
       await _open(
         ScheduleTaskScreen(repository: widget.repository, taskId: result.id),
       );
     } else {
-      await _load();
+      await controller.load();
     }
   }
 
   @override
-  void dispose() {
-    _generation++;
-    _tabController.dispose();
-    _scroll.dispose();
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final count = _tab == 0 ? _tasks.length : _runs.length;
-    final filters = _tab == 0
+  Widget buildPage(BuildContext context, SchedulesListController controller) {
+    final count = controller.tab == 0
+        ? controller.tasks.length
+        : controller.runs.length;
+    final filters = controller.tab == 0
         ? {
             '': AppText.current('全部'),
             'active': AppText.current('已启用'),
@@ -210,7 +97,7 @@ class _SchedulesScreenState extends State<SchedulesScreen>
         actions: [
           IconButton(
             tooltip: AppText.current('刷新'),
-            onPressed: _loading ? null : () => _load(),
+            onPressed: controller.loading ? null : () => controller.load(),
             icon: const Icon(Icons.refresh_rounded),
           ),
           IconButton(
@@ -223,16 +110,20 @@ class _SchedulesScreenState extends State<SchedulesScreen>
       ),
       body: ScheduleAutoRefresh(
         // 翻页阅读时保留列表；首屏才自动刷新，避免滚动被重置或页边界混乱。
-        enabled: count <= 50 && (!_scroll.hasClients || _scroll.offset < 40),
+        enabled:
+            count <= 50 &&
+            (!controller.scroll.hasClients || controller.scroll.offset < 40),
         onRefresh: () async {
-          if (!_scroll.hasClients || _scroll.offset < 40) await _load();
+          if (!controller.scroll.hasClients || controller.scroll.offset < 40) {
+            await controller.load();
+          }
         },
         child: SafeArea(
           top: false,
           child: LayoutBuilder(
             builder: (context, bounds) {
               final gutter = ((bounds.maxWidth - 680) / 2).clamp(
-                bounds.maxWidth <= 380 ? 16.0 : 20.0,
+                16.0,
                 double.infinity,
               );
               final tokens = context.appThemeTokens;
@@ -242,7 +133,7 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                     padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 8),
                     child: TabBar(
                       controller: _tabController,
-                      onTap: _switchTab,
+                      onTap: controller.switchTab,
                       labelColor: tokens.textPrimary,
                       unselectedLabelColor: tokens.textMuted,
                       labelStyle: ScheduleType.section(
@@ -276,10 +167,10 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                   ),
                   Expanded(
                     child: RefreshIndicator(
-                      onRefresh: () => _load(),
+                      onRefresh: () => controller.load(),
                       child: ListView.builder(
-                        key: ValueKey('schedule-list-$_tab'),
-                        controller: _scroll,
+                        key: ValueKey('schedule-list-${controller.tab}'),
+                        controller: controller.scroll,
                         physics: const AlwaysScrollableScrollPhysics(),
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
@@ -290,9 +181,9 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                if (_tab == 0)
+                                if (controller.tab == 0)
                                   TextField(
-                                    controller: _searchController,
+                                    controller: controller.searchController,
                                     style: ScheduleType.body(context),
                                     textInputAction: TextInputAction.search,
                                     decoration: InputDecoration(
@@ -309,16 +200,18 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                                           size: 20,
                                         ),
                                         onPressed: () {
-                                          _search = _searchController.text
+                                          controller.search = controller
+                                              .searchController
+                                              .text
                                               .trim();
                                           FocusScope.of(context).unfocus();
-                                          _reset();
+                                          controller.reset();
                                         },
                                       ),
                                     ),
                                     onSubmitted: (value) {
-                                      _search = value.trim();
-                                      _reset();
+                                      controller.search = value.trim();
+                                      controller.reset();
                                     },
                                   ),
                                 const SizedBox(height: 8),
@@ -326,14 +219,14 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        _tab == 0
+                                        controller.tab == 0
                                             ? scheduleLocalized(
-                                                '$_total 项任务',
-                                                '$_total tasks',
+                                                '${controller.total} 项任务',
+                                                '${controller.total} tasks',
                                               )
                                             : scheduleLocalized(
-                                                '$_total 次执行',
-                                                '$_total runs',
+                                                '${controller.total} 次执行',
+                                                '${controller.total} runs',
                                               ),
                                         style: ScheduleType.meta(context),
                                       ),
@@ -350,7 +243,8 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                                               horizontal: 12,
                                               vertical: 8,
                                             ),
-                                            foregroundColor: _filter.isEmpty
+                                            foregroundColor:
+                                                controller.filter.isEmpty
                                                 ? tokens.textSecondary
                                                 : tokens.primary,
                                             textStyle: ScheduleType.secondary(
@@ -358,7 +252,7 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                                             ),
                                           ),
                                           onPressed: () async {
-                                            final tab = _tab;
+                                            final tab = controller.tab;
                                             final selected =
                                                 await chooseScheduleValue(
                                                   context,
@@ -366,23 +260,23 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                                                     '筛选状态',
                                                   ),
                                                   choices: filters,
-                                                  selected: _filter,
+                                                  selected: controller.filter,
                                                 );
                                             if (!mounted ||
                                                 selected == null ||
-                                                tab != _tab ||
-                                                selected == _filter) {
+                                                tab != controller.tab ||
+                                                selected == controller.filter) {
                                               return;
                                             }
-                                            _filter = selected;
-                                            _reset();
+                                            controller.filter = selected;
+                                            controller.reset();
                                           },
                                           icon: const Icon(
                                             Icons.tune_rounded,
                                             size: 18,
                                           ),
                                           label: Text(
-                                            filters[_filter] ??
+                                            filters[controller.filter] ??
                                                 AppText.current('全部'),
                                           ),
                                         ),
@@ -392,30 +286,34 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                                 ),
                                 SizedBox(
                                   height: 2,
-                                  child: _loading
+                                  child: controller.loading
                                       ? const LinearProgressIndicator(
                                           minHeight: 2,
                                         )
                                       : null,
                                 ),
-                                if (_error != null)
+                                if (controller.error != null)
                                   ScheduleHint(
-                                    _error!,
+                                    controller.error!,
                                     error: true,
-                                    onRetry: () => _load(),
+                                    onRetry: () => controller.load(),
                                   ),
                                 const SizedBox(height: 12),
                               ],
                             );
                           }
                           if (index == count + 1) {
-                            return count == 0 && !_loading && _error == null
+                            return count == 0 &&
+                                    !controller.loading &&
+                                    controller.error == null
                                 ? ScheduleSection(
                                     children: [
                                       ScheduleHint(
-                                        _tab == 0
-                                            ? (_search.isNotEmpty ||
-                                                      _filter.isNotEmpty
+                                        controller.tab == 0
+                                            ? (controller.search.isNotEmpty ||
+                                                      controller
+                                                          .filter
+                                                          .isNotEmpty
                                                   ? AppText.current(
                                                       '没有符合条件的任务。',
                                                     )
@@ -426,32 +324,32 @@ class _SchedulesScreenState extends State<SchedulesScreen>
                                       ),
                                     ],
                                   )
-                                : _nextOffset < _total
+                                : controller.nextOffset < controller.total
                                 ? TextButton(
-                                    onPressed: _loading
+                                    onPressed: controller.loading
                                         ? null
-                                        : () => _load(more: true),
+                                        : () => controller.load(more: true),
                                     child: Text(AppText.current('加载更多')),
                                   )
                                 : const SizedBox(height: 8);
                           }
                           final item = index - 1;
-                          return _tab == 0
+                          return controller.tab == 0
                               ? ScheduleTaskTile(
-                                  task: _tasks[item],
+                                  task: controller.tasks[item],
                                   onTap: () => _open(
                                     ScheduleTaskScreen(
                                       repository: widget.repository,
-                                      taskId: _tasks[item].id,
+                                      taskId: controller.tasks[item].id,
                                     ),
                                   ),
                                 )
                               : ScheduleRunTile(
-                                  run: _runs[item],
+                                  run: controller.runs[item],
                                   onTap: () => _open(
                                     ScheduleRunScreen(
                                       repository: widget.repository,
-                                      runId: _runs[item].id,
+                                      runId: controller.runs[item].id,
                                     ),
                                   ),
                                 );
@@ -467,21 +365,4 @@ class _SchedulesScreenState extends State<SchedulesScreen>
       ),
     );
   }
-}
-
-class _ScheduleTabSnapshot {
-  const _ScheduleTabSnapshot(
-    this.tasks,
-    this.runs,
-    this.filter,
-    this.search,
-    this.total,
-    this.nextOffset,
-    this.position,
-  );
-  final List<ScheduledTask> tasks;
-  final List<ScheduledRun> runs;
-  final String filter, search;
-  final int total, nextOffset;
-  final double position;
 }

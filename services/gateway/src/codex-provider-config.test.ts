@@ -343,11 +343,12 @@ base_url = "https://other.example/v1"
   assert.match(toml, /\[model_providers\.other\]/);
 });
 
-test("GatewayPersistence saves and loads codex provider config", () => {
+test("GatewayPersistence saves and loads codex provider config", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rcodex-provider-config-"));
   try {
     const persistence = new GatewayPersistence(dir);
     persistence.saveCodexProviderConfig(storedConfig);
+    await persistence.flushPendingWrites();
 
     assert.deepEqual(persistence.loadCodexProviderConfig(), storedConfig);
     if (process.platform !== "win32") {
@@ -361,7 +362,7 @@ test("GatewayPersistence saves and loads codex provider config", () => {
   }
 });
 
-test("GatewayPersistence initializes codex provider config once", () => {
+test("GatewayPersistence initializes codex provider config once", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rcodex-provider-config-"));
   try {
     const persistence = new GatewayPersistence(dir);
@@ -373,6 +374,7 @@ test("GatewayPersistence initializes codex provider config once", () => {
       providerName: "other",
     });
     assert.deepEqual(persistence.loadCodexProviderConfig(), storedConfig);
+    await persistence.flushPendingWrites();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,17 +1,19 @@
+import '../features/providers/state/antigravity_account_controller.dart';
+import '../theme/app_density_tokens.dart';
 import 'dart:async';
-import 'dart:convert';
 
 import 'codex_memory_settings_screen.dart';
 
 import 'package:flutter/material.dart';
+import '../features/providers/state/provider_draft_helpers.dart'
+    show sameProviderConnection;
 import '../widgets/app_floating_app_bar.dart';
+import '../theme/app_theme_tokens.dart';
 import '../widgets/settings_scaffold.dart';
 
 import '../l10n/app_text.dart';
 import '../models/agent_provider_config.dart';
 import '../models/auth_config.dart';
-import '../services/agent_provider_repository.dart';
-import '../widgets/agent_provider_card.dart';
 import '../widgets/official_codex_account_panel.dart';
 import '../widgets/antigravity_account_panel.dart';
 import '../widgets/provider_model_list_editor.dart';
@@ -19,6 +21,13 @@ import '../widgets/pi_model_settings.dart';
 import '../widgets/pi_model_edit_dialog.dart';
 import '../widgets/provider_model_capabilities_panel.dart';
 import '../widgets/settings_ui.dart';
+
+import '../features/providers/state/agent_provider_edit_controller.dart';
+import '../routing/app_router.dart';
+import '../di/app_scope.dart';
+
+part '../features/providers/ui/agent_provider_edit_sections.dart';
+part '../features/providers/ui/agent_provider_pi_editor.dart';
 
 class AgentProviderEditScreen extends StatefulWidget {
   const AgentProviderEditScreen({
@@ -32,7 +41,7 @@ class AgentProviderEditScreen extends StatefulWidget {
 
   final String namespaceId;
   final AuthConfig config;
-  final AgentProviderRepository repository;
+  final ProviderEditRepository repository;
   final AgentProviderType type;
   final AgentProviderConfigModel? provider;
 
@@ -42,400 +51,187 @@ class AgentProviderEditScreen extends StatefulWidget {
 }
 
 class _AgentProviderEditScreenState extends State<AgentProviderEditScreen> {
-  late AgentProviderConfigModel? _provider = widget.provider;
-  late final TextEditingController _displayNameController;
-  late final TextEditingController _apiKeyController;
-  late List<String> _models;
-  late Map<String, dynamic> _savedDraft;
+  late AgentProviderEditController _c;
+  AgentProviderConfigModel? get _provider => _c.currentProvider;
+  // 账号与模型状态由同一页面监听，避免子面板重复请求及跨网关串错。
+  AntigravityAccountController? _account;
+  void _attachAccount() {
+    if (_c.type != AgentProviderType.antigravity || _provider == null) return;
+    _account = AntigravityAccountController(
+      config: widget.config,
+      providerId: _provider!.id,
+      repository: widget.repository,
+      providerEnabled: _provider!.enabled,
+    );
+    unawaited(_account!.refresh(forceRefresh: false));
+  }
+
+  String _normalize(String? text) =>
+      (text ?? '').trim().replaceAll(RegExp(r'[。.!！?？\s]+$'), '');
+  bool _network(String? text) => RegExp(
+    r'超时|断开连接|无法连接网关|网关不可达|timed? ?out|unreachable|connection refused',
+    caseSensitive: false,
+  ).hasMatch(text ?? '');
+  String? get _error => _c.messageIsError ? _c.message : null;
+  bool get _sameError =>
+      _error != null &&
+      _normalize(_error) == _normalize(_account?.errorMessage);
+  String? get _mergedError => _account == null
+      ? null
+      : _sameError || _network(_error)
+      ? _error
+      : _network(_account?.errorMessage)
+      ? _account?.errorMessage
+      : null;
+  Widget _banner(String error) {
+    final tokens = context.appThemeTokens;
+    final busy = _c.busy || _account!.anyBusy;
+    return Container(
+      margin: EdgeInsets.only(
+        bottom: context.appDensityTokens.compact ? 10 : 14,
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(tokens.dangerSoft, tokens.pageBackground),
+        borderRadius: BorderRadius.circular(
+          context.appDensityTokens.controlRadius,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline_rounded, size: 17, color: tokens.danger),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              error,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.35,
+                color: tokens.danger,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            style: TextButton.styleFrom(
+              minimumSize: const Size(44, 44),
+              foregroundColor: tokens.danger,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+            ),
+            onPressed: busy
+                ? null
+                : () async {
+                    await Future.wait([
+                      _account!.refresh(),
+                      _c.refreshModels(_confirmReplaceModels),
+                    ]);
+                  },
+            child: busy
+                ? SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.8,
+                      color: tokens.danger,
+                    ),
+                  )
+                : Text(AppText.current('重试')),
+          ),
+        ],
+      ),
+    );
+  }
+
   bool _allowPop = false;
-  bool _confirmingModels = false;
-  bool _showCapabilities = false;
-  TextEditingController? _providerNameController;
-  TextEditingController? _baseUrlController;
-  TextEditingController? _commandController;
-  TextEditingController? _homePathController;
-  TextEditingController? _defaultModelController;
-  TextEditingController? _modelProviderController;
-  TextEditingController? _sessionDirController;
-  TextEditingController? _approvedToolsController;
-  TextEditingController? _pluginsController;
-
-  bool _enabled = true;
-  bool _autoApprove = false;
-  bool _clearApiKey = false;
-  String _permissionMode = 'default';
-  String _thinkingLevel = 'medium';
-  String _trustMode = 'ask';
-  String _modelApi = 'auto';
-  Map<String, dynamic> _modelCompat = {};
-  List<Map<String, dynamic>> _modelDefinitions = [];
-  bool _saving = false;
-  bool _testing = false;
-  bool _refreshing = false;
-  bool _deleting = false;
-  String? _message;
-  bool _messageIsError = false;
-
-  AgentProviderType get _type => widget.type;
-  bool get _busy =>
-      _saving || _testing || _refreshing || _deleting || _confirmingModels;
-
-  bool get _requiresApiKey =>
-      _type != AgentProviderType.codex &&
-      !_type.usesCliDefaults &&
-      (_provider?.requiresApiKey ?? _type != AgentProviderType.deepSeekHarness);
-
+  AgentProviderEditController _create() => AgentProviderEditController(
+    type: widget.type,
+    config: widget.config,
+    namespaceId: widget.namespaceId,
+    repository: widget.repository,
+    provider: widget.provider,
+  );
   @override
   void initState() {
     super.initState();
-    final provider = _provider;
-    _displayNameController = TextEditingController(
-      text: provider?.displayName ?? agentProviderTypeLabel(_type),
-    );
-    _apiKeyController = TextEditingController();
-    _models = normalizeProviderModels(provider?.models ?? const []);
-    _defaultModelController = TextEditingController(
-      text: provider?.defaultModel ?? _models.firstOrNull ?? '',
-    );
-    _enabled = provider?.enabled ?? true;
-    _autoApprove = provider?.autoApprove ?? false;
-    _permissionMode = provider?.permissionMode ?? 'default';
-    _thinkingLevel = provider?.thinkingLevel ?? 'medium';
-    _trustMode = provider?.trustMode ?? 'ask';
-    _modelApi = provider?.modelApi ?? 'auto';
-    _modelCompat = Map<String, dynamic>.from(provider?.modelCompat ?? {});
-    _modelDefinitions = [
-      for (final item in provider?.modelDefinitions ?? <Map<String, dynamic>>[])
-        Map<String, dynamic>.from(jsonDecode(jsonEncode(item)) as Map),
-    ];
-    _initializeTypeControllers(provider);
-    _savedDraft = _draft().toJson();
-    for (final controller in _controllers) {
-      controller.addListener(_rebuildDraft);
+    _c = _create();
+    _attachAccount();
+  }
+
+  @override
+  void didUpdateWidget(AgentProviderEditScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.type != widget.type ||
+        oldWidget.provider?.id != widget.provider?.id ||
+        oldWidget.namespaceId != widget.namespaceId ||
+        !sameProviderConnection(oldWidget.config, widget.config)) {
+      _account?.dispose();
+      _account = null;
+      _c.dispose();
+      _allowPop = false;
+      _c = _create();
+      _attachAccount();
     }
   }
 
-  Iterable<TextEditingController> get _controllers => [
-    _displayNameController,
-    _apiKeyController,
-    _providerNameController,
-    _baseUrlController,
-    _commandController,
-    _homePathController,
-    _defaultModelController,
-    _modelProviderController,
-    _sessionDirController,
-    _approvedToolsController,
-    _pluginsController,
-  ].whereType<TextEditingController>();
-
-  void _rebuildDraft() {
-    if (mounted) setState(() {});
+  @override
+  void dispose() {
+    _account?.dispose();
+    _account = null;
+    _c.dispose();
+    super.dispose();
   }
 
-  bool get _hasUnsavedChanges =>
-      jsonEncode(_draft().toJson()) != jsonEncode(_savedDraft);
-
-  Future<bool> _confirmReplaceModels() async {
-    if (!_hasUnsavedChanges) return true;
-    if (_confirmingModels) return false;
-    setState(() => _confirmingModels = true);
-    try {
-      return await showSettingsConfirmDialog(
-        context: context,
-        title: AppText.current('替换模型列表'),
-        message: AppText.current('模型列表将被替换，其他未保存修改会保留。刷新使用已保存的服务地址和密钥。'),
-        confirmLabel: AppText.current('替换模型'),
-        icon: Icons.refresh_rounded,
-      );
-    } finally {
-      if (mounted) setState(() => _confirmingModels = false);
-    }
-  }
-
+  Future<bool> _confirmReplaceModels() => showSettingsConfirmDialog(
+    context: context,
+    title: AppText.current('替换模型列表'),
+    message: AppText.current('模型列表将被替换，其他未保存修改会保留。刷新使用已保存的服务地址和密钥。'),
+    confirmLabel: AppText.current('替换模型'),
+    icon: Icons.refresh_rounded,
+  );
   Future<void> _confirmLeave() async {
-    if (_saving || _testing || _refreshing || _deleting) return;
+    if (_c.saving || _c.testing || _c.refreshing || _c.deleting) return;
+    final current = _c;
     final leave = await showSettingsConfirmDialog(
       context: context,
       title: AppText.current('放弃未保存修改'),
       message: AppText.current('当前修改尚未保存，确定返回吗？'),
       confirmLabel: AppText.current('放弃修改'),
     );
-    if (!mounted || !leave) return;
+    if (!mounted || !identical(current, _c) || !leave) return;
     setState(() => _allowPop = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).pop();
+    AppScope.read(context).binding.addPostFrameCallback((_) {
+      if (mounted && identical(current, _c)) Navigator.of(context).pop();
     });
-  }
-
-  void _initializeTypeControllers(AgentProviderConfigModel? provider) {
-    switch (_type) {
-      case AgentProviderType.codex:
-      case AgentProviderType.antigravity:
-      case AgentProviderType.devecoCode:
-        break;
-      case AgentProviderType.openAiCompatible:
-        _providerNameController = TextEditingController(
-          text: provider?.providerName ?? '',
-        );
-        _baseUrlController = TextEditingController(text: provider?.baseUrl);
-      case AgentProviderType.claudeCode:
-        _baseUrlController = TextEditingController(text: provider?.baseUrl);
-        _commandController = TextEditingController(
-          text: provider?.command ?? 'claude',
-        );
-        _homePathController = TextEditingController(text: provider?.homePath);
-      case AgentProviderType.piAgent:
-        _baseUrlController = TextEditingController(text: provider?.baseUrl);
-        _modelProviderController = TextEditingController(
-          text: provider?.modelProvider ?? 'anthropic',
-        );
-        _sessionDirController = TextEditingController(
-          text: provider?.sessionDir,
-        );
-        _approvedToolsController = TextEditingController(
-          text: provider?.approvedTools.join('\n'),
-        );
-      case AgentProviderType.deepSeekHarness:
-        _baseUrlController = TextEditingController(text: provider?.baseUrl);
-        _commandController = TextEditingController(
-          text: provider?.command ?? 'dsh',
-        );
-        _homePathController = TextEditingController(text: provider?.homePath);
-        _pluginsController = TextEditingController(
-          text: provider?.plugins.join('\n'),
-        );
-    }
-  }
-
-  @override
-  void dispose() {
-    for (final controller in _controllers) {
-      controller.removeListener(_rebuildDraft);
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  AgentProviderConfigDraft _draft({
-    String? model,
-    List<Map<String, dynamic>>? definitions,
-  }) {
-    return AgentProviderConfigDraft(
-      type: _type,
-      displayName: _displayNameController.text,
-      baseUrl: _baseUrlController?.text ?? '',
-      apiKey: _requiresApiKey ? _apiKeyController.text : '',
-      clearApiKey: _requiresApiKey && _clearApiKey,
-      models: _models,
-      providerName: _providerNameController?.text ?? '',
-      enabled: _enabled,
-      command: _commandController?.text ?? '',
-      homePath: _homePathController?.text ?? '',
-      defaultModel: model ?? _defaultModelController?.text ?? '',
-      permissionMode: _permissionMode,
-      autoApprove: _autoApprove,
-      modelProvider: _modelProviderController?.text ?? '',
-      modelApi: _modelApi,
-      modelCompat: _modelCompat,
-      modelDefinitions: definitions ?? _modelDefinitions,
-      thinkingLevel: _thinkingLevel,
-      sessionDir: _sessionDirController?.text ?? '',
-      trustMode: _trustMode,
-      approvedTools: _splitLines(_approvedToolsController?.text ?? ''),
-      plugins: _splitLines(_pluginsController?.text ?? ''),
-    );
-  }
-
-  Future<void> _save() async {
-    if (_saving) {
-      return;
-    }
-    if (_displayNameController.text.trim().isEmpty) {
-      setState(() {
-        _messageIsError = true;
-        _message = AppText.current('请填写 Provider 名称。');
-      });
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _message = null;
-    });
-    try {
-      final current = _provider;
-      final saved = current == null
-          ? await widget.repository.create(
-              widget.namespaceId,
-              widget.config,
-              _draft(),
-            )
-          : await widget.repository.update(
-              widget.namespaceId,
-              widget.config,
-              current.id,
-              _draft(),
-            );
-      if (!mounted) {
-        return;
-      }
-      _provider = saved;
-      _apiKeyController.clear();
-      _clearApiKey = false;
-      _models = normalizeProviderModels(saved.models);
-      _savedDraft = _draft().toJson();
-      setState(() {
-        _messageIsError = false;
-        _message = AppText.current('Provider 已保存。');
-      });
-    } catch (error) {
-      _showError(error);
-    } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      }
-    }
-  }
-
-  Future<void> _test() async {
-    final provider = _provider;
-    if (_testing || provider == null) {
-      return;
-    }
-    setState(() {
-      _testing = true;
-      _message = null;
-    });
-    try {
-      final result = await widget.repository.test(
-        widget.config,
-        provider.id,
-        _draft(),
-      );
-      if (!mounted) {
-        return;
-      }
-      if (_type != AgentProviderType.piAgent &&
-          !_type.usesCliDefaults &&
-          result.models.isNotEmpty &&
-          await _confirmReplaceModels()) {
-        if (!mounted) return;
-        _models = normalizeProviderModels(result.models);
-        if (_defaultModelController!.text.trim().isEmpty &&
-            _models.isNotEmpty) {
-          _defaultModelController!.text = _models.first;
-        }
-      }
-      setState(() {
-        _messageIsError = !result.ok;
-        _message = result.message?.trim().isNotEmpty == true
-            ? result.message
-            : AppText.current(result.ok ? '连接可用。' : '连接测试失败。');
-        if (_type.usesCliDefaults && _message != null) {
-          _message = AppText.current(_message!);
-        }
-      });
-    } catch (error) {
-      _showError(error);
-    } finally {
-      if (mounted) {
-        setState(() => _testing = false);
-      }
-    }
-  }
-
-  Future<void> _refreshModels() async {
-    final provider = _provider;
-    if (_refreshing || provider == null) {
-      return;
-    }
-    if (!await _confirmReplaceModels() || !mounted || _refreshing) return;
-    setState(() {
-      _refreshing = true;
-      _message = null;
-    });
-    try {
-      final refreshed = await widget.repository.refreshModels(
-        widget.namespaceId,
-        widget.config,
-        provider.id,
-      );
-      if (!mounted) {
-        return;
-      }
-      _provider = refreshed;
-      _models = normalizeProviderModels(refreshed.models);
-      if (_defaultModelController!.text.trim().isEmpty) {
-        _defaultModelController!.text =
-            refreshed.defaultModel ?? _models.firstOrNull ?? '';
-      }
-      _savedDraft = {
-        ..._savedDraft,
-        'models': _models,
-        'defaultModel': refreshed.defaultModel ?? _savedDraft['defaultModel'],
-      };
-      setState(() {
-        _messageIsError = false;
-        _message = AppText.current('模型列表已刷新。');
-      });
-    } catch (error) {
-      _showError(error);
-    } finally {
-      if (mounted) {
-        setState(() => _refreshing = false);
-      }
-    }
   }
 
   Future<void> _delete() async {
-    final provider = _provider;
-    if (_deleting || provider == null) {
-      return;
-    }
+    final current = _c;
+    if (current.busy) return;
     final confirmed = await showSettingsConfirmDialog(
       context: context,
-      title: AppText.current('删除 Provider'),
-      message: AppText.current('删除后，新会话将不能再使用这个 Provider。'),
+      title: AppText.current('删除模型服务'),
+      message: AppText.current('删除后，新会话将不能再使用这个模型服务。'),
       confirmLabel: AppText.current('删除'),
       destructive: true,
       icon: Icons.delete_outline_rounded,
     );
-    if (!confirmed || !mounted) {
-      return;
-    }
-    setState(() => _deleting = true);
-    try {
-      await widget.repository.delete(
-        widget.namespaceId,
-        widget.config,
-        provider.id,
-      );
-      if (mounted) {
-        Navigator.of(context).pop(true);
-      }
-    } catch (error) {
-      _showError(error);
-      if (mounted) {
-        setState(() => _deleting = false);
-      }
-    }
-  }
 
-  void _showError(Object error) {
-    if (!mounted) {
-      return;
+    if (!confirmed || !mounted || !identical(current, _c)) return;
+    if (await current.delete() && mounted && identical(current, _c)) {
+      Navigator.of(context).pop(true);
     }
-    setState(() {
-      _messageIsError = true;
-      _message = error.toString().replaceFirst('Exception: ', '');
-    });
   }
 
   @override
-  Widget build(BuildContext context) {
-    final busy = _busy;
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([_c, _account]),
+    builder: (context, _) => _buildPage(context),
+  );
+  Widget _buildPage(BuildContext context) {
+    final busy = _c.busy;
     return PopScope(
-      canPop: _allowPop || (!busy && !_hasUnsavedChanges),
+      canPop: _allowPop || (!busy && !_c.hasUnsavedChanges),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_confirmLeave());
       },
@@ -444,48 +240,78 @@ class _AgentProviderEditScreenState extends State<AgentProviderEditScreen> {
         appBar: AppFloatingAppBar(
           title: Text(
             _provider == null
-                ? AppText.current('新增 Provider')
-                : _displayNameController.text,
+                ? AppText.current('新增模型服务')
+                : _c.displayNameController.text,
           ),
           actions: [
-            if (_provider != null)
-              IconButton(
-                key: const ValueKey('delete-agent-provider-button'),
-                tooltip: AppText.current('删除 Provider'),
-                onPressed: busy ? null : () => unawaited(_delete()),
-                icon: _deleting
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.delete_outline_rounded),
-              ),
+            FilledButton(
+              key: const ValueKey('save-agent-provider-button'),
+              onPressed: busy ? null : () => unawaited(_c.save()),
+              child: Text(AppText.current(_c.saving ? '保存中...' : '保存')),
+            ),
           ],
         ),
         body: SettingsPageBody(
           children: [
+            if (_mergedError case final error?) _banner(error),
             SettingsSectionLabel(AppText.current('基本信息')),
             SettingsPanel(
               children: [
+                _enabledSwitch(),
                 _field(
                   key: 'agent-provider-display-name-field',
-                  controller: _displayNameController,
+                  controller: _c.displayNameController,
                   label: AppText.current('显示名称'),
                 ),
                 ..._typeFields(),
               ],
             ),
-            if (!_type.usesCliDefaults) ...[
+            if (_c.type.supportsModels) ...[
               const SettingsSectionGap(),
-              SettingsSectionLabel(
-                AppText.current(_requiresApiKey ? '认证与模型' : '模型'),
-              ),
-              SettingsPanel(
-                children: [
-                  if (_requiresApiKey) ...[
+              ProviderModelListEditor(
+                key: const ValueKey('agent-provider-models-field'),
+                models: _c.models,
+                enabled: !busy,
+                allowEmptyDefault: _c.type.allowEmptyDefault,
+                defaultModel: _c.defaultModelController?.text,
+                onDefaultChanged: _c.defaultModelController == null
+                    ? null
+                    : (value) {
+                        _c.defaultModelController!.text = value;
+                      },
+                onChanged: (models) => _c.change(() {
+                  _c.models = models;
+                  _c.modelsSource = 'manual';
+                }),
+                onEdit: _c.type == AgentProviderType.piAgent
+                    ? _editPiModel
+                    : null,
+                refreshAction: IconButton(
+                  key: const ValueKey('refresh-agent-provider-models-button'),
+                  tooltip: AppText.current('刷新模型'),
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  onPressed: busy || _provider == null
+                      ? null
+                      : () =>
+                            unawaited(_c.refreshModels(_confirmReplaceModels)),
+                  icon: _c.refreshing && !_c.confirmingModels
+                      ? SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                          ),
+                        )
+                      : const Icon(Icons.refresh_rounded),
+                ),
+                beforeModels: [
+                  if (_c.requiresApiKey) ...[
                     _field(
                       key: 'agent-provider-api-key-field',
-                      controller: _apiKeyController,
+                      controller: _c.apiKeyController,
                       label: 'API Key',
                       obscureText: true,
                       helperText: _provider?.hasApiKey == true
@@ -496,32 +322,20 @@ class _AgentProviderEditScreenState extends State<AgentProviderEditScreen> {
                       SettingsSwitchRow(
                         icon: Icons.key_off_outlined,
                         title: AppText.current('清除已保存密钥'),
-                        value: _clearApiKey,
+                        value: _c.clearApiKey,
                         onChanged: busy
                             ? null
-                            : (value) => setState(() => _clearApiKey = value),
+                            : (value) =>
+                                  _c.change(() => _c.clearApiKey = value),
                       ),
                   ],
-                  ProviderModelListEditor(
-                    key: const ValueKey('agent-provider-models-field'),
-                    models: _models,
-                    enabled: !busy,
-                    defaultModel: _defaultModelController?.text,
-                    onDefaultChanged: _defaultModelController == null
-                        ? null
-                        : (value) => _defaultModelController!.text = value,
-                    onChanged: (models) => setState(() => _models = models),
-                    onEdit: _type == AgentProviderType.piAgent
-                        ? _editPiModel
-                        : null,
-                  ),
                 ],
               ),
             ],
             if (_provider != null &&
                 _provider!.capabilities.features.memory) ...[
               const SettingsSectionGap(),
-              SettingsSectionLabel(AppText.current('运行时能力')),
+              SettingsSectionLabel(AppText.current('记忆与能力')),
               SettingsPanel(
                 children: [
                   SettingsActionRow(
@@ -529,19 +343,16 @@ class _AgentProviderEditScreenState extends State<AgentProviderEditScreen> {
                     icon: Icons.psychology_alt_outlined,
                     title: AppText.current('会话记忆'),
                     subtitle: AppText.current(
-                      _provider!.enabled
-                          ? '管理此 Provider 的记忆策略'
-                          : 'Provider 已停用',
+                      _provider!.enabled ? '管理该服务的会话记忆' : '服务已停用',
                     ),
                     onTap: !_provider!.enabled || busy
                         ? null
-                        : () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => CodexMemorySettingsScreen(
-                                config: widget.config,
-                                providerId: _provider!.id,
-                                providerName: _provider!.displayName,
-                              ),
+                        : () => AppRouter.pushPage<void>(
+                            context,
+                            (_) => CodexMemorySettingsScreen(
+                              config: widget.config,
+                              providerId: _provider!.id,
+                              providerName: _provider!.displayName,
                             ),
                           ),
                   ),
@@ -550,18 +361,20 @@ class _AgentProviderEditScreenState extends State<AgentProviderEditScreen> {
             ],
             if (_advancedFields().isNotEmpty) ...[
               const SettingsSectionGap(),
-              ExpansionTile(
+              SettingsDisclosure(
                 key: const ValueKey('agent-provider-advanced-settings'),
                 title: Text(AppText.current('高级设置')),
                 maintainState: true,
                 children: _advancedFields(),
               ),
             ],
-            if (_message != null) ...[
+            if (_c.message != null &&
+                (_mergedError == null ||
+                    (!_sameError && !_network(_error)))) ...[
               const SettingsSectionGap(),
               SettingsNotice(
-                message: _message!,
-                tone: _messageIsError
+                message: _c.message!,
+                tone: _c.messageIsError
                     ? SettingsNoticeTone.danger
                     : SettingsNoticeTone.success,
               ),
@@ -571,64 +384,57 @@ class _AgentProviderEditScreenState extends State<AgentProviderEditScreen> {
               spacing: 10,
               runSpacing: 10,
               children: [
-                FilledButton.icon(
-                  key: const ValueKey('save-agent-provider-button'),
-                  onPressed: busy ? null : () => unawaited(_save()),
-                  icon: _saving
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.save_outlined),
-                  label: Text(AppText.current(_saving ? '保存中...' : '保存')),
-                ),
-                OutlinedButton.icon(
+                FilledButton.tonalIcon(
                   key: const ValueKey('test-agent-provider-button'),
                   onPressed: busy || _provider == null
                       ? null
-                      : () => unawaited(_test()),
-                  icon: _testing
-                      ? const SizedBox.square(
+                      : () => unawaited(_c.test(_confirmReplaceModels)),
+                  icon: _c.testing && !_c.confirmingModels
+                      ? SizedBox.square(
                           dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                          ),
                         )
                       : const Icon(Icons.network_check_rounded),
-                  label: Text(AppText.current(_testing ? '测试中...' : '测试连接')),
+                  label: Text(AppText.current(_c.testing ? '测试中...' : '测试连接')),
                 ),
-                if (!_type.usesCliDefaults)
-                  OutlinedButton.icon(
-                    key: const ValueKey('refresh-agent-provider-models-button'),
-                    onPressed: busy || _provider == null
-                        ? null
-                        : () => unawaited(_refreshModels()),
-                    icon: _refreshing
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh_rounded),
-                    label: Text(
-                      AppText.current(_refreshing ? '刷新中...' : '刷新模型'),
-                    ),
-                  ),
               ],
             ),
-            if (_provider != null && !_type.usesCliDefaults) ...[
+            if (_provider != null && _c.type.supportsModels) ...[
               const SettingsSectionGap(),
-              ExpansionTile(
+              SettingsDisclosure(
                 key: const ValueKey('agent-provider-model-capabilities'),
                 title: Text(AppText.current('模型能力')),
                 onExpansionChanged: (value) =>
-                    setState(() => _showCapabilities = value),
+                    _c.change(() => _c.showCapabilities = value),
                 children: [
-                  if (_showCapabilities)
+                  if (_c.showCapabilities)
                     ProviderModelCapabilitiesPanel(
                       providerConfigId: _provider!.id,
-                      models: _models,
+                      models: _c.models,
                       loadCatalog: () =>
                           widget.repository.loadModelCatalog(widget.config),
                     ),
                 ],
+              ),
+            ],
+            if (_provider != null) ...[
+              const SettingsSectionGap(),
+              TextButton(
+                key: const ValueKey('delete-agent-provider-button'),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 50),
+                  maximumSize: Size.infinite,
+                  foregroundColor: context.appThemeTokens.danger,
+                  backgroundColor: context.appThemeTokens.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                onPressed: busy ? null : () => unawaited(_delete()),
+                child: Text(AppText.current('删除模型服务')),
               ),
             ],
           ],
@@ -636,332 +442,4 @@ class _AgentProviderEditScreenState extends State<AgentProviderEditScreen> {
       ),
     );
   }
-
-  List<Widget> _typeFields() {
-    final common = <Widget>[
-      _enabledSwitch(),
-      if (_baseUrlController != null)
-        _field(
-          key: 'agent-provider-base-url-field',
-          controller: _baseUrlController!,
-          label: 'Base URL',
-          keyboardType: TextInputType.url,
-          helperText: _type == AgentProviderType.piAgent
-              ? AppText.current('填写模型 API 地址，留空使用提供方默认地址。')
-              : null,
-        ),
-    ];
-    switch (_type) {
-      case AgentProviderType.codex:
-        return [
-          _enabledSwitch(),
-          if (_provider != null)
-            SettingsFormBlock(
-              label: AppText.current('官方账号'),
-              child: OfficialCodexAccountPanel(
-                config: widget.config,
-                providerId: _provider!.id,
-                repository: widget.repository,
-                providerEnabled: _provider!.enabled,
-                pendingEnableSave: _enabled != _provider!.enabled,
-              ),
-            )
-          else
-            SettingsNotice(message: AppText.current('保存后即可登录官方 Codex 账号。')),
-        ];
-      case AgentProviderType.openAiCompatible:
-        return [
-          ...common,
-          _field(
-            key: 'agent-provider-provider-name-field',
-            controller: _providerNameController!,
-            label: AppText.current('Provider 标识'),
-          ),
-        ];
-      case AgentProviderType.claudeCode:
-      case AgentProviderType.deepSeekHarness:
-      case AgentProviderType.devecoCode:
-        return common;
-      case AgentProviderType.antigravity:
-        return [
-          ...common,
-          if (_provider != null)
-            SettingsFormBlock(
-              label: AppText.current('账号授权'),
-              child: AntigravityAccountPanel(
-                config: widget.config,
-                providerId: _provider!.id,
-                repository: widget.repository,
-                providerEnabled: _provider!.enabled,
-                pendingEnableSave: _enabled != _provider!.enabled,
-              ),
-            )
-          else
-            SettingsNotice(message: AppText.current('保存后即可登录 Antigravity 账号。')),
-        ];
-      case AgentProviderType.piAgent:
-        return [
-          ...common,
-          _field(
-            key: 'agent-provider-model-provider-field',
-            controller: _modelProviderController!,
-            label: AppText.current('模型厂商'),
-          ),
-          _dropdown(
-            key: 'agent-provider-model-api-field',
-            label: AppText.current('API 协议'),
-            value: _modelApi,
-            values: piModelApis,
-            labels: const {'auto': '自动'},
-            onChanged: (value) => setState(() => _modelApi = value),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text(
-              AppText.current(
-                '自定义 OpenAI 地址默认使用 Chat Completions；也可明确选择 Responses。',
-              ),
-            ),
-          ),
-        ];
-    }
-  }
-
-  List<Widget> _advancedFields() {
-    switch (_type) {
-      case AgentProviderType.codex:
-      case AgentProviderType.openAiCompatible:
-      case AgentProviderType.antigravity:
-      case AgentProviderType.devecoCode:
-        return const [];
-      case AgentProviderType.claudeCode:
-        return [
-          _field(
-            key: 'agent-provider-command-field',
-            controller: _commandController!,
-            label: AppText.current('命令'),
-          ),
-          _field(
-            key: 'agent-provider-home-path-field',
-            controller: _homePathController!,
-            label: AppText.current('运行目录'),
-          ),
-          _dropdown(
-            key: 'agent-provider-permission-mode-field',
-            label: AppText.current('权限模式'),
-            value: _permissionMode,
-            values: const [
-              'default',
-              'acceptEdits',
-              'bypassPermissions',
-              'plan',
-              'dontAsk',
-              'auto',
-            ],
-            onChanged: (value) => setState(() => _permissionMode = value),
-          ),
-          Text(
-            AppText.current(
-              '工具授权由权限模式与允许规则决定。需要确认时，请在会话中处理授权请求。修改后请新建会话或切换 Provider，再重新发起任务。',
-            ),
-          ),
-        ];
-      case AgentProviderType.piAgent:
-        return [
-          _dropdown(
-            key: 'agent-provider-thinking-level-field',
-            label: AppText.current('推理强度'),
-            value: _thinkingLevel,
-            values: const [
-              'off',
-              'minimal',
-              'low',
-              'medium',
-              'high',
-              'xhigh',
-              'max',
-            ],
-            onChanged: (value) => setState(() => _thinkingLevel = value),
-          ),
-          _field(
-            key: 'agent-provider-session-dir-field',
-            controller: _sessionDirController!,
-            label: AppText.current('会话目录'),
-          ),
-          _dropdown(
-            key: 'agent-provider-trust-mode-field',
-            label: AppText.current('信任模式'),
-            value: _trustMode,
-            values: const ['ask', 'always', 'never'],
-            labels: const {'ask': '询问', 'always': '始终信任', 'never': '从不信任'},
-            onChanged: (value) => setState(() => _trustMode = value),
-          ),
-          _field(
-            key: 'agent-provider-approved-tools-field',
-            controller: _approvedToolsController!,
-            label: AppText.current('允许工具'),
-            minLines: 3,
-            maxLines: 7,
-            helperText: AppText.current('每行一个工具。'),
-          ),
-          PiCompatibilityEditor(
-            value: _modelCompat,
-            enabled: !_busy,
-            onChanged: (value) => setState(() => _modelCompat = value),
-          ),
-        ];
-      case AgentProviderType.deepSeekHarness:
-        return [
-          _field(
-            key: 'agent-provider-command-field',
-            controller: _commandController!,
-            label: AppText.current('命令'),
-          ),
-          _field(
-            key: 'agent-provider-home-path-field',
-            controller: _homePathController!,
-            label: AppText.current('运行目录'),
-          ),
-          _field(
-            key: 'agent-provider-plugins-field',
-            controller: _pluginsController!,
-            label: AppText.current('插件'),
-            minLines: 3,
-            maxLines: 7,
-            helperText: AppText.current('每行一个插件。'),
-          ),
-        ];
-    }
-  }
-
-  Widget _enabledSwitch() {
-    return SettingsSwitchRow(
-      icon: Icons.power_settings_new_rounded,
-      title: AppText.current('启用 Provider'),
-      value: _enabled,
-      onChanged: _busy ? null : (value) => setState(() => _enabled = value),
-    );
-  }
-
-  Future<void> _editPiModel(String id) async {
-    final definition = _modelDefinitions
-        .where((model) => model['id'] == id)
-        .firstOrNull;
-    final edited = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => PiModelEditDialog(
-        id: id,
-        definition: definition ?? const {},
-        onLookup: () async {
-          final provider = _modelProviderController?.text ?? '';
-          final baseUrl = _baseUrlController?.text ?? '';
-          final result = await widget.repository.lookupPiModelMetadata(
-            widget.config,
-            modelId: id,
-            modelProvider: provider,
-            baseUrl: baseUrl,
-          );
-          if (!mounted ||
-              provider != _modelProviderController?.text ||
-              baseUrl != _baseUrlController?.text) {
-            throw StateError('model_metadata_query_changed');
-          }
-          return result;
-        },
-        onTest: _provider == null
-            ? null
-            : (model) async {
-                final result = await widget.repository.test(
-                  widget.config,
-                  _provider!.id,
-                  _draft(
-                    model: id,
-                    definitions: [
-                      ..._modelDefinitions.where((item) => item['id'] != id),
-                      model,
-                    ],
-                  ),
-                );
-                return AppText.current(
-                  result.message ?? (result.ok ? '连接可用。' : '连接测试失败。'),
-                );
-              },
-      ),
-    );
-    if (!mounted || edited == null) return;
-    setState(
-      () => _modelDefinitions = [
-        ..._modelDefinitions.where((model) => model['id'] != id),
-        if (edited.length > 1) edited,
-      ],
-    );
-  }
-
-  Widget _field({
-    required String key,
-    required TextEditingController controller,
-    required String label,
-    String? helperText,
-    bool obscureText = false,
-    int minLines = 1,
-    int maxLines = 1,
-    TextInputType? keyboardType,
-  }) {
-    return SettingsFormBlock(
-      label: label,
-      description: helperText,
-      child: TextField(
-        key: ValueKey(key),
-        controller: controller,
-        enabled: !_busy,
-        obscureText: obscureText,
-        minLines: obscureText ? 1 : minLines,
-        maxLines: obscureText ? 1 : maxLines,
-        keyboardType: keyboardType,
-        decoration: const InputDecoration(isDense: true),
-      ),
-    );
-  }
-
-  Widget _dropdown({
-    required String key,
-    required String label,
-    required String value,
-    required List<String> values,
-    required ValueChanged<String> onChanged,
-    Map<String, String> labels = const {},
-  }) {
-    final safeValue = values.contains(value) ? value : values.first;
-    return SettingsFormBlock(
-      label: label,
-      child: DropdownButtonFormField<String>(
-        key: ValueKey(key),
-        initialValue: safeValue,
-        isExpanded: true,
-        decoration: const InputDecoration(isDense: true),
-        items: [
-          for (final item in values)
-            DropdownMenuItem(
-              value: item,
-              child: Text(AppText.current(labels[item] ?? item)),
-            ),
-        ],
-        onChanged: _busy
-            ? null
-            : (value) {
-                if (value != null) {
-                  onChanged(value);
-                }
-              },
-      ),
-    );
-  }
-}
-
-List<String> _splitLines(String source) {
-  return source
-      .split(RegExp(r'[\r\n,]+'))
-      .map((item) => item.trim())
-      .where((item) => item.isNotEmpty)
-      .toList(growable: false);
 }

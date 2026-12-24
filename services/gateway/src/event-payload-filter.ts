@@ -1,3 +1,4 @@
+import { isAcpSessionProvider } from "./acp/acp-provider-catalog.js";
 import type {
   ApprovalPermissionMetadata,
   ApprovalRequest,
@@ -213,11 +214,22 @@ function compactAntigravityToolItem(item: unknown): Record<string, unknown> | un
   return next;
 }
 
-/** Antigravity 与 DevEco Code 的 ACP 工具项同构，共用同一压缩投影。 */
-function compactAcpToolItem(sourceProvider: unknown, item: unknown): Record<string, unknown> | undefined {
-  return sourceProvider === "antigravity" || sourceProvider === "deveco-code"
-    ? compactAntigravityToolItem(item)
-    : undefined;
+/** 判断事件载荷是否来自统一 ACP 协议族（兼容仅带历史 sourceProvider 的旧事件）。 */
+function isAcpEventPayload(jsonPayload: Record<string, unknown>): boolean {
+  return (
+    jsonPayload.sourceProtocol === "acp"
+    || isAcpSessionProvider(
+      typeof jsonPayload.sourceProvider === "string" ? jsonPayload.sourceProvider : undefined,
+    )
+  );
+}
+
+/** 统一 ACP 协议工具项同构，共用同一压缩投影。 */
+function compactAcpToolItem(
+  jsonPayload: Record<string, unknown>,
+  item: unknown,
+): Record<string, unknown> | undefined {
+  return isAcpEventPayload(jsonPayload) ? compactAntigravityToolItem(item) : undefined;
 }
 
 function sanitizeSessionOutputPayload<
@@ -231,8 +243,15 @@ function sanitizeSessionOutputPayload<
     } as TPayload;
   }
 
-  const baseFields = pickFields(jsonPayload, ["threadId", "turnId", "itemId", "sourceProvider"]);
-  const antigravityToolItem = compactAcpToolItem(jsonPayload.sourceProvider, jsonPayload.item);
+  const baseFields = pickFields(jsonPayload, [
+    "threadId",
+    "turnId",
+    "itemId",
+    "sourceProtocol",
+    "sourceProvider",
+  ]);
+  const isAcpPayload = isAcpEventPayload(jsonPayload);
+  const antigravityToolItem = compactAcpToolItem(jsonPayload, jsonPayload.item);
   let nextJsonPayload: Record<string, unknown>;
   let nextChunk: string | undefined;
 
@@ -269,6 +288,8 @@ function sanitizeSessionOutputPayload<
         jsonPayload.item.type === 'contextCompaction'
         || (jsonPayload.sourceProvider === 'claude-code'
           && ['claudeTool', 'commandExecution'].includes(String(jsonPayload.item.type)))
+        || (jsonPayload.sourceProvider === 'deepseek-harness'
+          && ['dynamicToolCall', 'commandExecution'].includes(String(jsonPayload.item.type)))
       )) {
         // 子详情的 started 与 completed 共用 item 协议，不能只保留终态。
         Object.assign(nextJsonPayload, baseFields);
@@ -276,8 +297,11 @@ function sanitizeSessionOutputPayload<
       }
       break;
     case 'item/reasoning/textDelta':
-      nextChunk = payload.chunk;
-      nextJsonPayload = { ...baseFields, delta: jsonPayload.delta };
+      nextChunk = truncateText(payload.chunk) as string | undefined;
+      nextJsonPayload = {
+        ...baseFields,
+        delta: truncateText(typeof jsonPayload.delta === 'string' ? jsonPayload.delta : payload.chunk),
+      };
       break;
     case 'item/reasoning/summaryTextDelta':
       nextChunk = truncateText(payload.chunk) as string | undefined;
@@ -333,7 +357,29 @@ function sanitizeSessionOutputPayload<
       nextJsonPayload = { ...baseFields, turn: isRecord(jsonPayload.turn)
         ? pickFields(jsonPayload.turn, ['id', 'status', 'durationMs']) : undefined };
       break;
-    case "item/agentMessage/delta":
+    case "item/agentMessage/delta": {
+      // 兼容旧版网关已落盘的 DSH 思考碎片：在过滤边界自动还原为 item/reasoning/textDelta 并隔离 itemId。
+      const dshData = jsonPayload.sourceProvider === "deepseek-harness" && isRecord(jsonPayload.data)
+        ? jsonPayload.data
+        : undefined;
+      const dshChunk = dshData && isRecord(dshData.chunk) ? dshData.chunk : undefined;
+      const dshChunkType = typeof dshChunk?.type === "string" ? dshChunk.type.trim().toLowerCase() : "";
+      if (dshChunkType === "reasoning-delta" || dshChunkType === "reasoning") {
+        const rawTurn = typeof jsonPayload.turnId === "string" ? jsonPayload.turnId : "";
+        const rawItem = typeof jsonPayload.itemId === "string" ? jsonPayload.itemId : "current";
+        const scopedReasonId = rawTurn ? `dsh-reasoning-${rawTurn}-${rawItem}` : `dsh-reasoning-${rawItem}`;
+        nextChunk = truncateText(payload.chunk) as string | undefined;
+        return {
+          ...payload,
+          eventType: "item/reasoning/textDelta",
+          ...(nextChunk !== undefined ? { chunk: nextChunk } : {}),
+          jsonPayload: {
+            ...baseFields,
+            itemId: scopedReasonId,
+            delta: truncateText(typeof jsonPayload.delta === "string" ? jsonPayload.delta : payload.chunk),
+          },
+        } as TPayload;
+      }
       nextChunk = jsonPayload.sourceProvider === 'pi-agent' ? payload.chunk : truncateText(payload.chunk) as string | undefined;
       nextJsonPayload = {
         ...baseFields,
@@ -341,6 +387,7 @@ function sanitizeSessionOutputPayload<
           : truncateText(typeof jsonPayload.delta === 'string' ? jsonPayload.delta : payload.chunk),
       };
       break;
+    }
     case "item/commandExecution/outputDelta":
       nextChunk = truncateText(payload.chunk) as string | undefined;
       nextJsonPayload = {
@@ -364,7 +411,14 @@ function sanitizeSessionOutputPayload<
       break;
     case "item/completed":
       nextJsonPayload = {
-        ...pickFields(jsonPayload, ["threadId", "turnId", "itemId", "sourceProvider", "completedAtMs"]),
+        ...pickFields(jsonPayload, [
+          "threadId",
+          "turnId",
+          "itemId",
+          "sourceProtocol",
+          "sourceProvider",
+          "completedAtMs",
+        ]),
         item: antigravityToolItem ?? compactItemPayload(jsonPayload.item),
       };
       break;
@@ -382,6 +436,8 @@ function sanitizeSessionOutputPayload<
       nextJsonPayload = pickFields(jsonPayload, [
         "threadId",
         "turnId",
+        "sourceProtocol",
+        "sourceProvider",
         "tokenUsage",
       ]);
       break;
@@ -394,7 +450,30 @@ function sanitizeSessionOutputPayload<
     case "foreground/approval-alert":
       nextJsonPayload = pickFields(jsonPayload, ["summary", "reason"]);
       break;
+    case "account/failover":
+      nextJsonPayload = pickFields(jsonPayload, [
+        "provider",
+        "fromAccountId",
+        "fromAccountLabel",
+        "toAccountId",
+        "toAccountLabel",
+        "exhausted",
+        "cooldownUntil",
+        "nextAvailableAccountLabel",
+        "nextAvailableAt",
+        "scopeKey",
+        "retried",
+        "message",
+      ]);
+      break;
     default:
+      if (isAcpPayload && typeof payload.eventType === "string" && payload.eventType.endsWith("/notice")) {
+        nextJsonPayload = {
+          ...baseFields,
+          ...pickCompactTextFields(jsonPayload, ["message", "noticeKind"]),
+        };
+        break;
+      }
       // 默认只保留 App 可能用于归并和摘要展示的轻量字段。
       // 关闭详细事件时不再把底层原始上下文、系统指令或调试结构下发到客户端。
       nextJsonPayload = pickFields(jsonPayload, [
@@ -483,6 +562,60 @@ function isDropEligibleDelta(message: ServerMessage): boolean {
   );
 }
 
+function isReasoningDelta(message: ServerMessage): boolean {
+  const eventType = getSessionOutputEventType(message);
+  return (
+    eventType === "item/reasoning/textDelta" ||
+    eventType === "item/reasoning/summaryTextDelta"
+  );
+}
+
+function isCompactableDelta(message: ServerMessage): boolean {
+  return isDropEligibleDelta(message) || isReasoningDelta(message);
+}
+
+function hasReasoningPayloadText(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (typeof value.text === "string" && value.text.trim().length > 0) return true;
+  for (const field of [value.summary, value.content]) {
+    if (typeof field === "string" && field.trim().length > 0) return true;
+    if (Array.isArray(field) && field.some((part) =>
+      (typeof part === "string" && part.trim().length > 0)
+      || (isRecord(part) && typeof part.text === "string" && part.text.trim().length > 0),
+    )) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 仅当完成事件确实携带思考正文时，才允许丢弃对应 item 的思考 delta；Codex 的空 item/completed 不得误删正文。 */
+function collectCompletedReasoningTextItemIds<
+  TEntry extends { message: ServerMessage },
+>(entries: TEntry[]): Set<string> {
+  const itemIds = new Set<string>();
+  for (const entry of entries) {
+    const eventType = getSessionOutputEventType(entry.message);
+    if (eventType !== "item/reasoning/completed" && eventType !== "item/completed") {
+      continue;
+    }
+    if (
+      entry.message.type !== "session-output"
+      && entry.message.type !== "session-subagent-output"
+    ) {
+      continue;
+    }
+    const jsonPayload = entry.message.payload.jsonPayload;
+    const itemId = getSessionOutputItemId(entry.message);
+    if (!itemId || !isRecord(jsonPayload)) continue;
+    const source = eventType === "item/reasoning/completed" ? jsonPayload : jsonPayload.item;
+    if (hasReasoningPayloadText(source)) {
+      itemIds.add(itemId);
+    }
+  }
+  return itemIds;
+}
+
 function isAlwaysDroppedCompactMessage(message: ServerMessage): boolean {
   // 父工具快照只供服务端变更索引统计，不能作为聊天卡片下发。
   // 仅过滤客户端视图；原始持久化/归档必须保留它，供重建统计使用。
@@ -525,30 +658,26 @@ function collectEmbeddedTimelineItemIds<
   return itemIds;
 }
 
-function collectMaterializedItemIds<
+function collectMaterializedTimelineIds<
   TEntry extends { message: ServerMessage },
 >(
   entries: TEntry[],
   options: ClientEventViewOptions,
 ): Set<string> {
-  const materializedItemIds = collectCompletedItemIds(entries);
-  for (const itemId of collectEmbeddedTimelineItemIds(entries)) {
-    materializedItemIds.add(itemId);
-  }
-
+  const timelineItemIds = collectEmbeddedTimelineItemIds(entries);
   if (!options.hasMaterializedTimelineItem) {
-    return materializedItemIds;
+    return timelineItemIds;
   }
 
   const probedItemIds = new Set<string>();
   for (const entry of entries) {
-    if (!isDropEligibleDelta(entry.message)) {
+    if (!isCompactableDelta(entry.message)) {
       continue;
     }
     const itemId = getSessionOutputItemId(entry.message);
     if (
       !itemId
-      || materializedItemIds.has(itemId)
+      || timelineItemIds.has(itemId)
       || probedItemIds.has(itemId)
     ) {
       continue;
@@ -556,13 +685,13 @@ function collectMaterializedItemIds<
     probedItemIds.add(itemId);
     try {
       if (options.hasMaterializedTimelineItem(itemId)) {
-        materializedItemIds.add(itemId);
+        timelineItemIds.add(itemId);
       }
     } catch {
       // Timeline 读取异常时降级为传统事件投影，不能拖垮整个历史接口。
     }
   }
-  return materializedItemIds;
+  return timelineItemIds;
 }
 
 function getJsonPayloadString(
@@ -675,7 +804,7 @@ function deltaText(message: ServerMessage): string {
 }
 
 function deltaCompactionKey(message: ServerMessage): string | undefined {
-  if (!isDropEligibleDelta(message)) {
+  if (!isCompactableDelta(message)) {
     return undefined;
   }
   const itemId = getSessionOutputItemId(message);
@@ -768,7 +897,9 @@ export function filterSessionTimelineEntriesForClient<
     return entries;
   }
 
-  const materializedItemIds = collectMaterializedItemIds(entries, options);
+  const completedItemIds = collectCompletedItemIds(entries);
+  const materializedTimelineIds = collectMaterializedTimelineIds(entries, options);
+  const completedReasoningTextItemIds = collectCompletedReasoningTextItemIds(entries);
   const latestStateSnapshotIndexes = collectLatestStateSnapshotIndexes(entries);
   const orderedEntries: Array<{ index: number; entry: TEntry }> = [];
   const deltaGroups = new Map<string, {
@@ -782,9 +913,18 @@ export function filterSessionTimelineEntriesForClient<
       return;
     }
 
-    if (isDropEligibleDelta(entry.message)) {
+    if (isCompactableDelta(entry.message)) {
       const itemId = getSessionOutputItemId(entry.message);
-      if (itemId && materializedItemIds.has(itemId)) {
+      const canDrop = Boolean(
+        itemId
+        && (
+          materializedTimelineIds.has(itemId)
+          || (isReasoningDelta(entry.message)
+            ? completedReasoningTextItemIds.has(itemId)
+            : completedItemIds.has(itemId))
+        ),
+      );
+      if (canDrop) {
         return;
       }
 

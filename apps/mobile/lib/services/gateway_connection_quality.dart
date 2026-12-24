@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:rcodex_protocol/contracts/gateway_transport.dart';
+
 import '../models/auth_config.dart';
 
 const _safeErrorCodes = {
@@ -115,10 +117,10 @@ class _QualityState {
 }
 
 /// 仅保存有界内存统计；身份使用摘要，不保留凭据、URL、响应正文或原始异常。
-class GatewayConnectionQuality extends ChangeNotifier {
+class GatewayConnectionQuality extends ChangeNotifier
+    implements GatewayConnectionQualitySink {
   GatewayConnectionQuality({DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
-  static final instance = GatewayConnectionQuality();
   final DateTime Function() _clock;
   final _states = <String, _QualityState>{};
   Timer? _notification;
@@ -154,6 +156,7 @@ class GatewayConnectionQuality extends ChangeNotifier {
     if (state.events.length > 20) state.events.removeLast();
   }
 
+  @override
   void recordHttp(
     AuthConfig config, {
     required int statusCode,
@@ -194,6 +197,7 @@ class GatewayConnectionQuality extends ChangeNotifier {
     _changed();
   }
 
+  @override
   void recordTransportFailure(AuthConfig config) {
     if (_disposed) return;
     final state = _state(config);

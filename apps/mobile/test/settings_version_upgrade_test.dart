@@ -40,15 +40,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('网关连接'));
+      final gatewayRow = find.byKey(const ValueKey('settings-space-row'));
+      await tester.scrollUntilVisible(
+        gatewayRow,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(gatewayRow);
       await tester.pumpAndSettle();
       if (switchSpace) {
-        await toggleNamespace(tester, fixture.second);
         await tapNamespaceControl(
           tester,
-          namespaceAction(fixture.second, '切换到此空间'),
+          find.byKey(ValueKey('namespace-header-${fixture.second.id}')),
         );
-        await tester.tap(find.widgetWithText(FilledButton, '切换'));
         await tester.pumpAndSettle();
       } else {
         await toggleNamespace(tester, fixture.first);
@@ -61,27 +66,28 @@ void main() {
         );
         await tapNamespaceControl(tester, namespaceAction(fixture.first, '保存'));
       }
+      await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('版本与升级'),
+        find.text('关于 rCodex'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      expect(find.text('版本与升级').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('版本与升级'));
+      expect(find.text('关于 rCodex').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('关于 rCodex'));
       await tester.pumpAndSettle();
       final page = tester.widget<VersionUpgradeScreen>(
         find.byType(VersionUpgradeScreen),
       );
       final expected = (await fixture.repository.load()).active!;
-      expect(page.namespace.id, expected.id);
-      expect(page.namespace.name, expected.name);
-      expect(page.namespace.toJson(), expected.toJson());
-      expect(page.namespace.config.token, switchSpace ? 'token-b' : 'token-a');
+      expect(page.namespace!.id, expected.id);
+      expect(page.namespace!.name, expected.name);
+      expect(page.namespace!.toJson(), expected.toJson());
+      expect(page.namespace!.config.token, switchSpace ? 'token-b' : 'token-a');
       expect(
-        page.namespace.config.baseUrl,
+        page.namespace!.config.baseUrl,
         switchSpace
             ? fixture.second.config.baseUrl
             : 'https://changed.example.test',

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
+import {readConsoleBaseCss, readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 import { createConsoleApi } from "./console-assets/console-api.js";
+import { createHealthController } from "./console-assets/console-health.js";
 import {
   consoleBasePath,
   consoleWebSocketUrl,
@@ -31,6 +33,7 @@ import {
   filterSessionConversationEntries,
   formatSessionStageElapsed,
   sessionConversationEntries,
+  summarizeSessionStageTitle,
 } from "./console-assets/console-session-stages.js";
 import { createSessionStageClockController } from "./console-assets/console-session-stage-clock.js";
 import {
@@ -335,10 +338,7 @@ test("Console 中继服务使用语义化开关并默认展开详情", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(html, /<h2[^>]*data-i18n="中继服务"[^>]*>中继服务<\/h2>/);
   assert.match(html, /id="relayAccessToggleSwitch"[^>]*role="switch"/);
@@ -356,10 +356,7 @@ test("Console 中继服务使用语义化开关并默认展开详情", () => {
 });
 
 test("Console Relay 修复更新入口与功能模块缓存键", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
@@ -538,10 +535,7 @@ test("Console 功能加载器会丢弃重置期间完成的旧结果", async () 
 });
 
 test("Console 后台功能仅在对应页面按需加载", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.doesNotMatch(
     source,
@@ -571,7 +565,7 @@ test("Console 后台功能仅在对应页面按需加载", () => {
   assert.match(source, /console-schedule-drafts\.js\?v=console-information-architecture-20260921/);
   assert.match(source, /console-schedule-run-results\.js\?v=console-information-architecture-20260921/);
   assert.match(source, /extensionFeatureLoader\.peek\(\)\?\.syncWorkspaces\(\)/);
-  assert.match(source, /requestGeneration === viewLoadGeneration/);
+  assert.match(source, /requestGeneration === (?:ctx\.)?viewLoadGeneration/);
   assert.match(source, /state\.view === expectedView/);
 });
 
@@ -596,10 +590,7 @@ test("Console 会话输入区提供独立权限入口并加载权限控制器", 
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(html, /id="sessionPermissionButton"/);
   assert.match(html, /id="sessionPermissionPopover"/);
@@ -646,10 +637,7 @@ test("Console 权限入口位于添加内容右侧并保持独立按钮", () => 
 });
 
 test("Console 权限控制器使用确认回包后的独立缓存键", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(
     source,
@@ -704,10 +692,7 @@ test("Console Provider 额度支持人民币、Token 和自定义单位", () => 
 });
 
 test("Console Provider 展开区按当前项加载独立额度组件", () => {
-  const mainSource = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const mainSource = readConsoleCoreJs();
   const providerSource = readFileSync(
     new URL("./console-assets/console-api-provider.js", import.meta.url),
     "utf8",
@@ -735,10 +720,7 @@ test("Console Provider 页面合并本地分析并移除全局成本", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const providerView = html.match(/<section id="view-providers"[\s\S]*?<section id="view-memory"/)?.[0] ?? "";
 
   assert.match(providerView, /id="usageTotalTokensCard"/);
@@ -795,10 +777,7 @@ test("Console Token 聚合工具保持稳定但会话列表不再执行聚合", 
   assert.equal(largeTotals.size, 1000);
   assert.equal(largeTotals.get("session-999"), 999);
 
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   assert.doesNotMatch(source, /sessionTokenTotalsById/);
   assert.doesNotMatch(
     source,
@@ -850,10 +829,7 @@ test("Console 旧工具函数保留当前工作区链接分类兼容", () => {
 });
 
 test("Console Markdown 本地文件链接通过 Gateway 打开代码阅读器", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const readerSource = readFileSync(
     new URL("../scripts/console-code-reader-entry.js", import.meta.url),
     "utf8",
@@ -868,10 +844,7 @@ test("Console Markdown 本地文件链接通过 Gateway 打开代码阅读器", 
 });
 
 test("Console Markdown 图片支持本地安全解析与 Base64 Data URL", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   // data-markdown-image-href moved to console-markdown.js
   assert.match(source, /renderMarkdown/);
   // safeMarkdownDataImage, sessionMarkdownImageProxyPath moved to console-markdown.js
@@ -891,10 +864,7 @@ test("Console Markdown 图片支持本地安全解析与 Base64 Data URL", () =>
 });
 
 test("Console Markdown 有序列表跨空行递增并保留起始序号", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
@@ -914,18 +884,12 @@ test("Console Markdown 外部链接显示有界站点胶囊", () => {
     new URL("./console-assets/console-markdown.js", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   const cacheVersion = "console-rich-links-20260929";
 
   assert.match(markdown, /new MarkdownLinkIconBudget\(\)/);
@@ -968,10 +932,7 @@ test("Console CodeMirror bundle 只加载一次", async () => {
 });
 
 test("Console CodeMirror 缓存版本键覆盖完整加载链", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
@@ -1401,6 +1362,7 @@ test("Console 信息架构资源使用单一缓存版本加载链", () => {
               ? "-antigravity-20261121" : "")
             + (moduleName === "console-file-pane" ? "-file-download-picker-fallback-20261123" : "")
             + (moduleName === "console-file-pane" ? "-file-download-progress-20261123" : "")
+            + (moduleName === "console-file-pane" ? "-file-download-writable-guard-20261130-tool-floats-resize-20261201" : "")
             + (moduleName === "console-session-runtime-config"
               ? "-antigravity-20261123-runtime-default-unified-picker-v2-20261127"
               : antigravityCapabilityModules.has(`${moduleName}.js`) ? "-antigravity-20261123-capabilities" : "")
@@ -1408,7 +1370,10 @@ test("Console 信息架构资源使用单一缓存版本加载链", () => {
             + (processPlanModules.has(`${moduleName}.js`) ? "-process-plan-20261127" : "")
             + (devecoCodeModules.has(`${moduleName}.js`) ? "-deveco-code-20261126" : "")
             + (moduleName === "console-utils" ? "-acp-context-snapshot-20261130" : "")
-            + (moduleName === "console-relay-access" ? "-relay-e2ee-20261130" : ""),
+            + (moduleName === "console-relay-access" ? "-relay-e2ee-20261130" : "")
+            + (moduleName === "console-session-stages" ? "-plan-dedup-align-20261201-stage-summary-20261201" : "")
+            + (moduleName === "console-markdown" ? "-stream-polish-20261201" : "")
+            + (moduleName === "console-health" ? "-rail-health-20261201" : ""),
           `${fileName} 必须使用统一缓存键加载 ${moduleName}.js`,
         );
       }
@@ -1633,14 +1598,8 @@ test("Console 在输入区上方提供 Codex 风格 Agent 活动区", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const inputBar = html.slice(
     html.indexOf('<form id="sessionInputForm"'),
     html.indexOf('</form>', html.indexOf('<form id="sessionInputForm"')),
@@ -1664,14 +1623,8 @@ test("Console 子 Agent 详情使用独立抽屉和实时事件窗口", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionAgentDetailDrawer"/);
   assert.match(html, /id="sessionAgentDetailLoadOlder"/);
@@ -1827,10 +1780,7 @@ test("Console 保留可视化内容块顺序并限制为四个 HTML", () => {
 });
 
 test("Console 可视化预览使用无同源权限的沙箱 iframe", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   assert.match(source, /setAttribute\("sandbox", "allow-scripts"\)/);
   assert.match(source, /setAttribute\("referrerpolicy", "no-referrer"\)/);
   assert.doesNotMatch(source, /allow-same-origin/);
@@ -1906,10 +1856,7 @@ test("Console 扩展页按来源动态生成分类并保留 Codex 管理接口",
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const extensionSource = readFileSync(
     new URL("./console-assets/console-extensions.js", import.meta.url),
     "utf8",
@@ -2035,10 +1982,7 @@ test("Console 扩展页使用带计数导航、品牌标识和紧凑响应式网
     new URL("./console-assets/console-extensions.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(html, /class="extension-source-bar"/);
   assert.match(source, /"extension-tab-icon"/);
@@ -2067,10 +2011,7 @@ test("Console 六个正式页面使用共享布局且会话工作台保持隔离
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   for (const view of ["workspaces", "providers", "automation", "system"]) {
     assert.match(
@@ -2120,10 +2061,7 @@ test("Console Skills 默认选择最近活动工作区", () => {
 });
 
 test("Console 工作区和后台功能不再依赖汇总会话行", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const extensionSource = readFileSync(
     new URL("./console-assets/console-extensions.js", import.meta.url),
     "utf8",
@@ -2159,10 +2097,7 @@ test("Console 会话详情隔离拒绝旧请求", () => {
 });
 
 test("Console 会话切换保存当前状态并隔离旧请求", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(
     source,
@@ -2185,10 +2120,7 @@ test("Console 会话切换保存当前状态并隔离旧请求", () => {
 });
 
 test("Console 每个会话 Tab 的实时消息和连接代次保持隔离", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(
     source,
@@ -2272,14 +2204,8 @@ test("Console 日常助手使用独立分组且不展示空路径", () => {
 });
 
 test("Console 会话列表使用对话和研发双分区且保留轻量层级缩进", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
@@ -2325,7 +2251,7 @@ test("Console 会话列表使用对话和研发双分区且保留轻量层级缩
 
 test("Console 会话列表使用紧凑项目层级", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const workspaceSessions = css.match(/\.session-workspace-sessions\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
   const sessionRow = css.match(/\.session-list-row\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
   const sessionCard = css.match(/\.session-list-card\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
@@ -2346,10 +2272,7 @@ test("Console 会话列表使用紧凑项目层级", () => {
 });
 
 test("Console 会话列表固定滚动条槽位避免项目折叠时宽度跳动", () => {
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   const sessionListRule = css.match(/\.session-list\s*\{[^}]*\}/)?.[0] ?? "";
 
   assert.match(sessionListRule, /overflow:\s*auto/);
@@ -2798,7 +2721,7 @@ test("Console 当前处理阶段计时器每秒只更新当前耗时节点", () 
     dataset: {
       stageStartedAtMs: String(Date.parse("2026-09-02T06:00:01.000Z")),
       stageStatus: "",
-      stageItemCount: "3项",
+      stageItemCount: "3 项",
     },
     textContent: "",
   };
@@ -2838,7 +2761,7 @@ test("Console 当前处理阶段计时器每秒只更新当前耗时节点", () 
   });
 
   controller.sync();
-  assert.equal(meta.textContent, "9秒 · 3项");
+  assert.equal(meta.textContent, "3 项 · 9s");
   assert.equal(intervalCreateCount, 1);
 
   controller.sync();
@@ -2846,13 +2769,13 @@ test("Console 当前处理阶段计时器每秒只更新当前耗时节点", () 
 
   nowMs += 1000;
   intervalCallback?.();
-  assert.equal(meta.textContent, "10秒 · 3项");
+  assert.equal(meta.textContent, "3 项 · 10s");
 
   for (let index = 0; index < 59; index += 1) {
     nowMs += 1000;
     intervalCallback?.();
   }
-  assert.equal(meta.textContent, "1分9秒 · 3项");
+  assert.equal(meta.textContent, "3 项 · 1m 9s");
   assert.equal(intervalCreateCount, 1);
 
   active = false;
@@ -2874,10 +2797,7 @@ test("Console 当前处理阶段计时器每秒只更新当前耗时节点", () 
 });
 
 test("Console 当前处理阶段计时器接入消息渲染但不触发整表重绘", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(
     source,
@@ -2886,7 +2806,7 @@ test("Console 当前处理阶段计时器接入消息渲染但不触发整表重
   assert.match(source, /const sessionStageClockController = createSessionStageClockController\(/);
   assert.match(source, /meta\.dataset\.stageStartedAtMs = String\(view\.startedAtMs\)/);
   assert.match(source, /meta\.dataset\.stageStatus = status/);
-  assert.match(source, /meta\.dataset\.stageItemCount = tf\("\{count\}项", \{ count: view\.events\.length \}\)/);
+  assert.match(source, /meta\.dataset\.stageItemCount = tf\("\{count\} 项", \{ count: view\.events\.length \}\)/);
   assert.match(source, /sessionStageClockController\.sync\(\)/);
   assert.match(source, /sessionStageClockController\.destroy\(\)/);
   assert.doesNotMatch(
@@ -3232,9 +3152,57 @@ test("Console 线性阶段隐藏异常超长耗时并格式化可信耗时", () 
   ], { now: new Date("2026-07-27T00:00:00.000Z") });
 
   assert.equal(entries[1]?.elapsedMs, null);
-  assert.equal(formatSessionStageElapsed(9000), "9秒");
-  assert.equal(formatSessionStageElapsed(83000), "1分23秒");
+  assert.equal(formatSessionStageElapsed(9000), "9s");
+  assert.equal(formatSessionStageElapsed(83000), "1m 23s");
+  assert.equal(formatSessionStageElapsed(120000), "2m");
+  assert.equal(formatSessionStageElapsed(3660000), "1h 1m");
+  assert.equal(formatSessionStageElapsed(7200000), "2h");
   assert.equal(formatSessionStageElapsed(null), "");
+});
+
+test("Console 执行过程标题对齐 App 端汇总动作并支持中英双语", () => {
+  const sampleEvents = [
+    { kind: "event", eventType: "notice", label: "状态", text: "准备执行" },
+    { kind: "event", eventType: "tool-call", toolType: "shell", command: "npm test", label: "命令" },
+    { kind: "event", eventType: "tool-call", toolType: "edit", label: "文件" },
+    { kind: "event", eventType: "tool-call", toolType: "search", label: "搜索" },
+  ];
+  assert.equal(
+    summarizeSessionStageTitle(sampleEvents, sessionMessageCategory, { isEnglish: false }),
+    "执行命令、处理文件",
+  );
+  assert.equal(
+    summarizeSessionStageTitle(sampleEvents, sessionMessageCategory, { isEnglish: true }),
+    "Run command, Handle files",
+  );
+  assert.equal(
+    summarizeSessionStageTitle(
+      [{ kind: "event", eventType: "tool-call", toolType: "shell", command: "bash -lc 'curl https://example.com'" }],
+      sessionMessageCategory,
+      { isEnglish: false },
+    ),
+    "获取信息",
+  );
+  assert.equal(
+    summarizeSessionStageTitle(
+      [{ kind: "event", eventType: "reasoning", label: "思考" }, { kind: "event", eventType: "approval", label: "审批" }],
+      sessionMessageCategory,
+      { isEnglish: true },
+    ),
+    "Analyze task, Approval request",
+  );
+  assert.equal(
+    summarizeSessionStageTitle(
+      [{ kind: "event", eventType: "notice", label: "状态", text: "运行中" }],
+      sessionMessageCategory,
+      { isEnglish: false },
+    ),
+    "处理任务",
+  );
+  assert.equal(
+    summarizeSessionStageTitle([], sessionMessageCategory, { isEnglish: true }),
+    "Process task",
+  );
 });
 
 test("Console 阶段折叠状态按会话分别保存", () => {
@@ -3253,14 +3221,8 @@ test("Console 阶段折叠状态按会话分别保存", () => {
 });
 
 test("Console 阶段折叠使用整行按钮并按需渲染事件", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const styles = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const styles = readConsoleBaseCss();
 
   assert.match(source, /function renderSessionStageView/);
   assert.match(source, /session-stage-toggle/);
@@ -3273,14 +3235,8 @@ test("Console 阶段折叠使用整行按钮并按需渲染事件", () => {
 });
 
 test("Console 记忆引用渲染由普通助手和阶段助手共用", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const styles = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const styles = readConsoleBaseCss();
 
   assert.match(source, /function renderSessionMemoryCitation\(view\)/);
   assert.match(source, /function appendSessionMemoryCitation\(container, view\)/);
@@ -3294,25 +3250,48 @@ test("Console 记忆引用渲染由普通助手和阶段助手共用", () => {
 });
 
 test("Console 执行轨迹保留图标和事件分类色差，不绘制左线", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const styles = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const styles = readConsoleBaseCss();
 
-  assert.match(source, /session-stage-title", t\("执行轨迹"\)/);
+  assert.match(source, /session-stage-title",\s*summarizeSessionStageTitle\(view\.events, sessionMessageCategory\)/);
+  assert.match(source, /session-stage-heading/);
+  assert.doesNotMatch(source, /session-stage-preview/);
   assert.doesNotMatch(styles, /\.session-stage-process\s*\{[^}]*border-left/);
   assert.match(source, /createSessionProcessIcon\("session-stage-process-icon"\)/);
   assert.match(source, /createSessionChevronIcon\("session-stage-chevron"\)/);
+  assert.match(source, /createSessionChevronIcon\("session-event-chevron"\)/);
+  assert.doesNotMatch(source, /toggle\.textContent = t\(expanded \? "收起" : "展开"\)/);
   assert.match(source, /session-event-line \$\{view\.tone \|\| ""\} category-\$\{category\}/);
   assert.match(source, /session-event-label \$\{category\}/);
   assert.match(styles, /\.session-stage-process-icon/);
   assert.match(styles, /\.session-stage-title\s*\{[\s\S]*color:\s*var\(--blue\)/);
   assert.match(styles, /\.session-event-icon\s*\{[\s\S]*width:\s*18px/);
   assert.match(styles, /\.session-event-label\s*\{\s*color:\s*var\(--session-event-ink\)/);
+  assert.match(styles, /\.session-event-chevron\s*\{[\s\S]*transition:\s*transform/);
+  assert.match(styles, /\.session-event-line\[aria-expanded="true"\]\s+\.session-event-chevron\s*\{[\s\S]*rotate\(90deg\)/);
+  assert.match(source, /view\.kind === "assistant" \|\| view\.kind === "user" \? "" : t\(view\.label\)/);
+});
+
+test("Console 会话流水阅读层次与克制动效按最后级联加载并尊重减动效偏好", () => {
+  const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
+  const polishCss = readFileSync(new URL("./console-assets/console-session-stream-polish.css", import.meta.url), "utf8");
+  const markdownJs = readFileSync(new URL("./console-assets/console-markdown.js", import.meta.url), "utf8");
+  const coreJs = readConsoleCoreJs();
+
+  const designIndex = html.indexOf("console/console-design-system.css");
+  const polishIndex = html.indexOf("console/console-session-stream-polish.css?v=stream-polish-20261201");
+  assert.ok(designIndex > 0 && polishIndex > designIndex, "console-session-stream-polish.css 应在设计系统样式之后加载");
+  assert.doesNotMatch(polishCss, /transition:\s*all\b/i, "禁止使用 transition: all");
+  assert.match(polishCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(polishCss, /\.session-message \.markdown-content :not\(pre\) > code\s*\{[\s\S]*border:\s*0;/);
+  assert.match(polishCss, /\.session-message \.markdown-content ul > li::marker/);
+  assert.match(polishCss, /\.markdown-code-copy\.is-copied/);
+  assert.match(polishCss, /\.session-message\.is-entering/);
+  assert.match(polishCss, /\.is-streaming \.markdown-content > p:last-child::after/);
+  assert.match(markdownJs, /copy\.classList\.add\("is-copied"\)/);
+  assert.match(markdownJs, /langLabel\.dataset\.langTone = codeLanguageTone/);
+  assert.match(coreJs, /session-streaming-label/);
+  assert.match(coreJs, /row\.classList\.add\("is-entering"\)/);
 });
 
 test("Console 阶段筛选分别投影回答、命令和文件事件", () => {
@@ -4396,18 +4375,12 @@ test("Console 研发过程图片按轮次合并去重且不保留 Base64", () =>
 });
 
 test("Console 研发过程图片提供并发缩略图、失败重试和不透明预览", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const imageSource = readFileSync(
     new URL("./console-assets/console-session-generated-images.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(source, /createSessionGeneratedImageController/);
   assert.match(source, /view\.kind === "generated-image"/);
@@ -4430,16 +4403,16 @@ test("Console 研发过程图片提供并发缩略图、失败重试和不透明
 
 test("Console 会话图片可点击查看大图，Esc 只关闭预览", () => {
   const read = (name: string) => readFileSync(new URL(`./console-assets/${name}`, import.meta.url), "utf8");
-  const source = read("console.js");
+  const source = readConsoleCoreJs();
   const preview = read("console-image-preview.js");
   const markdown = read("console-markdown.js");
   const context = read("console-session-message-context.js");
   const generated = read("console-session-generated-images.js");
-  const css = read("console.css");
+  const css = readConsoleBaseCss();
 
-  assert.match(source, /createConsoleImagePreview\(\{ document, onFeedback: \(options\) => imageFeedback\.open\(options\) \}\)/);
-  assert.match(source, /openImagePreview: \(options\) => void imagePreview\.open\(options\)/);
-  assert.match(source, /openPreview: \(options\) => void imagePreview\.open\(\{ \.\.\.options,[\s\S]*?feedback: \{ sessionId: view\.sessionId/);
+  assert.match(source, /createConsoleImagePreview\(\{ document, onFeedback: \(options\) => (?:ctx\.)?imageFeedback\.open\(options\) \}\)/);
+  assert.match(source, /openImagePreview: \(options\) => void (?:ctx\.)?imagePreview\.open\(options\)/);
+  assert.match(source, /openPreview: \(options\) => void (?:ctx\.)?imagePreview\.open\(\{ \.\.\.options,[\s\S]*?feedback: \{ sessionId: view\.sessionId/);
   assert.match(preview, /export function createConsoleImagePreview/);
   assert.match(preview, /在新标签页打开原图/);
   assert.match(preview, /rel = "noopener noreferrer"/);
@@ -4457,18 +4430,12 @@ test("Console 会话图片可点击查看大图，Esc 只关闭预览", () => {
 });
 
 test("Console 用户消息显示认证附件并处理图片失败", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const contextSource = readFileSync(
     new URL("./console-assets/console-session-message-context.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(source, /appendSessionMessageContext/);
   assert.match(source, /messageContextSignature\(left\) !== messageContextSignature\(right\)/);
@@ -4487,10 +4454,7 @@ test("Console 用户消息显示认证附件并处理图片失败", () => {
 });
 
 test("Console 会话详情首屏小窗口并延迟加载", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
@@ -4524,14 +4488,8 @@ test("Console 会话页提供批量导入已有会话入口", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(html, /sessionImportToggle/);
   assert.match(html, /id="sessionImportDialog"[^>]*role="dialog"[^>]*aria-modal="true"/);
@@ -4575,14 +4533,8 @@ test("Console 批量导入会话隔离 Provider 并限制并发", async () => {
 });
 
 test("Console 导入会话按完整工作区路径分组并限制渲染规模", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
@@ -4732,14 +4684,8 @@ test("Console 新建会话以草稿选项卡呈现并用分组模型菜单选择
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   // 新建不再是模态弹窗：草稿面板与正式会话详情并列，关闭走选项卡。
   assert.match(html, /id="sessionCreateDialog"[^>]*class="session-create-draft hidden"[^>]*role="tabpanel"/);
@@ -4775,10 +4721,7 @@ test("Console 新建会话参数复用会话弹层并保留隐藏草稿数据源
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const controls = readFileSync(
     new URL("./console-assets/console-session-create-controls.js", import.meta.url),
     "utf8",
@@ -4805,8 +4748,8 @@ test("Console 新建会话参数复用会话弹层并保留隐藏草稿数据源
 
 test("Console 新建会话支持日常助手类型并按服务端能力失败关闭", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionCreateType"[^>]*role="radiogroup"/);
   assert.match(html, /id="sessionCreateTypeDevelopment"[^>]*role="radio"[^>]*data-session-type="development"/);
@@ -4821,16 +4764,16 @@ test("Console 新建会话支持日常助手类型并按服务端能力失败关
   assert.match(css, /\.session-create-type-button\[aria-checked="true"\]/);
 });
 
-test("Console 日常助手详情隐藏研发入口并保留图片和运行配置", () => {
+test("Console 日常助手详情隐藏研发入口并保留通用附件和运行配置", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const cockpitSource = readFileSync(new URL("./console-assets/console-session-cockpit.js", import.meta.url), "utf8");
 
   assert.doesNotMatch(html, /id="sessionChangesSection"/);
   assert.match(source, /isAssistantSession\(session\)/);
   assert.match(source, /sessionFilesToggle\.classList\.toggle\("hidden", assistant\)/);
   assert.match(source, /sessionReferenceButton\.classList\.toggle\("hidden", assistant\)/);
-  assert.match(source, /sessionAttachmentInput\.accept = assistant \? "image\/\*" : ""/);
+  assert.match(source, /sessionAttachmentInput\.accept = ""/);
   assert.match(source, /pendingWorkspaceFileRefs = assistant[\s\S]*\[\]/);
   assert.match(cockpitSource, /session\.workspacePath && session\.sessionType !== "assistant"/);
   assert.match(source, /sessionRuntimeConfigController\.render\(session\)/);
@@ -4839,10 +4782,7 @@ test("Console 日常助手详情隐藏研发入口并保留图片和运行配置
 });
 
 test("Console 会话详情完整工作区路径支持选择和复制", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const cockpitSource = readFileSync(
     new URL("./console-assets/console-session-cockpit.js", import.meta.url),
     "utf8",
@@ -4853,7 +4793,7 @@ test("Console 会话详情完整工作区路径支持选择和复制", () => {
   );
 
   assert.match(source, /function copySessionWorkspacePath\(workspacePath, button\)/);
-  assert.match(source, /copyWorkspace: copySessionWorkspacePath/);
+  assert.match(source, /copyWorkspace: (?:ctx\.)?copySessionWorkspacePath/);
   assert.match(cockpitSource, /path\.textContent = session\.workspacePath/);
   assert.match(cockpitSource, /await copyWorkspace\(session\.workspacePath, path\)/);
   assert.match(source, /navigator\.clipboard\.writeText\(workspacePath\)/);
@@ -4863,7 +4803,7 @@ test("Console 会话详情完整工作区路径支持选择和复制", () => {
 });
 
 test("filesystem directory picker 接口使用有界仅目录读取", () => {
-  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./routes/filesystem-routes.ts", import.meta.url), "utf8");
 
   assert.match(source, /listFilesystemDirectory/);
   assert.match(source, /searchParams\.get\("directoriesOnly"\) === "1"/);
@@ -4875,18 +4815,12 @@ test("Console 新建会话支持授权目录选择器", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const pickerSource = readFileSync(
     new URL("./console-assets/console-session-workspace-picker.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionWorkspacePickerOpen"[^>]*aria-label="选择授权目录"/);
   assert.match(html, /id="sessionWorkspacePickerDialog"[^>]*role="dialog"[^>]*aria-modal="true"/);
@@ -4913,24 +4847,18 @@ test("Console 新建 DeepSeek Harness 会话支持选择 Agent 模式", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const controllerSource = readFileSync(
     new URL("./console-assets/console-session-agent-preset.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionCreateAgentPresetField"[^>]*class="session-create-option hidden"/);
   assert.match(html, /id="sessionCreateAgentPreset"[^>]*name="agentPreset"/);
   assert.match(html, /id="sessionCreateAgentPresetHint"/);
   assert.match(source, /createSessionAgentPresetController/);
-  assert.match(source, /agentPreset:\s*sessionAgentPresetController\.value\(\)/);
+  assert.match(source, /agentPreset:\s*(?:ctx\.)?sessionAgentPresetController\.value\(\)/);
   assert.match(controllerSource, /\/providers\/\$\{encodeURIComponent\(providerId\)\}\/agent-presets/);
   assert.match(controllerSource, /requestId/);
   assert.match(css, /\.session-create-agent-preset-hint/);
@@ -4941,10 +4869,7 @@ test("Console 新建会话按 Provider 能力展示执行权限", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(html, /id="sessionCreateRuntimeControls"/);
   assert.match(html, /id="sessionCreatePermission"[^>]*name="permissionMode"/);
@@ -4954,10 +4879,7 @@ test("Console 新建会话按 Provider 能力展示执行权限", () => {
 });
 
 test("Console 会话列表导入 workspaceTail 工具避免渲染中断", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(source, /workspaceTail,\s*\n\s*workspaceGroupPreferenceKey/);
   assert.match(source, /createSessionCockpitController\(\{[^}]*\}[\s\S]*?workspaceTail,/);
@@ -4966,10 +4888,7 @@ test("Console 会话列表导入 workspaceTail 工具避免渲染中断", () => 
 });
 
 test("Console 启动时先初始化 Markdown 渲染器再创建大文件内容控制器", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const markdownBinding = source.indexOf("const { renderMarkdown } = markdownController;");
   const assistantRenderer = source.indexOf("function renderAssistantMessageContent(");
   const agentContentController = source.indexOf(
@@ -4988,10 +4907,7 @@ test("Console 使用本地阅读与代码字体、系统中文回退和分级字
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   const codeReaderSource = readFileSync(
     new URL("../scripts/console-code-reader-entry.js", import.meta.url),
     "utf8",
@@ -5070,16 +4986,10 @@ test("Console 系统页使用独立本机探针接口", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const indexSource = readFileSync(
-    new URL("./index.ts", import.meta.url),
+    new URL("./bootstrap/gateway-console-dashboard.ts", import.meta.url),
     "utf8",
   );
   const healthSource = readFileSync(
@@ -5120,15 +5030,54 @@ test("Console 系统页使用独立本机探针接口", () => {
   assert.match(css, /\.system-health-grid/);
 });
 
+test("旧版 Console 内存卡片只使用 Gateway 告警等级", () => {
+  interface HealthElement {
+    className: string;
+    textContent: string;
+    children: HealthElement[];
+    append(...items: HealthElement[]): void;
+  }
+  const createElement = (_tag: string, className = "", textContent = ""): HealthElement => ({
+    className,
+    textContent,
+    children: [],
+    append(...items) {
+      this.children.push(...items);
+    },
+  });
+  const topbarHealthStrip = createElement("div");
+  const serverHealthGrid = createElement("div");
+  const { renderServerHealth } = createHealthController({
+    elements: { topbarHealthStrip, serverHealthGrid, serverHealthRisks: createElement("div") },
+    state: {},
+    el: createElement,
+    clearNode: (element: HealthElement) => { element.children.length = 0; },
+    emptyState: (text: string) => createElement("div", "", text),
+    tag: (text: string, tone: string) => createElement("span", tone, text),
+    formatNumber: (value: number) => String(value ?? 0),
+    formatDateTime: () => "--",
+  });
+  const cases = [
+    { usedPercent: 99, risks: [], tone: "" },
+    { usedPercent: 99, risks: [{ id: "disk-critical", tone: "risk" }], tone: "" },
+    { usedPercent: 90, risks: [{ id: "memory-high", tone: "attention" }], tone: "attention" },
+    { usedPercent: 70, risks: [{ id: "memory-pressure", tone: "attention" }, { id: "memory-critical", tone: "risk" }], tone: "risk" },
+  ];
+  for (const { usedPercent, risks, tone } of cases) {
+    renderServerHealth({ runtime: { platform: "darwin" }, memory: { usedPercent }, risks });
+    const suffix = tone ? ` ${tone}` : "";
+    assert.equal(topbarHealthStrip.children[2]?.className, `topbar-health-item${suffix}`);
+    assert.equal(topbarHealthStrip.children[2]?.children[1]?.textContent, `${usedPercent}%`);
+    assert.equal(serverHealthGrid.children[1]?.className, `item-card server-health-card${suffix}`);
+  }
+});
+
 test("Console 移除质量与活动菜单并停止活动流水请求", () => {
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
@@ -5162,7 +5111,7 @@ test("Console 移除质量与活动菜单并停止活动流水请求", () => {
   assert.match(source, /message\.type === "console-snapshot"/);
   assert.match(source, /window\.setInterval\(\(\) => \{/);
   assert.doesNotMatch(source, /window\.setInterval\(refreshDashboard,\s*30000\)/);
-  assert.match(source, /Promise\.allSettled\(\[\s*requestJson\("\/console-api\/summary\?view=console"\),\s*requestJson\("\/console-api\/server-health"\),\s*requestJson\("\/protocol"\),\s*\]\)/);
+  assert.match(source, /Promise\.allSettled\(\[\s*(?:ctx\.)?requestJson\("\/console-api\/summary\?view=console"\),\s*(?:ctx\.)?requestJson\("\/console-api\/server-health"\),\s*(?:ctx\.)?requestJson\("\/protocol"\),\s*\]\)/);
 });
 
 test("Console 系统页整合连接、安全授权和运行诊断", () => {
@@ -5170,10 +5119,7 @@ test("Console 系统页整合连接、安全授权和运行诊断", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const changesSource = readFileSync(
     new URL("./console-assets/console-session-changes.js", import.meta.url),
     "utf8",
@@ -5182,10 +5128,7 @@ test("Console 系统页整合连接、安全授权和运行诊断", () => {
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(html, /data-view="system"[\s\S]*?data-i18n="系统"[^>]*>系统<\/span>/);
   assert.match(html, /id="view-system"/);
@@ -5323,18 +5266,12 @@ test("Console 会话页提供右侧抽屉文件阅读与下载", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionFilesToggle"/);
   assert.match(html, /id="sessionFilePane"/);
@@ -5384,10 +5321,7 @@ test("Console 会话页提供右侧抽屉文件阅读与下载", () => {
 });
 
 test("Console 文件浮窗退出时清除当前工具，不恢复之前的详情", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const filePaneSource = readFileSync(
     new URL("./console-assets/console-file-pane.js", import.meta.url),
     "utf8",
@@ -5401,14 +5335,8 @@ test("Console 会话输入支持粘贴图片、附件和工作区文件引用", 
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionAttachmentButton"/);
   assert.match(html, /id="sessionAttachmentInput"[^>]*type="file"[^>]*multiple/);
@@ -5539,14 +5467,8 @@ test("Console 初始鉴权期间隐藏登录页避免刷新闪屏", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(html, /<body class="auth-pending login-active">/);
   assert.match(css, /body\.auth-pending #loginView/);
@@ -5580,10 +5502,7 @@ test("Console 登录 Token 只使用浏览器持久存储", () => {
     sessionStorage: createStorage(),
     localStorage: createStorage(),
   });
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.equal(gatewayAState.token, "gateway-a-token");
   assert.equal(gatewayBState.token, "gateway-b-token");
@@ -5608,14 +5527,8 @@ test("Console 登录页使用全屏 Signal 布局和独立验证码预览", () =
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
+  const source = readConsoleCoreJs();
   const captchaRow = html.match(
     /<span class="login-captcha-row">([\s\S]*?)<\/span>\s*<\/label>/,
   )?.[1] ?? "";
@@ -5648,14 +5561,11 @@ test("Console 登录页使用全屏 Signal 布局和独立验证码预览", () =
   assert.match(css, /body\.login-active \.app-shell/);
   assert.match(css, /@media \(max-width:\s*420px\)[\s\S]*\.login-captcha-row/);
   assert.match(source, /updateThemeToggleButton\(elements\.loginThemeToggleButton, selection\)/);
-  assert.match(source, /elements\.loginThemeToggleButton\?\.addEventListener\("click", toggleTheme\)/);
+  assert.match(source, /elements\.loginThemeToggleButton\?\.addEventListener\("click", (?:ctx\.)?toggleTheme\)/);
 });
 
 test("Console 登录动效在离开登录页和页面隐藏时停止", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(source, /function runLoginAnimation\(\)/);
   assert.match(source, /function stopLoginAnimations\(\)/);
@@ -5667,7 +5577,7 @@ test("Console 登录动效在离开登录页和页面隐藏时停止", () => {
   assert.match(source, /if \(!shouldRun\) \{[\s\S]*?stopLoginAnimations\(\)/);
   assert.doesNotMatch(source, /\bgsap\b/i);
   assert.match(source, /document\.addEventListener\("visibilitychange"/);
-  assert.match(source, /window\.addEventListener\("load", syncLoginAnimationVisibility\)/);
+  assert.match(source, /window\.addEventListener\("load", (?:ctx\.)?syncLoginAnimationVisibility\)/);
   assert.match(source, /elements\.loginSubmitButton\.disabled = true/);
   assert.match(source, /elements\.captchaRefreshButton\.disabled = true/);
   assert.doesNotMatch(source, /\.animate\(\s*\[[^\]]*\b(?:width|height|top|left)\s*:/);
@@ -5678,10 +5588,7 @@ test("Console 顶部不再渲染连接关注和 Gateway 名称标签", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.doesNotMatch(html, /id="connectionBadge"/);
   assert.doesNotMatch(html, /id="gatewayName"/);
@@ -5695,14 +5602,8 @@ test("Console 会话输入按状态自动选择继续或插话", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.doesNotMatch(html, /sessionInputModeToggle/);
   assert.doesNotMatch(html, /sessionTurnModeButton/);
@@ -5737,22 +5638,22 @@ test("Console 会话输入按状态自动选择继续或插话", () => {
   assert.match(source, /addCustomQuickPrompt/);
   assert.match(source, /handleQuickPromptInputKeydown/);
   // setStorageValue for quick prompts moved to console-quick-prompts.js
-  assert.match(source, /elements\.sessionQuickPrompts\.addEventListener\("click", handleSessionQuickPromptsClick\)/);
-  assert.match(source, /sessionQuickPromptSave\.addEventListener\("click", addCustomQuickPrompt\)/);
+  assert.match(source, /elements\.sessionQuickPrompts\.addEventListener\("click", (?:ctx\.)?handleSessionQuickPromptsClick\)/);
+  assert.match(source, /sessionQuickPromptSave\.addEventListener\("click", (?:ctx\.)?addCustomQuickPrompt\)/);
   assert.match(source, /function handleSessionPromptKeydown\(event\)/);
   assert.match(source, /event\.key !== "Enter"[\s\S]*?!event\.ctrlKey/);
   assert.match(source, /sessionPromptInput\.value\.trim\(\)/);
   assert.match(source, /sessionInputForm\.requestSubmit\(elements\.sessionSubmitButton\)/);
   const interruptSource = source.match(
-    /async function interruptSelectedSession\(\)[\s\S]*?(?=\nasync function resolveApproval)/,
+    /async function interruptSelectedSession\(\)[\s\S]*?(?=\n\s*async function resolveApproval)/,
   )?.[0] ?? "";
   assert.doesNotMatch(interruptSource, /sessionPromptInput\.value\s*=\s*""/);
   assert.doesNotMatch(interruptSource, /resetSessionPendingContext\(\)/);
   assert.doesNotMatch(interruptSource, /\.draft\s*=\s*""/);
-  assert.match(source, /sessionPromptInput\.addEventListener\("keydown", handleSessionPromptKeydown\)/);
+  assert.match(source, /sessionPromptInput\.addEventListener\("keydown", (?:ctx\.)?handleSessionPromptKeydown\)/);
   assert.match(source, /function resizeSessionPromptInput\(\)/);
   assert.match(source, /lineHeight \* 5/);
-  assert.match(source, /sessionPromptInput\.addEventListener\("input", handleSessionPromptInput\)/);
+  assert.match(source, /sessionPromptInput\.addEventListener\("input", (?:ctx\.)?handleSessionPromptInput\)/);
   assert.match(css, /\.session-quick-prompts\s*\{[\s\S]*flex-wrap:\s*wrap/);
   assert.match(css, /\.session-quick-add-button\s*\{/);
   assert.match(css, /\.session-quick-prompt-form\s*\{/);
@@ -5771,18 +5672,12 @@ test("Console 会话输入栏支持当前会话模型与推理强度切换", () 
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   const selectSource = readFileSync(
     new URL("./console-assets/console-select.js", import.meta.url),
     "utf8",
@@ -5962,10 +5857,7 @@ test("Console 整合后仅保留一个草稿入口并同时加载紧凑布局和
 });
 
 test("Console 模型配置回包先更新当前标签再投影会话", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const upsert = source
     .split("function upsertConsoleSession(nextSession) {")[1]
     ?.split("async function setConsoleSessionPinned")[0] ?? "";
@@ -5987,10 +5879,7 @@ test("Console 模型选择弹层沿用 App 的滑轨与胶囊列表样式", () =
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   // 按完整选择器取规则体，避免匹配到带后缀的同名选择器。
   const rule = (selector: string) => {
     const head = `\n${selector} {\n`;
@@ -6031,18 +5920,12 @@ test("Console 隐藏会话使用折叠区并支持恢复和永久删除", () => 
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionActionMenu"/);
   assert.match(html, /id="sessionActionDialog"/);
@@ -6075,10 +5958,7 @@ test("Console 会话菜单支持置顶和重命名", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(source, /session\.pinnedAt[\s\S]*?id: "unpin"[\s\S]*?id: "pin"/);
   assert.match(source, /id: "rename", label: "重命名"/);
@@ -6097,18 +5977,12 @@ test("Console 会话菜单支持置顶和重命名", () => {
 });
 
 test("Console 紧凑视口默认收起会话列表，普通标签仍显示详情浮窗", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(stateSource, /sessionSidePanel:\s*null/);
   assert.match(stateSource, /sessionListCompactOpen:\s*false/);
@@ -6180,14 +6054,8 @@ test("Console 会话工作台保持紧凑布局", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.doesNotMatch(html, /id="sessionDetail(?:Title|Meta)"/);
   assert.match(html, /id="sessionTabs"[^>]*role="tablist"/);
@@ -6221,10 +6089,7 @@ test("Console 会话用具名工具组替代重复标题，窄屏入口明确关
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   assert.match(html, /id="sessionToolDock"[^>]*role="group"[^>]*aria-label="会话工具"/);
   assert.match(html, /id="sessionToolDockToggle"[^>]*aria-expanded="false"[^>]*aria-controls="sessionToolActions"/);
   assert.match(html, /id="sessionDrawer"[^>]*role="dialog"/);
@@ -6237,10 +6102,7 @@ test("Console 用量总览使用年度活跃日历和 Provider 构成", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const calendarSource = readFileSync(
     new URL("./console-assets/console-usage-calendar.js", import.meta.url),
     "utf8",
@@ -6249,10 +6111,7 @@ test("Console 用量总览使用年度活跃日历和 Provider 构成", () => {
     new URL("./console-assets/console-dashboard-overview.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(
     html,
@@ -6331,20 +6190,14 @@ test("Console 用量总览使用年度活跃日历和 Provider 构成", () => {
 });
 
 test("Console 事件详情 hidden 状态不会被网格样式覆盖", () => {
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(css, /\.session-event-details\s*\{[\s\S]*display:\s*grid/);
   assert.match(css, /\.session-event-details\[hidden\]\s*\{[\s\S]*display:\s*none\s*!important/);
 });
 
 test("Console 会话工作台桌面高度跟随父容器并避免页面级滚动", () => {
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   const body = css.match(/body\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
   const appShell = css.match(/\.app-shell\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
@@ -6386,14 +6239,8 @@ test("Console Shell 使用顶部响应式六菜单和单列画布", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
+  const source = readConsoleCoreJs();
 
   const topbar = html.match(/<header class="topbar">[\s\S]*?<\/header>/)?.[0] ?? "";
   const themeToggle = topbar.match(/<button id="themeToggleButton"[\s\S]*?<\/button>/)?.[0] ?? "";
@@ -6418,11 +6265,13 @@ test("Console Shell 使用顶部响应式六菜单和单列画布", () => {
   assert.doesNotMatch(html, /data-view="activity"/);
   assert.doesNotMatch(html, /id="view-activity"/);
   const views = [...topbar.matchAll(/data-view="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(views, ["sessions", "providers", "automation", "memory", "system"]);
+  assert.deepEqual(views, ["sessions", "providers", "automation", "taskbots", "botgroups", "memory", "system"]);
   const navigationLabels = new Map([
     ["sessions", "会话"],
     ["providers", "模型与扩展"],
     ["automation", "自动化"],
+    ["taskbots", "智能体"],
+    ["botgroups", "BOT群"],
     ["memory", "记忆"],
     ["system", "系统"],
   ]);
@@ -6527,10 +6376,7 @@ test("Console Shell 使用顶部响应式六菜单和单列画布", () => {
 });
 
 test("Console 实时事件保留历史回看位置和展开状态", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
@@ -6557,32 +6403,32 @@ test("Console 实时事件保留历史回看位置和展开状态", () => {
   assert.match(source, /state\.sessionRealtimeListDirty = false/);
   assert.match(source, /state\.sessionRealtimeMessagesDirty = false/);
   assert.match(source, /state\.expandedSessionEventIds\.clear\(\)/);
-  const renderMessages = source.match(/function renderSessionMessages\([\s\S]*?\r?\n\}\r?\n\r?\nfunction isSessionMessagesNearBottom/)?.[0] ?? "";
+  const renderMessages = source.match(/function renderSessionMessages\([\s\S]*?(?=\r?\n\s*function sessionMessageLoadingSkeleton|\r?\n\s*function isSessionMessagesNearBottom)/)?.[0] ?? "";
   assert.doesNotMatch(renderMessages, /clearNode\(elements\.sessionMessages\)/);
   assert.match(renderMessages, /reconcileSessionMessageViews\(filteredViews\)/);
   const shellBlock = source.match(
-    /function renderSessionShell\(\) \{[\s\S]*?(?=\nfunction renderSessionDetailShell)/,
+    /function renderSessionShell\(\) \{[\s\S]*?(?=\n\s*function renderSessionDetailShell)/,
   )?.[0] ?? "";
   const realtimeBlock = source.match(
-    /function renderSessionRealtimeUpdate\(viewport, options = \{\}\) \{[\s\S]*?(?=\nfunction scheduleSessionRealtimeRender)/,
+    /function renderSessionRealtimeUpdate\(viewport, options = \{\}\) \{[\s\S]*?(?=\n\s*function scheduleSessionRealtimeRender)/,
   )?.[0] ?? "";
   const scheduleBlock = source.match(
-    /function scheduleSessionRealtimeRender\(sessionId, options = \{\}\) \{[\s\S]*?(?=\nfunction closeSessionSocket)/,
+    /function scheduleSessionRealtimeRender\(sessionId, options = \{\}\) \{[\s\S]*?(?=\n\s*function closeSessionSocket)/,
   )?.[0] ?? "";
   const socketMessageBlock = source.match(
-    /function applySessionSocketMessage\(tab, message\) \{[\s\S]*?(?=\nfunction openSessionSocket)/,
+    /function applySessionSocketMessage\(tab, message\) \{[\s\S]*?(?=\n\s*function openSessionSocket)/,
   )?.[0] ?? "";
 
   assert.match(source, /function renderSessionDetailShell\(\)/);
-  assert.match(shellBlock, /renderSessionList\(\);\s*renderSessionDetailShell\(\);/);
+  assert.match(shellBlock, /(?:ctx\.)?renderSessionList\(\);\s*renderSessionDetailShell\(\);/);
   assert.doesNotMatch(realtimeBlock, /renderSessionShell\(\)/);
   assert.match(
     realtimeBlock,
-    /if \(options\.refreshList\) \{\s*renderSessionList\(\);\s*\}/,
+    /if \(options\.refreshList\) \{\s*(?:ctx\.)?renderSessionList\(\);\s*\}/,
   );
   assert.match(
     realtimeBlock,
-    /if \(options\.refreshMessages\) \{\s*renderSessionMessages\(viewport\);\s*\}/,
+    /if \(options\.refreshMessages\) \{\s*(?:ctx\.)?renderSessionMessages\(viewport\);\s*\}/,
   );
   assert.match(
     scheduleBlock,
@@ -6607,10 +6453,7 @@ test("Console 全局视觉使用扁平化页面层级", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.match(
     html,
@@ -6636,10 +6479,7 @@ test("Console 移除工作区入口并提供记忆管理菜单", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const scheduleSource = readFileSync(
     new URL("./console-assets/console-schedules.js", import.meta.url),
     "utf8",
@@ -6655,6 +6495,8 @@ test("Console 移除工作区入口并提供记忆管理菜单", () => {
     "sessions",
     "providers",
     "automation",
+    "taskbots",
+    "botgroups",
     "memory",
     "system",
   ]);
@@ -6674,7 +6516,7 @@ test("Console 移除工作区入口并提供记忆管理菜单", () => {
   assert.match(source, /connection:\s*"system"/);
   assert.match(source, /systems:\s*"system"/);
   assert.match(source, /approvals:\s*"system"/);
-  assert.match(source, /state\.view === "system" \? systemPageTabs\.current\(\) : "";\s*if \(name === "connection"\) \{\s*void loadConnection\(\)/);
+  assert.match(source, /state\.view === "system" \? (?:ctx\.)?systemPageTabs\.current\(\) : "";\s*if \(name === "connection"\) \{\s*void (?:ctx\.)?loadConnection\(\)/);
   assert.match(source, /expectedView:\s*"automation"[\s\S]*notificationChannelFeatureLoader/);
   assert.match(source, /notificationChannelFeatureLoader\.peek\(\)\?\.deactivate\?\.\(\)/);
   assert.match(source, /scope === "notifications"[\s\S]*gatewayChannelList/);
@@ -6685,10 +6527,7 @@ test("Console 移除工作区入口并提供记忆管理菜单", () => {
 });
 
 test("Console Provider 与系统页面使用紧凑布局", () => {
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   const connectionPanelGroup = css.match(
     /\.connection-qr-panel,[\s\S]*?\.connection-status-panel\s*\{([\s\S]*?)\n\}/,
@@ -6721,14 +6560,8 @@ test("Console 工作区页复用摘要数据并限制首屏渲染", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(
     html,
@@ -6749,14 +6582,8 @@ test("Console 工作区页复用摘要数据并限制首屏渲染", () => {
 });
 
 test("Console 会话过程色标独立于筛选类别，保留无分割线布局", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(source, /const category = sessionMessageCategory\(view\)/);
   assert.match(source, /const tone = sessionEventTone\(view, category\)/);
@@ -6774,10 +6601,7 @@ test("Console 会话过程色标独立于筛选类别，保留无分割线布局
 });
 
 test("Console 首屏动画只处理当前页面并限制元素数量", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(source, /const activeSection = elements\.viewSections\.find/);
   assert.match(source, /activeSection\?\.querySelectorAll\("\[data-animate='card'\]"\)/);
@@ -6791,14 +6615,8 @@ test("Console API 配置页复用 App 配置动作并隐藏密钥值", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const providerDialogSource = readFileSync(
     new URL("./console-assets/console-provider-add-dialog.js", import.meta.url),
     "utf8",
@@ -6875,14 +6693,8 @@ test("Console 统一确认弹窗覆盖所有业务确认入口", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
-  const shellSource = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
+  const shellSource = readConsoleCoreJs();
   const featureSources = [
     "console-extensions.js",
     "console-notification-channels.js",
@@ -6902,7 +6714,7 @@ test("Console 统一确认弹窗覆盖所有业务确认入口", () => {
   assert.match(css, /\.console-confirm-dialog-card\s*\{/);
   assert.match(css, /\.console-confirm-dialog-actions\s*\{/);
   assert.match(shellSource, /createConsoleConfirmDialogController/);
-  assert.match(shellSource, /confirmAction:\s*\(\.\.\.args\)\s*=>\s*confirmDialogController\.confirmAction\(\.\.\.args\)/);
+  assert.match(shellSource, /confirmAction:\s*\(\.\.\.args\)\s*=>\s*(?:ctx\.)?confirmDialogController\.confirmAction\(\.\.\.args\)/);
   assert.match(featureSources[0], /confirmAction = async \(\) => false/);
   assert.match(featureSources[0], /title: t\("卸载插件"\)/);
   for (const source of [shellSource, ...featureSources]) {
@@ -6921,18 +6733,15 @@ test("系统授权仅将已授权清单排成双列", () => {
 });
 
 test("Console 工作区、Provider 和系统授权使用独立渲染", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const providerSource = readFileSync(
     new URL("./console-assets/console-api-provider.js", import.meta.url),
     "utf8",
   );
 
-  assert.doesNotMatch(source, /modelList:\s*document\.getElementById\("modelList"\)/);
-  assert.match(source, /approvalPendingList:\s*document\.getElementById\("approvalPendingList"\)/);
-  assert.match(source, /approvalRulesList:\s*document\.getElementById\("approvalRulesList"\)/);
+  assert.doesNotMatch(source, /modelList:\s*(?:document|doc)\.getElementById\("modelList"\)/);
+  assert.match(source, /approvalPendingList:\s*(?:document|doc)\.getElementById\("approvalPendingList"\)/);
+  assert.match(source, /approvalRulesList:\s*(?:document|doc)\.getElementById\("approvalRulesList"\)/);
   assert.doesNotMatch(source, /function approvalWorkspaceGroups/);
   assert.match(source, /function approvalTypeLabel\(requestMethod\)/);
   assert.match(source, /elements\.approvalPendingCount\.textContent/);
@@ -6949,10 +6758,7 @@ test("Console 工作区、Provider 和系统授权使用独立渲染", () => {
 });
 
 test("Console favicon 跟随主题切换深浅图标", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(source, /function updateConsoleFavicon\(resolvedMode\)/);
   assert.match(source, /favicon\$\{suffix\}\.ico/);
@@ -6982,10 +6788,7 @@ test("Console 会话列表标题优先使用最新和自定义会话信息", () 
 });
 
 test("Console Shell 支持系统、浅色、深色主题模式", () => {
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   assert.equal(nextThemeMode("system"), "light");
   assert.equal(nextThemeMode("light"), "dark");
@@ -7050,18 +6853,18 @@ test("Console 主题三模式图标在顶栏与登录页同步切换", () => {
 
 test("Console 系统页退出入口位于设置导航底部并保持登录态控制", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const topbar = html.split('<header class="topbar">')[1]?.split("</header>")[0] ?? "";
   const system = html.split('id="view-system"')[1]?.split('id="view-providers"')[0] ?? "";
   assert.doesNotMatch(topbar, /id="logoutButton"/);
   assert.match(system, /id="systemSecurityTab"[\s\S]*class="system-session-actions"[\s\S]*id="logoutButton"[\s\S]*<\/aside>/);
   assert.match(source, /elements\.logoutButton\.classList\.remove\("hidden"\)/);
   assert.match(source, /elements\.logoutButton\.classList\.add\("hidden"\)/);
-  assert.match(source, /elements\.logoutButton\.addEventListener\("click", \(\) => showLogin\(\)\)/);
+  assert.match(source, /elements\.logoutButton\.addEventListener\("click", \(\) => (?:ctx\.)?showLogin\(\)\)/);
 });
 
 test("Console 系统页退出按钮尺寸适合点按", () => {
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const button = css.match(/\.system-logout-button\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(button, /min-width:\s*120px;/);
   assert.match(button, /min-height:\s*44px;/);
@@ -7069,8 +6872,8 @@ test("Console 系统页退出按钮尺寸适合点按", () => {
 
 test("Console 会话恢复保留结构并使用轻量骨架", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const sectionLayout = css.match(/\.session-workbench-section\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
   const workbenchLayout = css.match(/\.session-workbench\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
   const showDashboard = source.split("function showDashboard() {")[1]?.split("function showLogin")[0] ?? "";
@@ -7084,13 +6887,17 @@ test("Console 会话恢复保留结构并使用轻量骨架", () => {
   assert.match(html, /id="sessionWorkbench" class="session-workbench is-restoring-session"/);
   assert.match(html, /id="sessionRestoreLoading" class="session-restore-loading" role="status" aria-live="polite" aria-hidden="false"/);
   assert.match(html, /class="sr-only" data-i18n="正在加载会话">正在加载会话<\/span>/);
-  assert.equal((html.match(/class="session-restore-pixel"/g) || []).length, 4);
+  const sessionRestoreMarkup = html.slice(
+    html.indexOf('id="sessionRestoreLoading"'),
+    html.indexOf('id="sessionRestoreLoading"') + 1600,
+  );
+  assert.equal((sessionRestoreMarkup.match(/class="session-restore-pixel"/g) || []).length, 4);
   assert.ok((html.match(/class="session-restore-line/g) || []).length >= 7);
-  assert.match(showDashboard, /renderSessionInitialRestoreState\(\);[\s\S]*?elements\.dashboardView\.classList\.remove\("hidden"\)/);
-  assert.match(settle, /await nextAnimationFrame\(\);[\s\S]*?scrollSessionMessagesToBottom\(\);[\s\S]*?await nextAnimationFrame\(\);[\s\S]*?state\.sessionInitialRestorePending = false;/);
-  assert.match(render, /renderSessionInitialRestoreState\(\);\s*\}/);
-  assert.match(load, /finally \{[\s\S]*?tab\.loading = false;[\s\S]*?await settleSessionInitialRestore\(sessionId, tab\)/);
-  assert.match(source, /sessionRestoreLoading:\s*document\.getElementById\("sessionRestoreLoading"\)/);
+  assert.match(showDashboard, /(?:ctx\.)?renderSessionInitialRestoreState\(\);[\s\S]*?elements\.dashboardView\.classList\.remove\("hidden"\)/);
+  assert.match(settle, /await nextAnimationFrame\(\);[\s\S]*?(?:ctx\.)?scrollSessionMessagesToBottom\(\);[\s\S]*?await nextAnimationFrame\(\);[\s\S]*?state\.sessionInitialRestorePending = false;/);
+  assert.match(render, /(?:ctx\.)?renderSessionInitialRestoreState\(\);\s*\}/);
+  assert.match(load, /finally \{[\s\S]*?tab\.loading = false;[\s\S]*?await (?:ctx\.)?settleSessionInitialRestore\(sessionId, tab\)/);
+  assert.match(source, /sessionRestoreLoading:\s*(?:document|doc)\.getElementById\("sessionRestoreLoading"\)/);
   assert.match(source, /elements\.sessionRestoreLoading\?\.classList\.toggle\("hidden", !pending\)/);
   assert.match(source, /elements\.sessionRestoreLoading\?\.setAttribute\("aria-hidden", pending \? "false" : "true"\)/);
   assert.match(sectionLayout, /grid-template-rows:\s*minmax\(0,\s*1fr\)/);
@@ -7111,23 +6918,20 @@ test("Console 会话恢复保留结构并使用轻量骨架", () => {
 
 test("Console 安全与授权默认隐藏但导航保留待处理数量", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const css = readFileSync(new URL("./console-assets/console-admin-pages.css", import.meta.url), "utf8");
   const section = html.split('id="gatewaySecuritySection"')[1]?.split('id="view-providers"')[0] ?? "";
   assert.match(section, /^ class="console-workbench-panel gateway-section-block gateway-security-section"[^>]*>/);
   assert.match(section, /^[^>]*data-tool-panel="security"[^>]*hidden>/);
   assert.match(html, /id="systemSecurityTab"[^>]*>[\s\S]*?id="approvalSecurityPendingCount"[\s\S]*?<\/button>/);
   assert.match(section, /id="approvalStats"[\s\S]*id="approvalPendingList"[\s\S]*id="approvalRulesList"/);
-  assert.match(source, /approvalSecurityPendingCount:\s*document\.getElementById\("approvalSecurityPendingCount"\)/);
+  assert.match(source, /approvalSecurityPendingCount:\s*(?:document|doc)\.getElementById\("approvalSecurityPendingCount"\)/);
   assert.match(source, /elements\.approvalSecurityPendingCount\.textContent = formatNumber\(pending\.length\)/);
   assert.match(css, /\.gateway-security-section > \.system-approval-section\s*\{\s*display:\s*grid;/);
 });
 
 test("Console 深色对齐手机App且手动与系统色板一致", () => {
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
 
   const tokens = (mode: string) => Object.fromEntries([...(
     css.match(new RegExp(`:root\\[data-theme-mode="${mode}"\\]\\s*\\{([^}]+)\\}`))?.[1] ?? ""
@@ -7257,10 +7061,7 @@ test("Console token 用量使用 K、M、B 数量级显示", () => {
   assert.equal(formatTokenCount(79_798_926), "79.8M");
   assert.equal(formatTokenCount(1_250_000_000), "1.25B");
 
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const cockpitSource = readFileSync(
     new URL("./console-assets/console-session-cockpit.js", import.meta.url),
     "utf8",
@@ -7276,14 +7077,8 @@ test("Console 顶部 Gateway 版本提供两阶段精确更新", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(
     html,
@@ -7294,7 +7089,7 @@ test("Console 顶部 Gateway 版本提供两阶段精确更新", () => {
     /id="view-system"[^>]*>[\s\S]*?class="console-workbench system-workbench"[\s\S]*?id="systemGatewayVersion"/,
   );
   const renderFunction = source.match(
-    /function renderGatewayVersion\(gateway\) \{[\s\S]*?\n\}/,
+    /function renderGatewayVersion\(gateway\) \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
   assert.match(renderFunction, /gateway\?\.gatewayUpdate/);
   assert.match(renderFunction, /gatewayUpdatePresentation/);
@@ -7415,10 +7210,7 @@ test("Console 计划解析限制步骤数量和单步文本长度", () => {
 
 test("Console 当前会话状态按初始快照和实时单事件维护计划", () => {
   const consoleState = createConsoleState({});
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.equal(consoleState.sessionPlanSnapshot, null);
   assert.equal(consoleState.sessionPlanCollapsed, true);
@@ -7444,14 +7236,8 @@ test("Console 会话详情提供不遮挡消息的可折叠计划面板", () => 
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   const detail = html.match(/<div id="sessionDetail"[\s\S]*?<form id="sessionInputForm"/)?.[0] ?? "";
   assert.match(
@@ -7472,7 +7258,7 @@ test("Console 会话详情提供不遮挡消息的可折叠计划面板", () => 
   assert.match(source, /renderSessionPlanPanel\(\);/);
   assert.match(source, /elements\.sessionPlanToggle\.addEventListener\("click"/);
   const renderFunction = source.match(
-    /function renderSessionPlanPanel\(\) \{[\s\S]*?\n\}/,
+    /function renderSessionPlanPanel\(\) \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
   assert.doesNotMatch(renderFunction, /fetch\(|requestJson\(|setInterval\(|setTimeout\(/);
 
@@ -7587,10 +7373,7 @@ test("Console 首次恢复只遮蔽恢复未结束的活跃保存标签", () => 
 });
 
 test("Console 关闭最后一个 Tab 后彻底关闭会话详情栏", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const cockpitSource = readFileSync(
     new URL("./console-assets/console-session-cockpit.js", import.meta.url),
     "utf8",
@@ -7605,19 +7388,19 @@ test("Console 关闭最后一个 Tab 后彻底关闭会话详情栏", () => {
     /const open = Boolean\(session && \(git \|\| Object\.hasOwn\(sessionFactTitles, panel\)\)/,
   );
   assert.match(source, /elements\.sessionDrawerToggle\.disabled = !session/);
-  assert.match(source, /function openSessionSidePanel\(panel\)[\s\S]*?if \(!selectedSession\(\)[^\n]*return;/);
+  assert.match(source, /function openSessionSidePanel\(panel\)[\s\S]*?if \(!(?:ctx\.)?selectedSession\(\)[^\n]*return;/);
   assert.match(source, /elements\.sessionGitToggle\.disabled = !session\?\.workspacePath/);
   assert.match(cockpitSource, /if \(!session \|\| \(panel !== "usage" && panel !== "details"\)\)/);
 });
 
 test("Console 会话工作台不限制 Tab 数量并按需恢复详情", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const tabStripSource = readFileSync(
     new URL("./console-assets/console-session-tab-strip.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const renderBlock = source.slice(
     source.indexOf("function renderSessionTabViews("),
     source.indexOf("function resetSessionPlanState("),
@@ -7643,10 +7426,10 @@ test("Console 会话工作台不限制 Tab 数量并按需恢复详情", () => {
 
 test("Console 会话历史支持顶部游标分页和稳定滚动锚点", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
-  const indexSource = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  const timelineRequest = /async function requestAgentTimelinePage\(sessionId, cursor = ""\) \{[\s\S]*?\n\}/
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
+  const indexSource = readFileSync(new URL("./routes/session-inspection-routes.ts", import.meta.url), "utf8");
+  const timelineRequest = /async function requestAgentTimelinePage\(sessionId, cursor = ""\) \{[\s\S]*?\n  \}/
     .exec(source)?.[0] || "";
 
   assert.match(html, /id="sessionHistoryControl"/);
@@ -7701,8 +7484,8 @@ test("Console 会话历史支持顶部游标分页和稳定滚动锚点", () => 
 });
 
 test("Console 消息使用复制和修改图标并支持回填当前草稿", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(source, /function createSessionMessageActionIcon\(kind\)/);
   assert.match(source, /function renderSessionMessageActions\(view, options = \{\}\)/);
@@ -7718,15 +7501,16 @@ test("Console 消息使用复制和修改图标并支持回填当前草稿", () 
 });
 
 test("Console 回答不占用 Provider 头像和名称行，时间留在消息下方", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const assistant = source.slice(
     source.indexOf("function renderSessionStageAssistant("),
     source.indexOf("function renderSessionStageEvents("),
   );
 
   assert.doesNotMatch(assistant, /providerIconElement|resolveProviderKey|providerDisplayName|modelLabel|session-assistant-header/);
-  assert.match(assistant, /meta\.append\(el\("span", "",[\s\S]*?messageTimestamp\(view\)/);
+  assert.match(assistant, /appendSessionMessageMetaLabel\(meta, view\)/);
+  assert.match(source, /function appendSessionMessageMetaLabel\(meta, view\)[\s\S]*?messageTimestamp\(view\)/);
   assert.match(assistant, /renderSessionMessageActions\(view, options\)/);
   assert.match(assistant, /view\.turnFileCount/);
   assert.doesNotMatch(css, /\.session-assistant-header\s*\{/);
@@ -7734,10 +7518,13 @@ test("Console 回答不占用 Provider 头像和名称行，时间留在消息�
 
 test("Console 在会话流水展示逐轮影响文件且不改动审阅侧栏", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const indexSource = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const indexSource = [
+    readFileSync(new URL("./routes/session-content-routes.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("./routes/session-inspection-routes.ts", import.meta.url), "utf8"),
+  ].join("\n");
   const tabsSource = readFileSync(new URL("./console-assets/console-session-tabs.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const diffCss = readFileSync(new URL("./console-assets/console-session-diff.css", import.meta.url), "utf8");
   const turnFiles = css.match(/\.session-turn-files\s*\{[^}]*\}/)?.[0] ?? "";
   const messageList = css.match(
@@ -7745,7 +7532,7 @@ test("Console 在会话流水展示逐轮影响文件且不改动审阅侧栏", 
   )?.[0] ?? "";
 
   assert.match(source, /renderSessionTurnFiles/);
-  assert.match(source, /turnFileChanges:\s*activeSessionTab\(\)\?\.turnFileChanges \|\| \{\}/);
+  assert.match(source, /turnFileChanges:\s*(?:ctx\.)?activeSessionTab\(\)\?\.turnFileChanges \|\| \{\}/);
   assert.match(source, /workbench\.events\?\.turnFileCounts/);
   assert.match(source, /workbench\.events\?\.turnFileChanges/);
   assert.match(source, /legacyPayload\?\.turnFileCounts/);
@@ -7768,17 +7555,17 @@ test("Console 在会话流水展示逐轮影响文件且不改动审阅侧栏", 
 });
 
 test("Console Overview 文件元数据刷新保留可视消息锚点并复用相同清单", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const positionSource = readFileSync(new URL("./console-assets/console-session-message-position.js", import.meta.url), "utf8");
   const turnFilesSource = readFileSync(
     new URL("./console-assets/console-session-turn-files.js", import.meta.url),
     "utf8",
   );
   const refreshCockpitBlock = source.match(
-    /async function refreshSessionCockpit\(tab\) \{[\s\S]*?(?=\nfunction scheduleSessionCockpitRefresh)/,
+    /async function refreshSessionCockpit\(tab\) \{[\s\S]*?(?=\n\s*function scheduleSessionCockpitRefresh)/,
   )?.[0] ?? "";
   const syncTurnFilesBlock = source.match(
-    /function syncSessionStageTurnFiles\(stage, view\) \{[\s\S]*?(?=\nfunction renderSessionStageAssistant)/,
+    /function syncSessionStageTurnFiles\(stage, view\) \{[\s\S]*?(?=\n\s*function renderSessionStageAssistant|\n\s*Object\.assign)/,
   )?.[0] ?? "";
 
   assert.match(positionSource, /captureVisibleMessageAnchor/);
@@ -7797,8 +7584,8 @@ test("Console Overview 文件元数据刷新保留可视消息锚点并复用相
 });
 
 test("Console 项目图标、悬停阴影与阅读列只作用于会话区域", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const workspaceHead = css.match(/\.session-workspace-head\s*\{[^}]*\}/)?.[0] ?? "";
   const sessionRow = css.match(/\.session-list-row\s*\{[^}]*\}/)?.[0] ?? "";
   const messageList = css.match(/\.session-message-list,\s*\.session-history-control\s*\{[^}]*\}/)?.[0] ?? "";
@@ -7835,22 +7622,22 @@ test("Console 管理页不重复菜单标题，保留操作和统计", () => {
 });
 
 test("Console 项目快捷新建与目录折叠独立并兼顾键盘和窄屏", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const group = source.slice(source.indexOf("function renderWorkspaceSessionGroup("), source.indexOf("function createSessionListIcon("));
   assert.match(group, /head\.addEventListener\("click", \(\) => toggleWorkspaceGroup\(group\)\)/);
   assert.match(group, /group\.workspacePath[\s\S]*?openSessionCreatePanel\(group\.workspacePath\)/);
   assert.match(group, /header\.append\(head\)[\s\S]*?header\.append\(createButton\)[\s\S]*?section\.append\(header\)/);
   assert.match(source, /function openSessionCreatePanel\(workspacePath = ""\)/);
   assert.match(source, /state\.sessionCreateType = "development"/);
-  assert.match(source, /elements\.sessionCreateToggle\.addEventListener\("click", \(\) => openSessionCreatePanel\(\)\)/);
+  assert.match(source, /elements\.sessionCreateToggle\.addEventListener\("click", \(\) => (?:ctx\.)?openSessionCreatePanel\(\)\)/);
   assert.match(css, /\.session-workspace-header:hover \.session-workspace-create/);
   assert.match(css, /\.session-workspace-header:focus-within \.session-workspace-create/);
   assert.match(css, /@media \(any-pointer: coarse\), \(max-width: 720px\)[\s\S]*?\.session-workspace-create/);
 });
 
 test("Console 项目数量默认靠右并在新建入口出现时原位切换", () => {
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
   const head = css.match(/\.session-workspace-head\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(head, /padding:\s*8px 10px 8px 12px/);
@@ -7889,10 +7676,10 @@ test("Console 会话中栏层级正确", () => {
 
 test("Console 消息筛选与搜索收纳到悬浮工具组", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(new URL("./console-assets/console-state.js", import.meta.url), "utf8");
   const tabsSource = readFileSync(new URL("./console-assets/console-session-tabs.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const detailPane = html.slice(
     html.indexOf('<section class="session-detail-pane"'),
     html.indexOf('<div id="sessionFilePane"'),
@@ -7942,7 +7729,7 @@ test("Console 消息筛选与搜索收纳到悬浮工具组", () => {
 
 test("Console 上下文操作收纳到输入框加号菜单", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const detailPane = html.slice(
     html.indexOf('<section class="session-detail-pane"'),
     html.indexOf('<div id="sessionFilePane"'),
@@ -7970,7 +7757,7 @@ test("Console 上下文操作收纳到输入框加号菜单", () => {
 
 test("Console 会话输入工具栏使用单一运行配置按钮且加号菜单使用不透明背景", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
 
   assert.match(html, /class="session-runtime-config-wrap"/);
   assert.match(html, /class="session-runtime-config-button"/);
@@ -7992,9 +7779,9 @@ test("Console 会话输入工具栏使用单一运行配置按钮且加号菜单
 
 test("Console 会话列表默认安静并按需展开搜索", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(new URL("./console-assets/console-state.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
   const globalScope = {
     sessionStorage: { getItem: () => null, setItem: () => {} },
     localStorage: { getItem: () => null, setItem: () => {} },
@@ -8019,8 +7806,8 @@ test("Console 会话列表默认安静并按需展开搜索", () => {
 
 test("Console 会话顶部只保留侧栏新建和导入两个操作入口", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
+  const source = readConsoleCoreJs();
   const importSource = readFileSync(new URL("./console-assets/console-import-panel.js", import.meta.url), "utf8");
   const toolbar = html.slice(
     html.indexOf('id="sessionListToolbar"'),
@@ -8040,7 +7827,7 @@ test("Console 会话顶部只保留侧栏新建和导入两个操作入口", () 
 
 test("Console 会话工具栏更新时同步刷新入口及改动过的子模块缓存键", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const positionSource = readFileSync(new URL("./console-assets/console-session-message-position.js", import.meta.url), "utf8");
   const markdown = readFileSync(new URL("./console-assets/console-markdown.js", import.meta.url), "utf8");
   const state = readFileSync(new URL("./console-assets/console-state.js", import.meta.url), "utf8");
@@ -8082,8 +7869,8 @@ test("Console 会话工具栏更新时同步刷新入口及改动过的子模块
 });
 
 test("Console 会话条目使用像素状态并隐藏低频菜单", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(source, /renderSessionPixelStatus\(\s*document,\s*session\.status,\s*session\.id,\s*"session-list-pixel-status"/);
   assert.doesNotMatch(source, /function sessionListStateTone\(session\)|session-list-state-dot/);
@@ -8105,9 +7892,9 @@ test("Console 会话条目使用像素状态并隐藏低频菜单", () => {
 });
 
 test("Console 三点菜单在会话列表实时重绘后保持锚定", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const renderListSource = source.match(
-    /function renderSessionList\(\) \{[\s\S]*?(?=\nfunction createSessionListIcon)/,
+    /function renderSessionList\(\) \{[\s\S]*?(?=\n\s*function createSessionListIcon)/,
   )?.[0] ?? "";
 
   assert.doesNotMatch(renderListSource, /function renderSessionList\(\) \{\s*closeSessionActionMenu\(\)/);
@@ -8120,8 +7907,8 @@ test("Console 三点菜单在会话列表实时重绘后保持锚定", () => {
 
 test("Console 会话列表支持持久化折叠并保留恢复入口", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const globalScope = {
     sessionStorage: { getItem: () => null, setItem: () => {} },
     localStorage: {
@@ -8332,16 +8119,13 @@ test("Console 增量同步只在非会话页按 5 秒边界刷新 Summary", () =
 });
 
 test("Console 增量同步主链路不执行全页面重绘", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const stateSource = readFileSync(
     new URL("./console-assets/console-state.js", import.meta.url),
     "utf8",
   );
   const updateBlock = source.match(
-    /function applyConsoleSessionUpdates\(payload\) \{[\s\S]*?\n\}/,
+    /function applyConsoleSessionUpdates\(payload\) \{[\s\S]*?\n  \}/,
   )?.[0] ?? "";
 
   assert.match(source, /message\.type === "console-sessions-update"/);
@@ -8357,16 +8141,10 @@ test("Console 增量同步主链路不执行全页面重绘", () => {
 });
 
 test("Console 会话列表使用分页初始化、服务端搜索和有界对账", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
   const loadSessionsBlock = source.match(
-    /async function loadSessions\(options = \{\}\) \{[\s\S]*?(?=\nasync function selectSession)/,
+    /async function loadSessions\(options = \{\}\) \{[\s\S]*?(?=\n\s*async function selectSession)/,
   )?.[0] ?? "";
 
   assert.match(source, /sessionListMode:\s*"paginated"/);
@@ -8517,7 +8295,7 @@ test("Console 提示音默认关闭且按稳定事件键去重", async () => {
 
 test("Console 提示音开关位于顶栏并保持可访问状态", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
 
   assert.match(html, /id="soundToggleButton"[^>]*aria-pressed="false"/);
   assert.match(source, /createConsoleSoundController\(globalThis\)/);
@@ -8575,8 +8353,8 @@ test("Console CodeMirror 提供 unified 和 split Diff 只读阅读器", () => {
 
 test("Console 会话状态使用共享像素图标", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
+  const css = readConsoleBaseCss();
 
   assert.match(source, /console-session-status\.js\?v=console-information-architecture-20260921/);
   assert.match(source, /statusIcon: \(status, seed\) => renderSessionPixelStatus\(document, status, seed\)/);
@@ -8601,10 +8379,7 @@ test("Console 会话状态使用共享像素图标", () => {
 });
 
 test("Console 会话列表只使用分页协议且禁止旧 Gateway 回退回流", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const paginationSource = readFileSync(
     new URL("./console-assets/console-session-pagination.js", import.meta.url),
     "utf8",
@@ -8626,10 +8401,7 @@ test("Console 会话列表只使用分页协议且禁止旧 Gateway 回退回流
 });
 
 test("Console 主模块完成同步初始化后写入桌面端就绪标记", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(source, /document\.documentElement\.dataset\.rcodexConsoleReady = "true"/);
 });
@@ -8650,10 +8422,7 @@ test("Console 高频信息区使用可读字号并仅保留明确的微型信息
     const tokens = readFileSync(new URL("./console-assets/console-typography.css", import.meta.url), "utf8");
     assert.match(tokens, new RegExp(`--font-size-${role}:\\s*${size}px`));
   };
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   const diffCss = readFileSync(
     new URL("./console-assets/console-session-diff.css", import.meta.url),
     "utf8",
@@ -8700,7 +8469,7 @@ test("Console 高频信息区使用可读字号并仅保留明确的微型信息
 
 test("Console 文件弹窗支持 Markdown 渲染预览与源码切换", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const filePaneSource = readFileSync(
     new URL("./console-assets/console-file-pane.js", import.meta.url),
     "utf8",
@@ -8709,7 +8478,7 @@ test("Console 文件弹窗支持 Markdown 渲染预览与源码切换", () => {
     new URL("./console-assets/console-markdown.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(new URL("./console-assets/console.css", import.meta.url), "utf8");
+  const css = readConsoleBaseCss();
 
   assert.match(html, /id="sessionFileMarkdownToggle"[^>]*class="ghost-button hidden"/);
   assert.match(source, /sessionFileMarkdownToggle\?\.addEventListener\("click"/);
@@ -8725,7 +8494,7 @@ test("Console 文件弹窗支持 Markdown 渲染预览与源码切换", () => {
 });
 
 test("Console 会话列表项不渲染前置对话小图标，保留状态/置顶/分支标识", () => {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const source = readConsoleCoreJs();
   const clawCss = readFileSync(
     new URL("./console-assets/console-claw-conversation.css", import.meta.url),
     "utf8",

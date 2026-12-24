@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os, { type NetworkInterfaceInfo } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 
 export type ServerHealthTone = "ok" | "attention" | "risk";
 
@@ -36,6 +38,8 @@ export interface ServerMemoryHealth {
     arrayBuffersBytes: number;
   };
 }
+
+type SystemMemoryHealth = Omit<ServerMemoryHealth, "process">;
 
 export interface ServerDiskHealth {
   path: string;
@@ -115,6 +119,7 @@ export interface ServerSlowHealthSnapshot {
   disks: ServerDiskHealth[];
   network: ServerNetworkHealth;
   linux?: ServerLinuxHealth;
+  darwinMemory?: SystemMemoryHealth;
 }
 
 export interface BuildServerHealthInput {
@@ -122,7 +127,8 @@ export interface BuildServerHealthInput {
     host: string;
     port: number;
     dataDir: string;
-    appReleaseDirectory: string;
+    /** @deprecated 发布目录不再纳入磁盘探针，保留可选字段以兼容既有调用方 */
+    appReleaseDirectory?: string;
     allowedFilesystemRoots: string[];
   };
   now?: Date;
@@ -132,6 +138,7 @@ export interface BuildServerHealthInput {
   statfs?: (targetPath: string) => Promise<StatFsLike>;
   readTextFile?: (targetPath: string) => Promise<string>;
   readDirectory?: (targetPath: string) => Promise<string[]>;
+  readDarwinVmStat?: () => Promise<string | undefined>;
   cpuUsageSampler?: SystemCpuUsageSampler;
   slowHealth?: ServerSlowHealthSnapshot;
 }
@@ -183,6 +190,7 @@ const DEFAULT_HIGH_MEMORY_PERCENT = 90;
 const CRITICAL_HIGH_MEMORY_PERCENT = 95;
 const HIGH_LOAD_PER_CORE_PERCENT = 150;
 const CRITICAL_LOAD_PER_CORE_PERCENT = 300;
+const execFileAsync = promisify(execFile);
 
 interface CpuTimeTotals {
   total: number;
@@ -218,7 +226,6 @@ export async function buildServerHealthSnapshot(
   const readDirectory = input.readDirectory ?? readDirNames;
   const now = input.now ?? new Date();
   const cpu = buildCpuHealth(system, input.cpuUsageSampler);
-  const memory = buildMemoryHealth(system, processReader);
   const runtime = buildRuntimeHealth(system, processReader);
   const slowHealth = input.slowHealth ?? await buildServerSlowHealthSnapshotWithReaders(
     input,
@@ -228,10 +235,11 @@ export async function buildServerHealthSnapshot(
     readTextFile,
     readDirectory,
   );
-  const { disks, network, linux } = slowHealth;
+  const { disks, network, linux, darwinMemory } = slowHealth;
+  const memory = buildMemoryHealth(system, processReader, darwinMemory);
   const risks = [
     ...cpuRisks(cpu),
-    ...memoryRisks(memory),
+    ...memoryRisks(memory, processReader.platform),
     ...diskRisks(disks),
     ...linuxRisks(linux),
   ];
@@ -272,14 +280,15 @@ async function buildServerSlowHealthSnapshotWithReaders(
   readTextFile: (targetPath: string) => Promise<string>,
   readDirectory: (targetPath: string) => Promise<string[]>,
 ): Promise<ServerSlowHealthSnapshot> {
-  const disks = await buildDiskHealth(input, statfs);
+  const [disks, linux, darwinMemory] = await Promise.all([
+    buildDiskHealth(input, statfs),
+    buildLinuxHealth(processReader.platform, readTextFile, readDirectory),
+    processReader.platform === "darwin"
+      ? buildDarwinMemoryHealth(system, input.readDarwinVmStat ?? readDarwinVmStat)
+      : undefined,
+  ]);
   const network = buildNetworkHealth(input.gateway, system);
-  const linux = await buildLinuxHealth(
-    processReader.platform,
-    readTextFile,
-    readDirectory,
-  );
-  return { disks, network, linux };
+  return { disks, network, linux, darwinMemory };
 }
 
 function buildSystemReader(overrides: Partial<SystemReader> = {}): SystemReader {
@@ -353,17 +362,18 @@ function cpuUsage(cpu: CpuInfoLike): number {
 function buildMemoryHealth(
   system: SystemReader,
   processReader: ProcessReader,
+  cachedMemory?: SystemMemoryHealth,
 ): ServerMemoryHealth {
-  const totalBytes = Math.max(0, Math.trunc(system.totalmem()));
-  const freeBytes = Math.max(0, Math.trunc(system.freemem()));
-  const usedBytes = Math.max(0, totalBytes - freeBytes);
+  const totalBytes = cachedMemory?.totalBytes ?? Math.max(0, Math.trunc(system.totalmem()));
+  const freeBytes = cachedMemory?.freeBytes ?? Math.max(0, Math.trunc(system.freemem()));
+  const usedBytes = cachedMemory?.usedBytes ?? Math.max(0, totalBytes - freeBytes);
   const memory = processReader.memoryUsage();
 
   return {
     totalBytes,
     freeBytes,
     usedBytes,
-    usedPercent: percent(usedBytes, totalBytes),
+    usedPercent: cachedMemory?.usedPercent ?? percent(usedBytes, totalBytes),
     process: {
       rssBytes: readInt(memory.rss),
       heapTotalBytes: readInt(memory.heapTotal),
@@ -374,6 +384,54 @@ function buildMemoryHealth(
   };
 }
 
+async function readDarwinVmStat(): Promise<string> {
+  const { stdout } = await execFileAsync("/usr/bin/vm_stat", [], {
+    timeout: 500,
+    maxBuffer: 64 * 1024,
+  });
+  return stdout;
+}
+
+async function buildDarwinMemoryHealth(
+  system: SystemReader,
+  readVmStat: () => Promise<string | undefined>,
+): Promise<SystemMemoryHealth | undefined> {
+  try {
+    const output = await readVmStat();
+    if (!output) return undefined;
+
+    const pageSize = Number(output.match(/page size of (\d+) bytes/i)?.[1]);
+    const totalBytes = Math.trunc(system.totalmem());
+    if (!Number.isSafeInteger(pageSize) || pageSize <= 0 ||
+        !Number.isSafeInteger(totalBytes) || totalBytes <= 0) {
+      return undefined;
+    }
+
+    const pages = new Map<string, number>();
+    for (const [, name, value] of output.matchAll(/^[ \t]*([^:\r\n]+):[ \t]*(\d+)[ \t]*\.?[ \t]*\r?$/gm)) {
+      const count = Number(value);
+      if (Number.isSafeInteger(count)) pages.set(name.trim(), count);
+    }
+    const anonymous = pages.get("Anonymous pages");
+    const purgeable = pages.get("Pages purgeable") ?? 0;
+    const wired = pages.get("Pages wired down");
+    const compressor = pages.get("Pages occupied by compressor");
+    if (anonymous === undefined || wired === undefined || compressor === undefined) return undefined;
+
+    // 对齐活动监视器：应用、联动和压缩内存计入占用，文件缓存与可清除页不计入。
+    const appPages = Math.max(0, anonymous - purgeable);
+    const usedBytes = Math.min(totalBytes, (appPages + wired + compressor) * pageSize);
+    return {
+      totalBytes,
+      freeBytes: totalBytes - usedBytes,
+      usedBytes,
+      usedPercent: percent(usedBytes, totalBytes),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 async function buildDiskHealth(
   input: BuildServerHealthInput,
   statfs: (targetPath: string) => Promise<StatFsLike>,
@@ -381,7 +439,6 @@ async function buildDiskHealth(
   const paths = uniquePaths(
     input.diskPaths ?? [
       input.gateway.dataDir,
-      input.gateway.appReleaseDirectory,
       ...input.gateway.allowedFilesystemRoots,
     ],
   );
@@ -496,7 +553,8 @@ async function buildLinuxHealth(
   readTextFile: (targetPath: string) => Promise<string>,
   readDirectory: (targetPath: string) => Promise<string[]>,
 ): Promise<ServerLinuxHealth | undefined> {
-  if (platformName !== "linux") {
+  // OpenHarmony 也是 Linux 内核，/proc 指标同样可读
+  if (platformName !== "linux" && platformName !== "openharmony") {
     return undefined;
   }
 
@@ -665,7 +723,9 @@ function cpuRisks(cpu: ServerCpuHealth): ServerHealthRisk[] {
   return [];
 }
 
-function memoryRisks(memory: ServerMemoryHealth): ServerHealthRisk[] {
+function memoryRisks(memory: ServerMemoryHealth, platform: NodeJS.Platform | string): ServerHealthRisk[] {
+  // macOS 会主动利用文件缓存与内存压缩，健康告警不以内存占用率判定。
+  if (platform === "darwin") return [];
   if (memory.usedPercent >= CRITICAL_HIGH_MEMORY_PERCENT) {
     return [{
       id: "memory-critical",

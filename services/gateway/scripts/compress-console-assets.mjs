@@ -33,7 +33,7 @@ async function collectFiles(rootDir) {
       const entryPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
         pendingDirectories.push(entryPath);
-      } else if (entry.isFile()) {
+      } else if (entry.isFile() && entry.name !== ".console-assets-history.json") {
         files.push(entryPath);
       }
     }
@@ -51,10 +51,6 @@ export async function compressConsoleAssets(rootDir) {
   const discoveredFiles = await collectFiles(rootDir);
   const staleSidecars = discoveredFiles.filter((filePath) =>
     filePath.toLowerCase().endsWith(".br") || filePath.toLowerCase().endsWith(".gz"));
-  for (const filePath of staleSidecars) {
-    await fs.rm(filePath, { force: true });
-  }
-
   const staleSidecarSet = new Set(staleSidecars);
   const sourceFiles = discoveredFiles.filter((filePath) => !staleSidecarSet.has(filePath));
   const report = {
@@ -79,36 +75,52 @@ export async function compressConsoleAssets(rootDir) {
 
     report.compressibleFileCount += 1;
     report.compressibleBytes += stats.size;
-    const source = await fs.readFile(sourcePath);
-    const [brotli, gzipped] = await Promise.all([
-      brotliCompressAsync(source, {
-        params: {
-          [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
-          [constants.BROTLI_PARAM_QUALITY]: 9,
-        },
-      }),
-      gzipAsync(source, { level: 9 }),
-    ]);
-
-    if (shouldKeepCompressedVariant(source.length, brotli.length)) {
-      await fs.writeFile(`${sourcePath}.br`, brotli);
-      report.brotliFileCount += 1;
-      report.brotliBytes += brotli.length;
-    }
-    if (shouldKeepCompressedVariant(source.length, gzipped.length)) {
-      await fs.writeFile(`${sourcePath}.gz`, gzipped);
-      report.gzipFileCount += 1;
-      report.gzipBytes += gzipped.length;
+    let source;
+    for (const [suffix, kind] of [[".br", "brotli"], [".gz", "gzip"]]) {
+      const target = sourcePath + suffix;
+      let size;
+      if (staleSidecarSet.has(target)) {
+        const existing = await fs.stat(target);
+        if (existing.mtimeMs >= stats.mtimeMs && existing.size > 0) size = existing.size;
+      }
+      if (!size) {
+        source ??= await fs.readFile(sourcePath);
+        const data = kind === "gzip" ? await gzipAsync(source, { level: 9 }) :
+          await brotliCompressAsync(source, { params: {
+            [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+            [constants.BROTLI_PARAM_QUALITY]: 9,
+          } });
+        if (!shouldKeepCompressedVariant(source.length, data.length)) continue;
+        await fs.writeFile(target, data);
+        size = data.length;
+      }
+      staleSidecarSet.delete(target);
+      report[kind + "FileCount"]++;
+      report[kind + "Bytes"] += size;
     }
   }
-
+  // 只清除孤立、无收益或源文件不再适合压缩的侧车。
+  for (const file of staleSidecarSet) await fs.rm(file, { force: true });
   return report;
+}
+
+/**
+ * 仅预压缩 dist/console-v2 构建产物，确保前端静态入口与哈希资源支持 .br/.gz 协商；
+ * 已封存的 Console V1（src/console-assets）不再参与构建或压缩。
+ */
+export async function compressAllConsoleAssets(gatewayRoot) {
+  const v2Dir = path.join(gatewayRoot, "dist", "console-v2");
+  const hasV2 = await fs.stat(v2Dir).then((s) => s.isDirectory()).catch(() => false);
+  if (!hasV2) {
+    throw new Error(`缺少 Console v2 压缩目标目录：${v2Dir}`);
+  }
+  const consoleV2 = await compressConsoleAssets(v2Dir);
+  return { consoleV2 };
 }
 
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   const gatewayRoot = path.resolve(path.dirname(scriptPath), "..");
-  const assetsDir = path.join(gatewayRoot, "dist", "console-assets");
-  const report = await compressConsoleAssets(assetsDir);
+  const report = await compressAllConsoleAssets(gatewayRoot);
   console.log(JSON.stringify(report));
 }

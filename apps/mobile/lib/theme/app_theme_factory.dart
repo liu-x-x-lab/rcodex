@@ -5,19 +5,27 @@ import 'app_button_style.dart';
 import 'app_layout_tokens.dart';
 import 'app_modal_style.dart';
 import 'app_motion.dart';
+import 'app_density_tokens.dart';
 import 'app_system_ui.dart';
 import 'app_theme_tokens.dart';
-import 'paseo_light_theme.dart';
+import 'warm_charcoal_theme.dart';
+import 'warm_paper_theme.dart';
 
 class AppThemeFactory {
   const AppThemeFactory._();
 
   // ThemeData 与输入区装饰复用单份实例，切换主题之外不增加消息渲染开销。
-  static final _paseoLight = PaseoLightTheme.apply(
-    _build(tokens: PaseoLightTheme.tokens, brightness: Brightness.light),
+  static final _warmPaper = WarmPaperTheme.apply(
+    _build(tokens: WarmPaperTheme.tokens, brightness: Brightness.light),
   );
 
-  static ThemeData paseoLight() => _paseoLight;
+  static ThemeData warmPaper() => _warmPaper;
+
+  static final _warmCharcoal = WarmCharcoalTheme.apply(
+    _build(tokens: WarmCharcoalTheme.tokens, brightness: Brightness.dark),
+  );
+
+  static ThemeData warmCharcoal() => _warmCharcoal;
 
   static ThemeData professionalLight() {
     return _build(
@@ -45,6 +53,7 @@ class AppThemeFactory {
           brightness: brightness,
         ).copyWith(
           primary: tokens.primary,
+          onPrimary: tokens.onDarkAction,
           secondary: tokens.accent,
           surface: tokens.surface,
           error: tokens.danger,
@@ -98,7 +107,10 @@ class AppThemeFactory {
       fontFamilyFallback: const ['sans-serif'],
       textTheme: textTheme,
       scaffoldBackgroundColor: tokens.pageBackground,
-      extensions: <ThemeExtension<dynamic>>[tokens],
+      extensions: <ThemeExtension<dynamic>>[
+        tokens,
+        AppDensityTokens(AppDisplayDensity.platformDefault),
+      ],
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: <TargetPlatform, PageTransitionsBuilder>{
           TargetPlatform.android: AppPageTransitionsBuilder(),
@@ -133,17 +145,13 @@ class AppThemeFactory {
       ),
       dialogTheme: AppModalStyle.dialogTheme(tokens),
       popupMenuTheme: AppModalStyle.popupMenuTheme(tokens),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(shape: controlShape),
+      filledButtonTheme: const FilledButtonThemeData(
+        style: AppButtonStyle.action,
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: AppButtonStyle.secondary(
-          tokens,
-        ).copyWith(minimumSize: const WidgetStatePropertyAll(Size(44, 44))),
+        style: AppButtonStyle.action.merge(AppButtonStyle.secondary(tokens)),
       ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(shape: controlShape),
-      ),
+      textButtonTheme: const TextButtonThemeData(style: AppButtonStyle.action),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: const ButtonStyle(
           shape: WidgetStatePropertyAll(controlShape),

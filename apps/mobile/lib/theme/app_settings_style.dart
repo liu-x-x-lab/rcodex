@@ -1,3 +1,4 @@
+import 'app_density_tokens.dart';
 import 'package:flutter/material.dart';
 
 import 'app_button_style.dart';
@@ -5,25 +6,28 @@ import 'app_theme_tokens.dart';
 
 /// 设置与用量页面共用平面圆角层级；投影留给菜单和弹层。
 abstract final class AppSettingsStyle {
-  static const panelRadius = BorderRadius.all(Radius.circular(24));
-  static const controlRadius = BorderRadius.all(Radius.circular(16));
+  static const panelRadius = BorderRadius.all(Radius.circular(20));
+  static const controlRadius = BorderRadius.all(Radius.circular(12));
   static const touchTarget = 48.0;
   static const contentMaxWidth = 680.0;
 
   static ThemeData theme(ThemeData base, AppThemeTokens tokens) {
-    const input = OutlineInputBorder(
-      borderRadius: controlRadius,
+    final density =
+        base.extension<AppDensityTokens>() ??
+        AppDensityTokens(AppDisplayDensity.platformDefault);
+    final input = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(density.controlRadius),
       borderSide: BorderSide.none,
     );
     const pill = StadiumBorder();
-    const button = ButtonStyle(
-      minimumSize: WidgetStatePropertyAll(Size(48, 48)),
-      padding: WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+    final button = AppButtonStyle.action.copyWith(
+      // 胶囊只占 36dp，保留 Material 外层 48dp 点击区。
+      minimumSize: const WidgetStatePropertyAll(Size(44, 36)),
+      fixedSize: WidgetStatePropertyAll(
+        Size.fromHeight(density.actionButtonVisualHeight),
       ),
-      shape: WidgetStatePropertyAll(pill),
-      elevation: WidgetStatePropertyAll(0),
       tapTargetSize: MaterialTapTargetSize.padded,
+      elevation: const WidgetStatePropertyAll(0),
     );
     return base.copyWith(
       cardTheme: CardThemeData(
@@ -51,8 +55,8 @@ abstract final class AppSettingsStyle {
           borderSide: BorderSide(color: tokens.danger, width: 1.5),
         ),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 16,
+          horizontal: 14,
+          vertical: 13,
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -66,8 +70,15 @@ abstract final class AppSettingsStyle {
         style: button.merge(base.textButtonTheme.style),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
-        style: button.copyWith(
-          side: const WidgetStatePropertyAll(BorderSide.none),
+        style: const ButtonStyle(
+          shape: WidgetStatePropertyAll(pill),
+          minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+          padding: WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+          elevation: WidgetStatePropertyAll(0),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          side: WidgetStatePropertyAll(BorderSide.none),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
@@ -81,16 +92,16 @@ abstract final class AppSettingsStyle {
       ),
       listTileTheme: base.listTileTheme.copyWith(
         shape: const RoundedRectangleBorder(borderRadius: controlRadius),
-        minVerticalPadding: 12,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        minVerticalPadding: 8,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
       ),
       expansionTileTheme: base.expansionTileTheme.copyWith(
         shape: const RoundedRectangleBorder(borderRadius: panelRadius),
         collapsedShape: const RoundedRectangleBorder(borderRadius: panelRadius),
         backgroundColor: tokens.surface,
         collapsedBackgroundColor: tokens.surface,
-        tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: (base.iconButtonTheme.style ?? const ButtonStyle()).copyWith(

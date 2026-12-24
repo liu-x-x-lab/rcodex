@@ -103,4 +103,18 @@ void main() {
     expect(tracker.value.kind, GatewayConnectionPathKind.unknown);
     expect(notifications, 2);
   });
+
+  test('P2P 加密直连记录为 p2pDirect 且保留原 Relay Gateway ID', () {
+    final tracker = GatewayConnectionPathTracker();
+
+    tracker.reportSuccess(
+      original: autoConfig,
+      effective: autoConfig.copyWith(baseUrl: 'http://127.0.0.1:54321'),
+      isP2pDirect: true,
+    );
+
+    expect(tracker.value.kind, GatewayConnectionPathKind.p2pDirect);
+    expect(tracker.value.gatewayId, 'gw-1234567890abcdef');
+    expect(tracker.value.baseUrl, 'http://127.0.0.1:54321');
+  });
 }

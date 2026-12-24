@@ -1,10 +1,11 @@
+import '../di/app_scope.dart';
+import '../features/settings/state/gateway_update_page_controller.dart';
+import '../widgets/target_controller_state.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../l10n/app_text.dart';
 import '../models/gateway_namespace.dart';
-import '../services/gateway_api.dart';
-import '../services/gateway_update_controller.dart';
-import '../widgets/app_dialog.dart';
+
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/settings_scaffold.dart';
 import '../widgets/settings_ui.dart';
@@ -23,62 +24,22 @@ class GatewayUpdateScreen extends StatefulWidget {
 }
 
 class _GatewayUpdateScreenState extends State<GatewayUpdateScreen>
-    with WidgetsBindingObserver {
-  late final GatewayUpdateController _controller;
-  int _shownError = 0;
-  bool _dialogOpen = false;
-  bool _foreground = true;
-
+    with
+        TargetControllerState<
+          GatewayUpdateScreen,
+          GatewayUpdatePageController
+        > {
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _controller = GatewayUpdateController(
-      config: widget.namespace.config,
-      api: widget.api,
-    );
-    _controller.addListener(_changed);
-    unawaited(_controller.refresh());
-  }
-
-  void _changed() {
-    if (!mounted) return;
-    setState(() {});
-    if (_foreground &&
-        !_dialogOpen &&
-        _controller.errorMessage != null &&
-        _controller.errorRevision > _shownError) {
-      _dialogOpen = true;
-      _shownError = _controller.errorRevision;
-      final message = _controller.errorMessage!;
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (!mounted) return;
-        await showDialog<void>(
-          context: context,
-          builder: (dialogContext) => AppDialog(
-            title: Text(context.tr('Gateway 更新')),
-            icon: Icons.info_outline_rounded,
-            content: SelectableText(context.tr(message)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: Text(context.tr('关闭')),
-              ),
-            ],
-          ),
-        );
-        _dialogOpen = false;
-      });
-    }
-  }
-
+  Object identityOf(GatewayUpdateScreen page) =>
+      (page.namespace.id, page.namespace.config, page.api);
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    _controller.setActive(_foreground);
-  }
-
+  GatewayUpdatePageController createController() => GatewayUpdatePageController(
+    namespace: widget.namespace,
+    api: widget.api,
+    binding: AppScope.read(context).binding,
+  );
   Future<void> _restart() async {
+    final controller = this.controller;
     final confirmed = await showSettingsConfirmDialog(
       context: context,
       title: context.tr('重启并生效'),
@@ -86,42 +47,39 @@ class _GatewayUpdateScreenState extends State<GatewayUpdateScreen>
       confirmLabel: context.tr('重启并生效'),
       icon: Icons.restart_alt_rounded,
     );
-    if (mounted && confirmed) await _controller.restart();
+    if (mounted && controller.active && confirmed) {
+      await controller.update.restart();
+    }
   }
 
   @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _controller.removeListener(_changed);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final status = _controller.status;
-    final stage = _controller.stage;
+  Widget buildPage(
+    BuildContext context,
+    GatewayUpdatePageController controller,
+  ) {
+    final status = controller.update.status;
+    final stage = controller.update.stage;
     final requiresManualUpdate =
         status?.supported == false &&
-        _controller.errorMessage == null &&
-        _controller.manifest?.hasUpdate == true;
+        controller.update.errorMessage == null &&
+        controller.update.manifest?.hasUpdate == true;
     final label = switch (stage) {
       'checking' => '正在检查更新',
       'installing' => '正在下载并安装',
       'verifying' => '正在校验安装',
       'ready' => '安装完成，等待重启',
-      'restarting' || 'reconnecting' => '正在重连 Gateway',
+      'restarting' || 'reconnecting' => '正在重连服务端',
       'confirming' => '正在确认安装状态',
       'completed' => '新版本已生效',
       'failed' => '更新未完成',
       _ =>
-        _controller.errorMessage != null
+        controller.update.errorMessage != null
             ? '请重新检查更新状态'
             : requiresManualUpdate
             ? '请在部署设备上更新'
-            : _controller.manifest?.hasUpdate == true
+            : controller.update.manifest?.hasUpdate == true
             ? '发现新版本'
-            : _controller.manifest != null
+            : controller.update.manifest != null
             ? '已是最新版本'
             : '正在检查更新',
     };
@@ -136,23 +94,38 @@ class _GatewayUpdateScreenState extends State<GatewayUpdateScreen>
           };
     return SettingsScaffold(
       scrollBodyBehindAppBar: true,
-      appBar: AppFloatingAppBar(title: Text(context.tr('更新 Gateway'))),
+      appBar: AppFloatingAppBar(title: Text(context.tr('更新服务端'))),
       body: SettingsPageBody(
         children: [
-          Text(
-            widget.namespace.name,
-            style: Theme.of(context).textTheme.titleLarge,
+          if (controller.update.errorMessage case final error?) ...[
+            SettingsNotice(
+              message: context.tr(error),
+              tone: SettingsNoticeTone.danger,
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: controller.update.busy
+                    ? null
+                    : () => controller.update.refresh(),
+                child: Text(context.tr('重试')),
+              ),
+            ),
+          ],
+          SettingsPanel(
+            children: [
+              SettingsInfoRow(
+                icon: Icons.dns_outlined,
+                title: widget.namespace.name,
+                value: widget.namespace.config.baseUrl,
+              ),
+            ],
           ),
-          const SizedBox(height: 6),
-          SelectableText(
-            widget.namespace.config.baseUrl,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 20),
+          const SettingsSectionGap(),
           SettingsPanel(
             children: [
               Padding(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -165,15 +138,15 @@ class _GatewayUpdateScreenState extends State<GatewayUpdateScreen>
                       const SizedBox(height: 12),
                       Text('${context.tr('当前运行版本')}：${status.currentVersion}'),
                     ],
-                    if (_controller.targetVersion.isNotEmpty) ...[
+                    if (controller.update.targetVersion.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Text(
-                        '${context.tr('目标版本')}：${_controller.targetVersion}',
+                        '${context.tr('目标版本')}：${controller.update.targetVersion}',
                       ),
                     ],
-                    if (_controller.busy ||
-                        (_controller.working &&
-                            _controller.errorMessage == null)) ...[
+                    if (controller.update.busy ||
+                        (controller.update.working &&
+                            controller.update.errorMessage == null)) ...[
                       const SizedBox(height: 16),
                       const LinearProgressIndicator(),
                     ],
@@ -205,20 +178,20 @@ class _GatewayUpdateScreenState extends State<GatewayUpdateScreen>
                     ],
                     if (requiresManualUpdate) ...[
                       const SizedBox(height: 12),
-                      Text(context.tr('此 Gateway 不是通过全局 npm 安装，请在部署设备上更新。')),
+                      Text(context.tr('当前服务端非托管安装，请在部署设备上手动更新。')),
                     ],
                     if (status?.canRestart == true) ...[
                       const SizedBox(height: 12),
                       Text(context.tr('安装已完成，点击“重启并生效”后启用新版本。')),
                     ],
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 14),
                     Wrap(
                       spacing: 12,
                       runSpacing: 8,
                       children: [
-                        if (_controller.canInstall)
+                        if (controller.update.canInstall)
                           FilledButton.icon(
-                            onPressed: _controller.install,
+                            onPressed: controller.update.install,
                             icon: const Icon(Icons.system_update_alt_rounded),
                             label: Text(
                               context.tr(
@@ -228,14 +201,16 @@ class _GatewayUpdateScreenState extends State<GatewayUpdateScreen>
                           ),
                         if (status?.canRestart == true)
                           FilledButton.icon(
-                            onPressed: _controller.canRestart ? _restart : null,
+                            onPressed: controller.update.canRestart
+                                ? _restart
+                                : null,
                             icon: const Icon(Icons.restart_alt_rounded),
                             label: Text(context.tr('重启并生效')),
                           ),
-                        OutlinedButton(
-                          onPressed: _controller.busy
+                        FilledButton.tonal(
+                          onPressed: controller.update.busy
                               ? null
-                              : () => _controller.refresh(),
+                              : () => controller.update.refresh(),
                           child: Text(context.tr('重新检查')),
                         ),
                       ],

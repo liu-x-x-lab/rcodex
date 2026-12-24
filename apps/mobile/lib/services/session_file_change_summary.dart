@@ -1,4 +1,5 @@
 import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 
 String _normalizeDiffPath(Object? value) {
   var path = value?.toString().trim() ?? '';
@@ -77,7 +78,7 @@ String summarizeChangedFilePaths(
       .toList(growable: false);
   final separator = AppText.isCurrentEnglish ? ', ' : '、';
   final suffix = paths.length > visibleNames.length
-      ? AppText.fileListSuffix(paths.length)
+      ? SessionText.fileListSuffix(paths.length)
       : '';
   return '${visibleNames.join(separator)}$suffix';
 }

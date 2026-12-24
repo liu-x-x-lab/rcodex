@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { GatewayConfig } from "./config.js";
 import type { DeepSeekHarnessAgentPresetCatalog } from "./deepseek-harness-agent-preset.js";
+import type { DeepSeekHarnessAuth } from "./deepseek-harness-auth.js";
 import type { DeepSeekHarnessPromptPart } from "./deepseek-harness-prompt.js";
 import {
   DeepSeekHarnessRemoteRuntimeClient,
@@ -151,6 +152,14 @@ export class DeepSeekHarnessRuntimeClient {
     return () => {
       this.eventEmitter.off("runtime-event", listener);
     };
+  }
+
+  getAuth(): DeepSeekHarnessAuth {
+    return this.remoteClient.getAuth();
+  }
+
+  invalidateModelCatalogCache(providerConfig: DeepSeekHarnessProviderConfig): void {
+    this.remoteClient.invalidateModelCatalogCache?.(providerConfig);
   }
 
   private emit(event: DeepSeekHarnessRuntimeEvent): void {

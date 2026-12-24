@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import '../../services/session_conversation_position_controller.dart';
+import '../../features/session_detail/state/conversation_access.dart';
+import '../../theme/app_system_ui.dart';
 import 'session_conversation_anchored_scroll_view.dart';
 
 /// 以一条稳定消息为中心，历史向上生长，新内容向下生长。
@@ -15,6 +17,8 @@ class SessionConversationScrollView extends StatefulWidget {
     required this.header,
     required this.topPadding,
     this.scrollViewKey,
+    this.bottomDockHeightListenable,
+    this.includeBottomSafeInset = false,
   });
 
   final SessionConversationPositionController positionController;
@@ -23,6 +27,8 @@ class SessionConversationScrollView extends StatefulWidget {
   final Widget header;
   final double topPadding;
   final GlobalKey? scrollViewKey;
+  final ValueListenable<double>? bottomDockHeightListenable;
+  final bool includeBottomSafeInset;
 
   @override
   State<SessionConversationScrollView> createState() =>
@@ -37,6 +43,11 @@ class _SessionConversationScrollViewState
   GlobalKey? _pivotKey;
   int _pivotIndex = 0;
 
+  static final ValueNotifier<double> _fallbackDockHeight = ValueNotifier(12);
+
+  ValueListenable<double> get _dockHeightListenable =>
+      widget.bottomDockHeightListenable ?? _fallbackDockHeight;
+
   @override
   void initState() {
     super.initState();
@@ -47,12 +58,20 @@ class _SessionConversationScrollViewState
       leadingExtent: _leadingExtent,
       invalidateLayout: _invalidateLayout,
     );
+    widget.bottomDockHeightListenable?.addListener(_handleDockHeightChanged);
     _selectLatest();
   }
 
   @override
   void didUpdateWidget(SessionConversationScrollView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.bottomDockHeightListenable !=
+        widget.bottomDockHeightListenable) {
+      oldWidget.bottomDockHeightListenable?.removeListener(
+        _handleDockHeightChanged,
+      );
+      widget.bottomDockHeightListenable?.addListener(_handleDockHeightChanged);
+    }
     if (oldWidget.positionController != widget.positionController) {
       oldWidget.positionController.detachLayout();
       widget.positionController.attachLayout(
@@ -167,8 +186,17 @@ class _SessionConversationScrollViewState
     });
   }
 
+  void _handleDockHeightChanged() {
+    if (!mounted) return;
+    if (widget.positionController.shouldFollowContent) {
+      widget.positionController.prepareLayout(latest: true);
+      _invalidateLayout();
+    }
+  }
+
   @override
   void dispose() {
+    widget.bottomDockHeightListenable?.removeListener(_handleDockHeightChanged);
     widget.positionController.detachLayout();
     super.dispose();
   }
@@ -180,46 +208,61 @@ class _SessionConversationScrollViewState
     final indexes = <Key, int>{
       for (var i = 0; i < keys.length; i++) keys[i]: i,
     };
+    final leadingSliver = SliverPadding(
+      key: _leadingKey,
+      padding: EdgeInsets.fromLTRB(20, widget.topPadding, 20, 0),
+      sliver: SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, index) => index == pivot
+              ? widget.header
+              : widget.itemBuilder(context, pivot - index - 1),
+          childCount: pivot + 1,
+          addAutomaticKeepAlives: false,
+          findChildIndexCallback: (key) {
+            final i = indexes[key];
+            return i != null && i < pivot ? pivot - i - 1 : null;
+          },
+        ),
+      ),
+    );
+    final trailingList = SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, index) => widget.itemBuilder(context, pivot + index),
+        childCount: keys.length - pivot,
+        addAutomaticKeepAlives: false,
+        findChildIndexCallback: (key) {
+          final i = indexes[key];
+          return i != null && i >= pivot ? i - pivot : null;
+        },
+      ),
+    );
     return SizedBox.expand(
       key: _viewportKey,
-      child: SessionConversationAnchoredScrollView(
-        key: widget.scrollViewKey,
-        controller: widget.positionController.scrollController,
-        center: _centerKey,
-        slivers: [
-          SliverPadding(
-            key: _leadingKey,
-            padding: EdgeInsets.fromLTRB(20, widget.topPadding, 20, 0),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) => index == pivot
-                    ? widget.header
-                    : widget.itemBuilder(context, pivot - index - 1),
-                childCount: pivot + 1,
-                addAutomaticKeepAlives: false,
-                findChildIndexCallback: (key) {
-                  final i = indexes[key];
-                  return i != null && i < pivot ? pivot - i - 1 : null;
-                },
+      child: ValueListenableBuilder<double>(
+        valueListenable: _dockHeightListenable,
+        builder: (context, dockHeight, _) {
+          final bottomSafe = widget.includeBottomSafeInset
+              ? AppSystemUi.bottomSafeInset(context)
+              : 0.0;
+          return SessionConversationAnchoredScrollView(
+            key: widget.scrollViewKey,
+            controller: widget.positionController.scrollController,
+            center: _centerKey,
+            slivers: [
+              leadingSliver,
+              SliverPadding(
+                key: _centerKey,
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  0,
+                  20,
+                  dockHeight + bottomSafe + 12,
+                ),
+                sliver: trailingList,
               ),
-            ),
-          ),
-          SliverPadding(
-            key: _centerKey,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) => widget.itemBuilder(context, pivot + index),
-                childCount: keys.length - pivot,
-                addAutomaticKeepAlives: false,
-                findChildIndexCallback: (key) {
-                  final i = indexes[key];
-                  return i != null && i >= pivot ? i - pivot : null;
-                },
-              ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

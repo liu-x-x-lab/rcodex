@@ -22,7 +22,7 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  for (final theme in ['paseo', 'light', 'dark']) {
+  for (final theme in ['warmPaper', 'light', 'dark']) {
     for (final width in [320.0, 390.0]) {
       for (final scale in [1.0, 2.0]) {
         final english = scale == 2;
@@ -44,7 +44,7 @@ void main() {
             keyboardInset: keyboardInset,
             captureKey: captureKey,
             theme: switch (theme) {
-              'paseo' => AppThemeFactory.paseoLight(),
+              'warmPaper' => AppThemeFactory.warmPaper(),
               'dark' => AppThemeFactory.developerDark(),
               _ => AppThemeFactory.professionalLight(),
             },

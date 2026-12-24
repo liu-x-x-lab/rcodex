@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 2,
+  "pluginApi": 1,
+  "defaultEnabled": false,
+  "id": "rcodex.workspace-pulse",
+  "name": "工作区脉搏",
+  "version": "1.0.0",
+  "description": "侧栏快速查看当前工作区 Git 变更状态并保存临时工程便签。",
+  "engines": {
+    "gateway": ">=2.0.0"
+  },
+  "profile": "sandboxed-ui",
+  "capabilities": [
+    "workspace:read",
+    "storage:plugin",
+    "ui:notify"
+  ],
+  "recommendedSkills": [
+    {
+      "id": "git-workflow",
+      "name": "Git 提交审阅规范",
+      "reason": "辅助检查工作区变更清单与提交信息风格"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "pulse",
+        "title": "工作区脉搏",
+        "icon": "activity",
+        "location": "workspace-drawer",
+        "entry": "./panel/index.html",
+        "defaultWidth": 420
+      }
+    ],
+    "commands": [
+      {
+        "id": "rcodex.workspace-pulse.open",
+        "title": "打开工作区脉搏",
+        "when": "workspace-open",
+        "handler": "panel:pulse"
+      }
+    ],
+    "messageActions": [
+      {
+        "id": "inspect-workspace",
+        "title": "查看工作区状态",
+        "icon": "git-branch",
+        "appliesTo": ["assistant", "artifact"],
+        "handler": "panel:pulse"
+      }
+    ]
+  }
+}

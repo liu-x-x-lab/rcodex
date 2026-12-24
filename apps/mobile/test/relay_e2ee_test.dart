@@ -1,16 +1,16 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pointycastle/ecc/api.dart' as pc_ecc;
 import 'package:pointycastle/ecc/curves/secp256r1.dart';
 import 'package:pointycastle/export.dart' as pc;
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/models/gateway_connection_qr.dart';
 import 'package:remote_vibecoding_mobile/services/relay_e2ee_crypto.dart';
 import 'package:remote_vibecoding_mobile/services/relay_e2ee_http_client.dart';
-import 'package:remote_vibecoding_mobile/services/relay_e2ee_key_store.dart';
 import 'package:remote_vibecoding_mobile/services/relay_e2ee_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -38,7 +38,7 @@ class _TestGatewayE2eePeer {
   int resSeq = 0;
 
   Future<Map<String, dynamic>> handleHandshake(Map<String, dynamic> req) async {
-    final serverEphemeral = RelayE2eeEphemeralKeyPair.generate();
+    final serverEphemeral = await RelayE2eeEphemeralKeyPair.generate();
     final clientPub = req['clientEphemeralPub'] as String;
     final clientNonce = req['clientNonce'] as String;
     final serverNonceBytes = randomSecureBytes(16);
@@ -48,7 +48,7 @@ class _TestGatewayE2eePeer {
       (_) => randomSecureBytes(1)[0].toRadixString(16).padLeft(2, '0'),
     ).join();
 
-    final sharedSecret = serverEphemeral.computeSharedSecret(clientPub);
+    final sharedSecret = await serverEphemeral.computeSharedSecret(clientPub);
     activeSessionId = sessionId;
     activeKeys = await deriveRelayE2eeSessionKeys(
       sharedSecret: sharedSecret,
@@ -117,8 +117,8 @@ class _TestGatewayE2eePeer {
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    RelayE2eeKeyStore.instance.clearMemoryCacheForTesting();
-    RelayE2eeSessionManager.instance.clearAll();
+    ServiceRegistry.relayE2eeKeyStore.clearMemoryCacheForTesting();
+    ServiceRegistry.relayE2eeSession.clearAll();
   });
 
   test('Node.js 黄金向量在 Dart 侧完成验签、安全码一致与 AES-GCM 解密', () async {
@@ -151,7 +151,7 @@ void main() {
       serverNonce: serverNonce,
     );
     expect(
-      verifyE2eeHandshakeSignature(
+      await verifyE2eeHandshakeSignature(
         transcript: transcript,
         signatureBase64Url: signature,
         identityPubBase64Url: identityPub,
@@ -163,7 +163,7 @@ void main() {
     final tamperedSig = decodeBase64UrlNoPad(signature);
     tamperedSig[0] ^= 0xff;
     expect(
-      verifyE2eeHandshakeSignature(
+      await verifyE2eeHandshakeSignature(
         transcript: transcript,
         signatureBase64Url: encodeBase64UrlNoPad(tamperedSig),
         identityPubBase64Url: identityPub,
@@ -206,15 +206,15 @@ void main() {
     );
     expect(qr.e2eePk, pubKey);
 
-    await RelayE2eeKeyStore.instance.pinFromQrPayload(
+    await ServiceRegistry.relayE2eeKeyStore.pinFromQrPayload(
       baseUrl: qr.baseUrl,
       e2eePublicKey: qr.e2eePk,
     );
-    final pinned = await RelayE2eeKeyStore.instance.getPinned(gatewayId);
+    final pinned = await ServiceRegistry.relayE2eeKeyStore.getPinned(gatewayId);
     expect(pinned?.publicKey, pubKey);
 
     // Relay 自身的 /healthz 不可自动绑定未信任的公钥
-    await RelayE2eeKeyStore.instance.tryAutoPinFromHealthPayload(
+    await ServiceRegistry.relayE2eeKeyStore.tryAutoPinFromHealthPayload(
       Uri.parse('https://relay.rcodex.org/gw-aabbccddeeff0011/healthz'),
       {
         'relayE2ee': {
@@ -224,12 +224,12 @@ void main() {
       },
     );
     expect(
-      await RelayE2eeKeyStore.instance.getPinned('gw-aabbccddeeff0011'),
+      await ServiceRegistry.relayE2eeKeyStore.getPinned('gw-aabbccddeeff0011'),
       isNull,
     );
 
     // 局域网直连 /healthz 自动绑定公钥
-    await RelayE2eeKeyStore.instance.tryAutoPinFromHealthPayload(
+    await ServiceRegistry.relayE2eeKeyStore.tryAutoPinFromHealthPayload(
       Uri.parse('http://192.168.1.10:8787/healthz'),
       {
         'relayE2ee': {
@@ -239,7 +239,7 @@ void main() {
       },
     );
     expect(
-      (await RelayE2eeKeyStore.instance.getPinned('gw-aabbccddeeff0011'))
+      (await ServiceRegistry.relayE2eeKeyStore.getPinned('gw-aabbccddeeff0011'))
           ?.publicKey,
       pubKey,
     );
@@ -335,7 +335,7 @@ void main() {
     var verifyCount = 0;
     var mismatchCount = 0;
     final sessionManager = RelayE2eeSessionManager(
-      keyStore: RelayE2eeKeyStore.instance,
+      keyStore: ServiceRegistry.relayE2eeKeyStore,
       onVerifySafetyNumber: ({
         required gatewayId,
         required safetyNumber,
@@ -405,5 +405,126 @@ void main() {
       ),
     );
     expect(mismatchCount, 1);
+  });
+
+  test('RelayE2eeHttpClient 注入 accept-encoding: gzip 并透明解压 gzip/304 响应', () async {
+    const gatewayId = 'gw-1122334455667788';
+    final peer = _TestGatewayE2eePeer(gatewayId);
+    String? observedAcceptEncoding;
+    var callIndex = 0;
+
+    final mockInner = MockClient((request) async {
+      if (request.url.path == '/$gatewayId/e2ee/handshake') {
+        final hs = await peer.handleHandshake(
+          jsonDecode(request.body) as Map<String, dynamic>,
+        );
+        return http.Response(jsonEncode(hs), 200);
+      }
+      if (request.url.path == '/$gatewayId/e2ee/rpc') {
+        final env = jsonDecode(request.body) as Map<String, dynamic>;
+        final seq = env['seq'] as int;
+        final aad = buildEnvelopeAad(
+          kind: 'rpc-req',
+          gatewayId: gatewayId,
+          sessionId: peer.activeSessionId!,
+          seq: seq,
+        );
+        final plain = await decryptRelayE2eeAesGcm(
+          key: peer.activeKeys!.c2gKey,
+          ivSalt: peer.activeKeys!.c2gIvSalt,
+          seq: seq,
+          aad: aad,
+          ciphertextWithTag: Uint8List.fromList(
+            base64Decode(env['ciphertextBase64'] as String),
+          ),
+        );
+        final innerReq = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+        final headers = (innerReq['headers'] as Map).cast<String, dynamic>();
+        observedAcceptEncoding = headers['accept-encoding']?.toString();
+
+        peer.resSeq += 1;
+        callIndex += 1;
+        final resAad = buildEnvelopeAad(
+          kind: 'rpc-res',
+          gatewayId: gatewayId,
+          sessionId: peer.activeSessionId!,
+          seq: peer.resSeq,
+        );
+        final innerRes = callIndex == 1
+            ? {
+                'statusCode': 200,
+                'headers': {
+                  'content-type': 'application/json',
+                  'content-encoding': 'gzip',
+                  'etag': '"etag-v1"',
+                },
+                'bodyBase64': base64Encode(
+                  gzip.encode(utf8.encode('{"compressed":true,"count":42}')),
+                ),
+              }
+            : {
+                'statusCode': 304,
+                'headers': {
+                  'content-encoding': 'gzip',
+                  'etag': '"etag-v1"',
+                },
+                'bodyBase64': '',
+              };
+        final cipher = await encryptRelayE2eeAesGcm(
+          key: peer.activeKeys!.g2cKey,
+          ivSalt: peer.activeKeys!.g2cIvSalt,
+          seq: peer.resSeq,
+          aad: resAad,
+          plaintext: Uint8List.fromList(utf8.encode(jsonEncode(innerRes))),
+        );
+        return http.Response(
+          jsonEncode({
+            'version': 1,
+            'sessionId': peer.activeSessionId,
+            'seq': peer.resSeq,
+            'ciphertextBase64': base64Encode(cipher),
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+
+    final sessionManager = RelayE2eeSessionManager(
+      keyStore: ServiceRegistry.relayE2eeKeyStore,
+      onVerifySafetyNumber: ({
+        required gatewayId,
+        required safetyNumber,
+        required publicKey,
+      }) async => true,
+      onKeyMismatch: ({
+        required gatewayId,
+        required expectedSafetyNumber,
+        required receivedSafetyNumber,
+        required expectedPublicKey,
+        required receivedPublicKey,
+      }) async => false,
+    );
+    final client = RelayE2eeHttpClient(
+      inner: mockInner,
+      sessionManager: sessionManager,
+    );
+
+    final firstRes = await client.get(
+      Uri.parse('https://relay.rcodex.org/$gatewayId/sessions'),
+    );
+    expect(observedAcceptEncoding, contains('gzip'));
+    expect(firstRes.statusCode, 200);
+    expect(firstRes.headers.containsKey('content-encoding'), isFalse);
+    expect(firstRes.headers['etag'], '"etag-v1"');
+    expect(jsonDecode(firstRes.body), {'compressed': true, 'count': 42});
+
+    final secondRes = await client.get(
+      Uri.parse('https://relay.rcodex.org/$gatewayId/sessions'),
+      headers: const {'If-None-Match': '"etag-v1"'},
+    );
+    expect(secondRes.statusCode, 304);
+    expect(secondRes.bodyBytes, isEmpty);
+    expect(secondRes.headers.containsKey('content-encoding'), isFalse);
   });
 }

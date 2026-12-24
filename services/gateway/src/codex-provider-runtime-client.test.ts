@@ -1,6 +1,8 @@
+import { retireIdleCodexRuntimes } from "./runtime-manager-route.js";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { CodexProviderRuntimeClient, type CodexProviderRuntimeOptions } from "./codex-provider-runtime-client.js";
 import type { CodexAppServerClient } from "./codex-app-server-client.js";
 import type { GatewayConfig } from "./config.js";
@@ -33,6 +35,9 @@ function context(maxInstances = 8, overrides: Partial<CodexProviderRuntimeOption
       if (method === "thread/start" || method === "thread/fork") return { thread: { id: `${this.id}-thread` } };
       if (method === "thread/resume") return { thread: { id: params.threadId } };
       return {};
+    }
+    async resumeThread(threadId: string, options: { modelProvider?: string }) {
+      return this.request("thread/resume", { threadId, ...options });
     }
     async respond(id: string | number, result: Record<string, unknown>) { this.responses.push({ id, result }); }
     async listThreads() { return []; }
@@ -136,6 +141,21 @@ test("问答 resolved 保持 Provider 和原生 ID 类型隔离，回应后仍�
   }
   assert.deepEqual(resolved, [requests[1], requests[0]]);
   await c.router.stop();
+});
+
+test("更新 Codex 时任一槽位忙都不停止实例，空闲后可正常切换", async () => {
+  const c = context(2);
+  await c.router.start();
+  await c.router.startThread({ providerConfigId: compatible.id });
+  const child = c.children.get("compatible")!;
+  const params = { threadId: "compatible-thread" };
+  child.events.emit("notification", { method: "turn/started", params });
+  await assert.rejects(retireIdleCodexRuntimes(c.router), /codex_provider_runtime_busy/);
+  for (const instance of c.children.values()) assert.equal(instance.stops, 0);
+  child.events.emit("notification", { method: "turn/completed", params });
+  await retireIdleCodexRuntimes(c.router);
+  for (const instance of c.children.values()) assert.equal(instance.stops, 1);
+  assert.equal(c.router.resourceInstances().length, 0);
 });
 
 test("目标重载不影响其他实例，活动线程和满载不能被回收", async () => {
@@ -271,4 +291,231 @@ test("Provider 历史发现超过 200 和 10000 条，不批量启动实例", as
     assert.equal((await c.router.listThreads(210)).length, 210);
     assert.equal(c.prepareCount(), 1);
   } finally { await c.router.stop(); }
+});
+
+const TEST_THREAD_IDLE_MS = 100;
+
+async function openThreadWithMockTime(t: TestContext, options: Partial<CodexProviderRuntimeOptions> = {}) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { router, children } = context(8, options);
+  t.after(() => router.stop());
+  const { thread } = await router.startThread({ providerConfigId: compatible.id });
+  const threadId = thread!.id;
+  const child = children.get(compatible.id)!;
+  const notify = (method: string, params = {}) => child.events.emit("notification", { method, params: { threadId, ...params } });
+  const methods = () => child.requests.map(({ method }) => method);
+  return { router, child, threadId, notify, methods };
+}
+
+test("Codex 执行中不回收；完成后默认空闲 30 分钟退订，续聊透明恢复", async (t) => {
+  const { router, threadId, notify, methods } = await openThreadWithMockTime(t);
+  const defaultIdleMs = 30 * 60_000;
+  await router.request("turn/start", { threadId });
+  notify("turn/started");
+  t.mock.timers.tick(3 * defaultIdleMs);
+  assert.deepEqual(methods(), ["thread/start", "turn/start"]);
+  notify("turn/completed");
+  t.mock.timers.tick(defaultIdleMs - 1);
+  assert.deepEqual(methods(), ["thread/start", "turn/start"]);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.deepEqual(methods(), ["thread/start", "turn/start", "thread/unsubscribe"]);
+  await router.request("turn/start", { threadId });
+  assert.deepEqual(methods().slice(-2), ["thread/resume", "turn/start"]);
+});
+
+test("Codex 空闲期新回合取消回收；启动失败后重新计时", async (t) => {
+  const { router, child, threadId, notify, methods } = await openThreadWithMockTime(t, { threadIdleMs: TEST_THREAD_IDLE_MS });
+  notify("turn/completed");
+  t.mock.timers.tick(TEST_THREAD_IDLE_MS - 1);
+  const request = child.request.bind(child);
+  t.mock.method(child, "request", async (method, params) => {
+    if (method === "turn/start") throw new Error("启动失败");
+    return request(method, params);
+  });
+  await assert.rejects(router.request("turn/start", { threadId }), /启动失败/);
+  t.mock.timers.tick(1);
+  assert.deepEqual(methods(), ["thread/start"]);
+  t.mock.timers.tick(TEST_THREAD_IDLE_MS - 1);
+  await setImmediate();
+  assert.deepEqual(methods(), ["thread/start", "thread/unsubscribe"]);
+});
+
+for (const state of ["starting", "running", "waiting-approval", "未决审批"] as const) {
+  test(`Codex 空闲到期二次守卫：${state}`, async (t) => {
+    let status: string = state === "未决审批" ? "completed" : state;
+    const { router, child, notify, threadId, methods } = await openThreadWithMockTime(t, {
+      threadIdleMs: TEST_THREAD_IDLE_MS,
+      getSessions: () => [{ id: "session", providerSessionId: `${compatible.id}-thread`, providerConfigId: compatible.id, status }],
+    });
+    await router.request("turn/start", { threadId });
+    if (state === "未决审批") {
+      child.events.emit("server-request", { id: 7, method: "item/tool/requestUserInput", params: { threadId } });
+    }
+    notify("turn/completed");
+    t.mock.timers.tick(TEST_THREAD_IDLE_MS);
+    assert.deepEqual(methods(), ["thread/start", "turn/start"]);
+    if (state === "未决审批") notify("serverRequest/resolved", { requestId: 7 });
+    else status = "completed";
+    t.mock.timers.tick(TEST_THREAD_IDLE_MS);
+    await setImmediate();
+    assert.deepEqual(methods().slice(-1), ["thread/unsubscribe"]);
+  });
+}
+
+test("Codex 退订尚未返回时新回合排队，关闭通知不会覆盖续聊后的加载态", async (t) => {
+  const { router, child, threadId, notify, methods } = await openThreadWithMockTime(t, { threadIdleMs: TEST_THREAD_IDLE_MS });
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const request = child.request.bind(child);
+  t.mock.method(child, "request", async (method, params) => {
+    const response = await request(method, params);
+    if (method === "thread/unsubscribe") await promise;
+    return response;
+  });
+  t.mock.timers.tick(TEST_THREAD_IDLE_MS);
+  const turn = router.request("turn/start", { threadId });
+  await setImmediate();
+  assert.deepEqual(methods(), ["thread/start", "thread/unsubscribe"]);
+  notify("thread/closed");
+  resolve();
+  await turn;
+  await router.request("turn/steer", { threadId });
+  assert.deepEqual(methods(), ["thread/start", "thread/unsubscribe", "thread/resume", "turn/start", "turn/steer"]);
+});
+
+test("Codex 未加载线程的显式退订不触发自动恢复", async (t) => {
+  const { router, methods } = await openThreadWithMockTime(t, { threadIdleMs: TEST_THREAD_IDLE_MS });
+  await router.request("thread/unsubscribe", { threadId: "legacy-thread" });
+  assert.deepEqual(methods(), ["thread/start", "thread/unsubscribe"]);
+});
+
+for (const cleanup of ["thread/closed", "connection-ready", "stop"] as const) {
+  test(`Codex 空闲定时器清理：${cleanup}`, async (t) => {
+    const { router, child, notify, methods } = await openThreadWithMockTime(t, { threadIdleMs: TEST_THREAD_IDLE_MS });
+    const clearTimer = t.mock.method(globalThis, "clearTimeout");
+    const before = clearTimer.mock.callCount();
+    if (cleanup === "stop") await router.stop();
+    else if (cleanup === "connection-ready") child.events.emit(cleanup);
+    else notify(cleanup);
+    assert.equal(clearTimer.mock.callCount(), before + 1);
+    t.mock.timers.tick(TEST_THREAD_IDLE_MS);
+    assert.deepEqual(methods(), ["thread/start"]);
+  });
+}
+
+test("Codex 可禁用线程空闲关闭", async (t) => {
+  const { notify, methods } = await openThreadWithMockTime(t, { threadIdleMs: 0 });
+  notify("turn/completed");
+  t.mock.timers.tick(60 * 60_000);
+  assert.deepEqual(methods(), ["thread/start"]);
+});
+
+test("Codex 启动遇到 ENOENT 时自动重新探寻并恢复；仍不可用则抛出 CodexNotInstalledError", async () => {
+  const gatewayConfig = {
+    codexAppServerPort: 8899,
+    codexCommand: "C:\\stale\\codex.exe",
+    codexCommandArgs: [],
+    codexRuntimeAvailable: true,
+  } as unknown as GatewayConfig;
+  let attempts = 0;
+  let refreshed = false;
+  const router = new CodexProviderRuntimeClient(gatewayConfig, {
+    getProviders: () => [official, compatible],
+    getSessions: () => [],
+    runtimeConfig: {
+      homePath: (id: string) => `/private/${id}`,
+      prepare: async (provider: CodexRuntimeProvider) => ({
+        homePath: `/private/${provider.id}`,
+        configPath: `/private/${provider.id}/config.toml`,
+        commandOverrides: [],
+        environment: { CODEX_HOME: `/private/${provider.id}` },
+      }),
+    },
+    allocatePort: async () => 19100,
+    refreshRuntimeConfig: () => {
+      refreshed = true;
+      gatewayConfig.codexCommand = "C:\\fresh\\codex.exe";
+      gatewayConfig.codexRuntimeAvailable = true;
+    },
+    createClient: (config) => {
+      attempts += 1;
+      const client = {
+        events: new EventEmitter(),
+        async start() {
+          if (config.codexCommand === "C:\\stale\\codex.exe") {
+            throw new Error("Codex app-server 启动失败：spawn C:\\stale\\codex.exe ENOENT");
+          }
+        },
+        async stop() {},
+        onConnectionReady(fn: () => void) { this.events.on("connection-ready", fn); return () => {}; },
+        onNotification(fn: (message: unknown) => void) { this.events.on("notification", fn); return () => {}; },
+        onServerRequest(fn: (message: unknown) => void) { this.events.on("server-request", fn); return () => {}; },
+        async request() { return { thread: { id: "recovered-thread" } }; },
+        getRequestDiagnostics() { return { connected: true, pendingCount: 0, requests: [] }; },
+      };
+      return client as unknown as CodexAppServerClient;
+    },
+  });
+
+  const started = await router.startThread({ providerConfigId: official.id });
+  assert.equal(refreshed, true);
+  assert.equal(attempts, 2);
+  assert.equal(started.thread?.id, "recovered-thread");
+  await router.stop();
+
+  const brokenConfig = {
+    codexAppServerPort: 8899,
+    codexCommand: "C:\\missing\\codex.exe",
+    codexCommandArgs: [],
+    codexRuntimeAvailable: true,
+  } as unknown as GatewayConfig;
+  const brokenRouter = new CodexProviderRuntimeClient(brokenConfig, {
+    getProviders: () => [official],
+    getSessions: () => [],
+    runtimeConfig: {
+      homePath: (id: string) => `/private/${id}`,
+      prepare: async (provider: CodexRuntimeProvider) => ({
+        homePath: `/private/${provider.id}`,
+        configPath: `/private/${provider.id}/config.toml`,
+        commandOverrides: [],
+        environment: { CODEX_HOME: `/private/${provider.id}` },
+      }),
+    },
+    allocatePort: async () => 19101,
+    refreshRuntimeConfig: () => {
+      brokenConfig.codexCommand = "codex";
+      brokenConfig.codexRuntimeAvailable = false;
+    },
+    createClient: () => ({
+      async start() {
+        throw new Error("Codex app-server 启动失败：spawn C:\\missing\\codex.exe ENOENT");
+      },
+      async stop() {},
+      onConnectionReady() { return () => {}; },
+      onNotification() { return () => {}; },
+      onServerRequest() { return () => {}; },
+      getRequestDiagnostics() { return { connected: false, pendingCount: 0, requests: [] }; },
+    }) as unknown as CodexAppServerClient,
+  });
+
+  await assert.rejects(
+    brokenRouter.request("account/login/start", { providerConfigId: official.id, type: "chatgptDeviceCode" }),
+    /未启用 Codex 运行时/,
+  );
+  await brokenRouter.stop();
+});
+
+test("测速临时线程退订后释放归属，迟到的关闭事件不重建，普通线程保留归属", async t => {
+  const { router, children } = context();
+  t.after(() => router.stop());
+  for (const ephemeral of [true, false]) {
+    const { thread } = await router.request<{ thread: { id: string } }>("thread/start", {
+      providerConfigId: official.id, ephemeral,
+    });
+    const threadId = thread.id;
+    assert.equal(await router.resolveThreadProviderId(threadId), official.id);
+    await router.request("thread/unsubscribe", { threadId });
+    children.get(official.id)!.events.emit("notification", { method: "thread/closed", params: { threadId } });
+    assert.equal(await router.resolveThreadProviderId(threadId), ephemeral ? undefined : official.id);
+  }
 });

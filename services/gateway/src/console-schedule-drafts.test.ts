@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import {readConsoleBaseCss, readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 import {
   applyScheduleDraftUpdate,
   createScheduleDraftActionRunner,
@@ -102,18 +103,12 @@ test("Console 草稿确认操作使用单飞锁防止连击", async () => {
 });
 
 test("Console 会话流水装配定时任务卡片及独立样式", () => {
-  const consoleSource = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const consoleSource = readConsoleCoreJs();
   const stageSource = readFileSync(
     new URL("./console-assets/console-session-stages.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   assert.match(consoleSource, /renderScheduleDraftCard/);
   assert.match(stageSource, /kind === "schedule-draft"/);
   assert.match(css, /\.session-schedule-draft-card/);
@@ -142,18 +137,12 @@ test("Console 将隔离执行结果规范化为独立结果卡片", () => {
 });
 
 test("Console 会话流水把结果卡从处理过程剥离并提供完整结果入口", () => {
-  const consoleSource = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const consoleSource = readConsoleCoreJs();
   const stageSource = readFileSync(
     new URL("./console-assets/console-session-stages.js", import.meta.url),
     "utf8",
   );
-  const css = readFileSync(
-    new URL("./console-assets/console.css", import.meta.url),
-    "utf8",
-  );
+  const css = readConsoleBaseCss();
   assert.match(consoleSource, /renderScheduleRunResultCard/);
   assert.match(stageSource, /kind === "schedule-run-result"/);
   assert.match(css, /\.session-schedule-run-result-card/);

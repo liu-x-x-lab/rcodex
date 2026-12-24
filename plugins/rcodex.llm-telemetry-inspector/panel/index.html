@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>调用记录</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header>
+      <h1>调用记录</h1>
+      <span id="updated"></span
+      ><button id="live" aria-pressed="true">实时中</button
+      ><button id="refresh">刷新</button>
+    </header>
+    <section id="kpis" aria-label="请求概览"></section>
+    <form id="filters">
+      <select aria-label="时间范围" name="range">
+        <option value="1">近 1 小时</option>
+        <option value="today">今日</option>
+        <option value="24">近 24 小时</option>
+      </select>
+      <select name="sourceType" aria-label="来源">
+        <option value="">全部来源</option>
+        <option value="session">单聊</option>
+        <option value="taskbot">智能体</option>
+        <option value="botgroup">协作群</option>
+        <option value="schedule">定时任务</option>
+        <option value="router">自动路由</option>
+        <option value="memory">记忆</option>
+        <option value="draft">草稿</option>
+      </select>
+      <select name="provider" aria-label="模型源">
+        <option value="">全部模型源</option>
+      </select>
+      <select name="model" aria-label="模型">
+        <option value="">全部模型</option>
+      </select>
+      <select name="status" aria-label="状态">
+        <option value="">全部状态</option>
+        <option value="ok">成功</option>
+        <option value="error">失败</option>
+        <option value="cancelled">已取消</option>
+        <option value="failover">已切号</option>
+      </select>
+      <button type="reset">重置筛选</button>
+    </form>
+    <div role="status" id="message"></div>
+    <button hidden id="resume"></button>
+    <main tabindex="0" aria-label="请求列表">
+      <table>
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>调用位置与账号</th>
+            <th>模型与渠道</th>
+            <th>速率与推理</th>
+            <th>Token &amp; 缓存</th>
+            <th>消耗金额</th>
+            <th>耗时</th>
+            <th>执行上下文</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </main>
+    <dialog id="drawer" aria-labelledby="detail-title">
+      <div class="sheet">
+        <div class="sheet-head" id="sheetHead"></div>
+        <div class="sheet-inline-alert" id="sheetAlert" role="alert"></div>
+        <div class="sheet-body" id="sheetBody"></div>
+      </div>
+    </dialog>
+    <script src="panel.js"></script>
+  </body>
+</html>

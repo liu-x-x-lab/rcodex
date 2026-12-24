@@ -12,11 +12,14 @@ test("Desktop 源码通过 Electron 禁止模式和语法检查", async () => {
   assert.deepEqual(result.violations, []);
 });
 
-test("Console 窗口只允许固定主题 preload，打包白名单不包含测试和配置", async () => {
+test("Console 窗口只允许固定主题与只读路径 preload，打包白名单不包含测试和配置", async () => {
   const options = buildConsoleViewOptions();
   assert.match(options.webPreferences.preload, /console-theme-preload\.cjs$/);
   const preload = await readFile(options.webPreferences.preload, "utf8");
-  assert.doesNotMatch(preload, /contextBridge|exposeInMainWorld/);
+  assert.match(preload, /if\s*\(process\.isMainFrame\)/);
+  assert.match(preload, /contextBridge\.exposeInMainWorld\(\s*"rcodexDesktopShell"/);
+  assert.match(preload, /Object\.freeze\(\{\s*getPathForFile:/);
+  assert.doesNotMatch(preload, /ipcRenderer\s*[,}]|webUtils\s*[,}]/);
   assert.doesNotMatch(preload, /node:fs|child_process|process\.env/);
 
   const packageUrl = new URL("../package.json", import.meta.url);

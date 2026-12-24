@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../routing/app_router.dart';
+import '../../features/schedules/state/schedule_access.dart';
 import '../../l10n/app_text.dart';
 import '../../models/auth_config.dart';
 import '../../models/schedule_run_result.dart';
-import '../../services/schedule_repository.dart';
 import '../../screens/schedule_run_screen.dart';
 import '../../theme/app_theme_tokens.dart';
 import '../../theme/app_settings_style.dart';
@@ -124,15 +125,14 @@ class _ScheduleRunResultCardState extends State<ScheduleRunResultCard> {
                 if (widget.gatewayConfig != null &&
                     result.scheduleRunId.isNotEmpty)
                   OutlinedButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ScheduleRunScreen(
-                          repository: ScheduleRepository(
-                            config: widget.gatewayConfig!,
-                            namespaceId: widget.namespaceId,
-                          ),
-                          runId: result.scheduleRunId,
+                    onPressed: () => AppRouter.pushPage<void>(
+                      context,
+                      (_) => ScheduleRunScreen(
+                        repository: ScheduleRepository(
+                          config: widget.gatewayConfig!,
+                          namespaceId: widget.namespaceId,
                         ),
+                        runId: result.scheduleRunId,
                       ),
                     ),
                     child: Text(context.tr('查看本次执行')),
@@ -147,7 +147,7 @@ class _ScheduleRunResultCardState extends State<ScheduleRunResultCard> {
                     onPressed: () =>
                         widget.onOpenSession!(result.executionSessionId!),
                     icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                    label: Text(context.tr('查看执行会话')),
+                    label: Text(context.tr('查看会话')),
                   ),
               ],
             ),

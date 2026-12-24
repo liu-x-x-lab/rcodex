@@ -1,8 +1,9 @@
 import { constants } from "node:fs";
-import fs from "node:fs/promises";
+import fs, { type FileHandle } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { matchesIfNoneMatch } from "./console-asset-encoding.js";
 import { sessionFileETag, type SessionDownloadFile } from "./session-file-access.js";
 
 export function parseSessionDownloadRange(
@@ -25,9 +26,10 @@ export function parseSessionDownloadRange(
 export async function streamSessionFileDownload(
   req: IncomingMessage,
   res: ServerResponse,
-  file: SessionDownloadFile,
+  file: Pick<SessionDownloadFile, "absolutePath" | "displayName" | "etag">,
+  options?: { openedHandle?: FileHandle; inlineMimeType?: string },
 ): Promise<void> {
-  const handle = await fs.open(file.absolutePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const handle = options?.openedHandle ?? await fs.open(file.absolutePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const stats = await handle.stat();
     const etag = sessionFileETag(stats);
@@ -36,11 +38,17 @@ export async function streamSessionFileDownload(
       "Cache-Control": "private, no-store",
       "ETag": etag,
       "Last-Modified": stats.mtime.toUTCString(),
+      "X-Content-Type-Options": "nosniff",
     };
     // 使用已打开文件的版本与长度，避免解析后文件被替换而拼接出混合内容。
     if (!stats.isFile() || etag !== file.etag || (req.headers["if-match"] && req.headers["if-match"] !== etag)) {
       res.writeHead(412, { ...common, "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "session_file_changed", message: "文件已变化，请重新下载。" }));
+      return;
+    }
+    if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+      res.writeHead(304, common);
+      res.end();
       return;
     }
     const rangeHeader = req.headers.range;
@@ -54,9 +62,9 @@ export async function streamSessionFileDownload(
     const fallbackName = file.displayName.replaceAll(/[^A-Za-z0-9._-]/g, "_") || "download";
     res.writeHead(range ? 206 : 200, {
       ...common,
-      "Content-Type": "application/octet-stream",
+      "Content-Type": options?.inlineMimeType ?? "application/octet-stream",
       "Content-Length": range ? range.end - range.start + 1 : stats.size,
-      "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(file.displayName)}`,
+      "Content-Disposition": `${options?.inlineMimeType ? "inline" : "attachment"}; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(file.displayName)}`,
       ...(range ? { "Content-Range": `bytes ${range.start}-${range.end}/${stats.size}` } : {}),
     });
     if (stats.size === 0 || req.method === "HEAD") {
@@ -86,8 +94,13 @@ export async function streamSessionFileDownload(
       },
     });
     // pipeline 传递背压并在取消时销毁流，文件流和尾块缓冲均不随文件总大小增长。
-    await pipeline(handle.createReadStream({ ...range, highWaterMark: 64 * 1024, autoClose: false }), versionGuard, res);
+    await pipeline(handle.createReadStream({
+      start: range?.start ?? 0,
+      end: range?.end ?? stats.size - 1,
+      highWaterMark: 64 * 1024,
+      autoClose: false,
+    }), versionGuard, res);
   } finally {
-    await handle.close();
+    if (!options?.openedHandle) await handle.close();
   }
 }

@@ -112,6 +112,7 @@ class ProviderIcon extends StatelessWidget {
     required String provider,
     String? modelLabel,
     String? modelProvider,
+    String? providerLabel,
   }) {
     final byModel = resolveModelBrandKey(modelLabel);
     if (byModel.isNotEmpty) {
@@ -137,6 +138,15 @@ class ProviderIcon extends StatelessWidget {
       if (mp == 'google') return 'google';
       final byMp = resolveModelBrandKey(mp);
       if (byMp.isNotEmpty) return byMp;
+    }
+    // 通用协议容器（如 openai-compatible）优先由显示名识别品牌（如 TokenZ），未命中再回落协议关键词。
+    final byProviderLabel = resolveModelBrandKey(providerLabel);
+    if (byProviderLabel.isNotEmpty) {
+      return byProviderLabel;
+    }
+    final byProvider = resolveModelBrandKey(provider);
+    if (byProvider.isNotEmpty) {
+      return byProvider;
     }
     return '';
   }

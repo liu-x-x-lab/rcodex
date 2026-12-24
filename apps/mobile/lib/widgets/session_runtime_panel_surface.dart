@@ -1,14 +1,42 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_settings_style.dart';
+import '../di/app_scope.dart';
+import '../theme/app_layout_tokens.dart';
+import '../theme/app_window_layout.dart';
 import '../theme/app_modal_style.dart';
 import '../theme/app_theme_tokens.dart';
 
 /// 恢复 Scaffold 正文移除的键盘边距，让锚定浮层随真实视口变化重建。
-class SessionRuntimePanelViewport extends StatelessWidget {
-  const SessionRuntimePanelViewport({super.key, required this.builder});
+class SessionRuntimePanelViewport extends StatefulWidget {
+  const SessionRuntimePanelViewport({
+    super.key,
+    required this.builder,
+    this.controllers = const [],
+  });
+  final List<MenuController> controllers;
 
   final WidgetBuilder builder;
+  @override
+  State<SessionRuntimePanelViewport> createState() => _PanelViewportState();
+}
+
+class _PanelViewportState extends State<SessionRuntimePanelViewport> {
+  AppWindowLayout? previous;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final window = AppWindowLayout.of(context);
+    if (previous != null && previous!.size.width != window.size.width) {
+      for (final controller in widget.controllers) {
+        if (controller.isOpen) {
+          AppScope.read(context).binding.addPostFrameCallback((_) {
+            if (mounted && controller.isOpen) controller.close();
+          });
+        }
+      }
+    }
+    previous = window;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +53,7 @@ class SessionRuntimePanelViewport extends StatelessWidget {
               viewPadding: viewport.viewPadding,
               viewInsets: viewport.viewInsets,
             ),
-            child: Builder(builder: builder),
+            child: Builder(builder: widget.builder),
           );
         },
       ),
@@ -42,7 +70,9 @@ class SessionRuntimePanelSurface extends StatelessWidget {
     this.contentPadding = padding,
   });
 
-  static const borderRadius = AppSettingsStyle.panelRadius;
+  static const borderRadius = BorderRadius.all(
+    Radius.circular(AppLayoutTokens.radiusSheet),
+  );
   static const padding = EdgeInsets.fromLTRB(12, 4, 12, 12);
 
   final Widget child;

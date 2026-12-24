@@ -54,6 +54,22 @@ show_linux_service_diagnostics() {
   fi
 }
 
+show_openharmony_service_diagnostics() {
+  # OpenHarmony 服务日志固定在数据目录 logs/service.log，失败时输出尾部便于排查。
+  data_dir="${RCODEX_GATEWAY_DATA_DIR:-$HOME/.rcodex/gateway/data}"
+  service_log="$data_dir/logs/service.log"
+  if [ -f "$service_log" ]; then
+    log "Gateway service.log 最近 80 行："
+    if command -v tail >/dev/null 2>&1; then
+      tail -n 80 "$service_log" || true
+    else
+      cat "$service_log" || true
+    fi
+  else
+    log "未找到 Gateway 服务日志：$service_log"
+  fi
+}
+
 run_gateway_service_action() {
   platform="$1"
   gateway_bin="$2"
@@ -65,6 +81,9 @@ run_gateway_service_action() {
 
   if [ "$platform" = "linux" ]; then
     show_linux_service_diagnostics
+  fi
+  if [ "$platform" = "openharmony" ]; then
+    show_openharmony_service_diagnostics
   fi
   fail "Gateway 后台服务 $action 失败"
 }
@@ -101,8 +120,31 @@ normalize_platform() {
   case "$1" in
     Linux) printf '%s\n' "linux" ;;
     Darwin) printf '%s\n' "darwin" ;;
+    # OpenHarmony PC 的 uname -s 实测返回 "HarmonyOS"
+    HarmonyOS) printf '%s\n' "openharmony" ;;
     *) return 1 ;;
   esac
+}
+
+assert_not_root() {
+  # root 检测兜底：部分极简环境没有 id 命令，依次尝试 EUID/whoami/logname；全部不可用时放行，避免误伤普通用户。
+  current_uid="$(id -u 2>/dev/null || true)"
+  if [ -n "$current_uid" ]; then
+    [ "$current_uid" -ne 0 ] || fail "Run this installer as the normal user, not root"
+    return
+  fi
+  [ "${EUID:-x}" != "0" ] || fail "Run this installer as the normal user, not root"
+  current_name="$(whoami 2>/dev/null || logname 2>/dev/null || true)"
+  [ "$current_name" != "root" ] || fail "Run this installer as the normal user, not root"
+}
+
+ensure_openharmony_system_node() {
+  platform="$1"
+  use_existing_node="$2"
+  # OpenHarmony 无官方 Node 发行版可下载，必须使用系统自带 Node（应用市场/HNP 安装的 Node 22+）
+  if [ "$platform" = "openharmony" ] && [ "$use_existing_node" -eq 0 ]; then
+    fail "OpenHarmony 需要系统自带的 Node.js 22 或更高版本，请先通过应用市场或 HNP 安装 Node.js，再重新运行本脚本"
+  fi
 }
 
 normalize_arch() {
@@ -143,7 +185,9 @@ version_at_least() {
 
 ensure_official_node_compatible() {
   platform="$1"
-  [ "$platform" = "linux" ] || return
+  # 非 Linux 平台无官方 Node 下载链路，直接跳过 glibc 检查；
+  # set -e 下必须显式 return 0，否则裸 return 会以 1 退出并中断整个安装。
+  [ "$platform" = "linux" ] || return 0
 
   detected_glibc="$(glibc_version)"
   if [ -z "$detected_glibc" ]; then
@@ -156,7 +200,9 @@ ensure_official_node_compatible() {
 
 ensure_service_manager() {
   platform="$1"
-  [ "$platform" = "linux" ] || return
+  # OpenHarmony 无 systemd/launchd，后台服务由 CLI 内置的「PID 文件 + 分离进程」方案管理；
+  # set -e 下必须显式 return 0，否则裸 return 会以 1 退出并中断整个安装。
+  [ "$platform" = "linux" ] || return 0
 
   command -v systemctl >/dev/null 2>&1 || fail "Linux installation requires systemd user services, but systemctl is not available"
   if ! systemctl --user show-environment >/dev/null 2>&1; then
@@ -300,19 +346,19 @@ main() {
   show_banner
   step_start 1 "检查系统与架构"
   [ -n "${HOME:-}" ] || fail "HOME is not available"
-  [ "$(id -u)" -ne 0 ] || fail "Run this installer as the normal user, not root"
+  assert_not_root
 
-  platform="$(normalize_platform "$(uname -s)")" || fail "Only Linux and macOS are supported"
+  platform="$(normalize_platform "$(uname -s)")" || fail "Only Linux, macOS, and OpenHarmony are supported"
   architecture="$(normalize_arch "$(uname -m)")" || fail "Only x64 and arm64 are supported"
   step_ok "$platform / $architecture"
 
   step_start 2 "检查后台服务环境"
   ensure_service_manager "$platform"
-  if [ "$platform" = "linux" ]; then
-    step_ok "systemd 用户服务可用"
-  else
-    step_ok "macOS LaunchAgent 可用"
-  fi
+  case "$platform" in
+    linux) step_ok "systemd 用户服务可用" ;;
+    openharmony) step_ok "OpenHarmony 内置后台服务可用（无开机自启）" ;;
+    *) step_ok "macOS LaunchAgent 可用" ;;
+  esac
 
   install_root="${RCODEX_INSTALL_ROOT:-$HOME/.local/share/rcodex}"
   node_base="$install_root/node"
@@ -337,6 +383,7 @@ main() {
   fi
 
   if [ "$use_existing_node" -eq 0 ]; then
+    ensure_openharmony_system_node "$platform" "$use_existing_node"
     ensure_official_node_compatible "$platform"
     install_node_runtime "$platform" "$architecture" "$node_base" "$bin_dir"
     node_bin="$bin_dir/node"
@@ -384,7 +431,11 @@ main() {
   printf '管理员密码：%s\n' "$admin_password"
   printf '%s\n' '请妥善保存登录凭据，不要把安装日志发送给他人。'
   printf '%s\n' '命令：rcodex-gateway service status'
-  log "如果当前终端还找不到 rcodex-gateway，请重新打开终端"
+  if [ "$platform" = "openharmony" ]; then
+    log "请将终端最小化，关闭最后一个终端窗口会停止 Gateway。如需刷新命令路径，请新开标签页。"
+  else
+    log "如果当前终端还找不到 rcodex-gateway，请重新打开终端"
+  fi
 }
 
 if [ "${RCODEX_INSTALLER_SOURCE_ONLY:-0}" != "1" ]; then

@@ -1,4 +1,4 @@
-param(
+﻿param(
   [switch]$Publish,
   [string]$Tag = "latest"
 )
@@ -7,6 +7,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $RootDir = Split-Path -Parent $PSScriptRoot
+$ConsoleDir = Join-Path $RootDir "apps\console"
 $GatewayDir = Join-Path $RootDir "services\gateway"
 $DistDir = Join-Path $RootDir "dist\npm"
 
@@ -28,12 +29,15 @@ function Test-NpmPackage {
   $blocked = $entries | Where-Object {
     $_ -match '^package/(src|native|runtime)/' -or
     $_ -match '\.(ts|cts|mts|map|go|ps1|sh|pyc|pyo)$' -or
+    $_ -match '\.(qcow2|img|raw|vmdk|iso|zst)(\.|$)' -or
     $_ -match '\.test\.' -or
     $_ -match '(^|/)(test|tests|__tests__|__pycache__|docs/plans|tmp)(/|$)' -or
     $_ -match '(^|/)\.env$' -or
     $_ -match '(^|/)\.git(/|$)' -or
     $_ -match '(^|/)AGENTS\.md$' -or
-    $_ -match '^package/dist/(provider-reasoning-policy(-route)?\.js|console-assets/console-provider-reasoning\.(js|css)(\.(br|gz))?)$'
+    $_ -match '^package/dist/(.*/)?voucher-(builtin-keys|crypto)(\.|$)' -or
+    $_ -match '^package/dist/provider-reasoning-policy(-route)?\.js$' -or
+    $_ -match '^package/dist/console-assets(/|$)'
   }
 
   if ($blocked) {
@@ -58,21 +62,13 @@ function Test-NpmPackage {
     '^package/dist/cli\.js$',
     '^package/dist/retired-codex-skills\.js$',
     '^package/dist/model-reasoning-policy\.json$',
+    '^package/dist/builtin-templates/manifest\.json$',
     '^package/dist/third-party-notices/OpenMausBot/LICENSE$',
     '^package/dist/third-party-notices/OpenMausBot/NOTICE$',
     '^package/dist/model-reasoning-policy-store\.js$',
     '^package/dist/model-reasoning-policy-route\.js$',
-    '^package/dist/console-assets/console-model-reasoning\.js$',
-    '^package/dist/console-assets/console-model-reasoning-data\.js$',
-    '^package/dist/console-assets/console-model-reasoning\.css$',
-    '^package/dist/console-assets/index\.html$',
-    '^package/dist/console-assets/index\.html\.br$',
-    '^package/dist/console-assets/index\.html\.gz$',
-    '^package/dist/console-assets/vendor/marked-18\.0\.11\.mjs$',
-    '^package/dist/console-assets/vendor/marked-18\.0\.11-LICENSE\.txt$',
-    '^package/dist/console-assets/console-reply-preview-shell\.js$',
-    '^package/dist/console-assets/vendor/code-reader-6\.0\.0\.mjs\.br$',
-    '^package/dist/console-assets/vendor/code-reader-6\.0\.0\.mjs\.gz$',
+    '^package/dist/console-v2/index\.html$',
+    '^package/dist/vm-agent-runtime/rcodex-guest\.cjs$',
     '^package/dist/windows-launcher/windows-x64/rcodex-windows-launcher\.exe$',
     '^package/dist/windows-launcher/windows-arm64/rcodex-windows-launcher\.exe$',
     '^package/package\.json$',
@@ -84,6 +80,63 @@ function Test-NpmPackage {
     if (-not ($entries | Where-Object { $_ -match $pattern })) {
       throw "npm 包缺少必要内容：$pattern"
     }
+  }
+
+  $nonJsonBuiltinTemplates = $entries | Where-Object {
+    $_ -match '^package/dist/builtin-templates/' -and $_ -notmatch '(/|\.json)$'
+  }
+  if ($nonJsonBuiltinTemplates) {
+    throw "npm 包 dist/builtin-templates/ 包含非 JSON 文件：$($nonJsonBuiltinTemplates -join ', ')"
+  }
+
+  # 校验 Console v2 index.html 引用的哈希 JS/CSS 资源及其压缩产物均已打入包内。
+  $v2Dir = Join-Path $GatewayDir "dist\console-v2"
+  $v2Index = Join-Path $v2Dir "index.html"
+  if (-not (Test-Path $v2Index)) {
+    throw "缺少 Console v2 构建入口：$v2Index"
+  }
+  $html = Get-Content -LiteralPath $v2Index -Raw -Encoding UTF8
+  $assetMatches = [regex]::Matches($html, '(?:src|href)=["'']\.\/(assets\/[^"'']+\.(?:js|css))["'']')
+  if ($assetMatches.Count -eq 0) {
+    throw "Console v2 index.html 未找到引用的哈希 JS/CSS 资源"
+  }
+  $entrySet = [System.Collections.Generic.HashSet[string]]::new([string[]]$entries)
+  foreach ($m in $assetMatches) {
+    $rel = $m.Groups[1].Value
+    $pkgEntry = "package/dist/console-v2/$rel"
+    if (-not $entrySet.Contains($pkgEntry)) {
+      throw "npm 包缺少 Console v2 引用资源：$pkgEntry"
+    }
+    $localFile = Join-Path $v2Dir ($rel -replace '/', '\')
+    if ((Get-Item -LiteralPath $localFile).Length -ge 1024) {
+      foreach ($ext in @(".br", ".gz")) {
+        if (-not $entrySet.Contains("$pkgEntry$ext")) {
+          throw "npm 包缺少 Console v2 压缩资源：$pkgEntry$ext"
+        }
+      }
+    }
+  }
+
+  $v2FontCount = ($entries | Where-Object { $_ -match '^package/dist/console-v2/assets/[^/]+\.woff2$' }).Count
+  if ($v2FontCount -lt 1) {
+    throw "npm 包缺少 Console v2 内嵌字体资源 (dist/console-v2/assets/*.woff2)"
+  }
+
+  $unexpectedVmRuntime = $entries | Where-Object {
+    $_ -match '^package/dist/vm-agent-runtime/.+' -and
+    $_ -notmatch '^package/dist/vm-agent-runtime/rcodex-guest\.cjs$'
+  }
+  if ($unexpectedVmRuntime) {
+    throw "npm 包 dist/vm-agent-runtime/ 包含非预期文件：$($unexpectedVmRuntime -join ', ')"
+  }
+
+  $guestBundlePath = Join-Path $GatewayDir "dist\vm-agent-runtime\rcodex-guest.cjs"
+  if (-not (Test-Path $guestBundlePath)) {
+    throw "缺少来宾运行产物：$guestBundlePath"
+  }
+  $guestBundleLength = (Get-Item -LiteralPath $guestBundlePath).Length
+  if ($guestBundleLength -le 0 -or $guestBundleLength -gt 1572864) {
+    throw "npm 包 rcodex-guest.cjs 体积超限或无效：$guestBundleLength bytes (上限 1572864 bytes)"
   }
 }
 
@@ -113,9 +166,38 @@ function Invoke-NpmPublish {
 }
 
 Require-Command npm
+Require-Command pnpm
 Require-Command tar
 
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+
+# 先干净构建 Console v2，缺失 dist/index.html 时立刻阻断打包。
+Push-Location $ConsoleDir
+try {
+  $previousCi = $env:CI
+  $env:CI = "true"
+  try {
+    pnpm install --frozen-lockfile --config.minimum-release-age=0
+  } finally {
+    if ($null -eq $previousCi) {
+      Remove-Item Env:CI -ErrorAction SilentlyContinue
+    } else {
+      $env:CI = $previousCi
+    }
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Console v2 依赖安装失败" }
+  $consoleDist = Join-Path $ConsoleDir "dist"
+  if (Test-Path $consoleDist) {
+    Remove-Item -LiteralPath $consoleDist -Recurse -Force
+  }
+  pnpm run build
+  if ($LASTEXITCODE -ne 0) { throw "Console v2 构建失败" }
+  if (-not (Test-Path (Join-Path $consoleDist "index.html"))) {
+    throw "缺少 Console v2 构建入口：$(Join-Path $consoleDist 'index.html')"
+  }
+} finally {
+  Pop-Location
+}
 
 Push-Location $GatewayDir
 try {
@@ -124,8 +206,14 @@ try {
   if (Test-Path $gatewayDist) {
     Remove-Item -LiteralPath $gatewayDist -Recurse -Force
   }
-  npm run build
-  $packOutput = npm pack --pack-destination $DistDir
+  $env:RCODEX_SKIP_CONSOLE_V2_BUILD = "1"
+  try {
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw "Gateway 构建失败" }
+  } finally {
+    Remove-Item Env:RCODEX_SKIP_CONSOLE_V2_BUILD -ErrorAction SilentlyContinue
+  }
+  $packOutput = npm pack --ignore-scripts=false --pack-destination $DistDir
   if ($LASTEXITCODE -ne 0) {
     throw "npm pack 执行失败"
   }

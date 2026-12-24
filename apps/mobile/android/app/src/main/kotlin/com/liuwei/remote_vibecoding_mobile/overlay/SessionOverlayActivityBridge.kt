@@ -63,6 +63,11 @@ internal class SessionOverlayActivityBridge(
             return
         }
 
+        val targetKind = source
+            ?.getStringExtra(MainActivity.EXTRA_OPEN_TARGET_KIND)
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?: "session"
         val requestId = source?.getStringExtra(MainActivity.EXTRA_OPEN_REQUEST_ID)
             ?.trim()
             ?.takeIf(String::isNotEmpty)
@@ -71,6 +76,7 @@ internal class SessionOverlayActivityBridge(
             "requestId" to requestId,
             "namespaceId" to namespaceId,
             "sessionId" to sessionId,
+            "targetKind" to targetKind,
         )
         source?.getStringExtra(MainActivity.EXTRA_OPEN_RESULT_MARKER)
             ?.trim()
@@ -79,6 +85,7 @@ internal class SessionOverlayActivityBridge(
         pendingOpenRequest = payload
         source?.removeExtra(MainActivity.EXTRA_OPEN_NAMESPACE_ID)
         source?.removeExtra(MainActivity.EXTRA_OPEN_SESSION_ID)
+        source?.removeExtra(MainActivity.EXTRA_OPEN_TARGET_KIND)
         source?.removeExtra(MainActivity.EXTRA_OPEN_RESULT_MARKER)
         source?.removeExtra(MainActivity.EXTRA_OPEN_REQUEST_ID)
         if (notifyFlutter) {

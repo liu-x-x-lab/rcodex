@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_vibecoding_mobile/l10n/app_locale_preset.dart';
 import 'package:remote_vibecoding_mobile/l10n/app_text.dart';
@@ -10,6 +11,15 @@ import 'support/version_upgrade_fixture.dart';
 
 void main() {
   setUpAll(loadSettingsReviewFonts);
+  setUp(
+    () => PackageInfo.setMockInitialValues(
+      appName: 'rCodex',
+      packageName: 'test',
+      version: '1.5.1',
+      buildNumber: '612211234',
+      buildSignature: '',
+    ),
+  );
   tearDown(() => AppText.setLocalePreset(AppLocalePreset.system));
   for (final width in [320.0, 390.0]) {
     for (final dark in [false, true]) {
@@ -35,32 +45,21 @@ void main() {
               captureKey: captureKey,
             );
             await tester.pumpAndSettle();
-            final gateway = find.byType(GatewayVersionSection);
-            await tester.ensureVisible(gateway);
-            await tester.pumpAndSettle();
-            final name =
-                'versions-${width.toInt()}-${dark ? 'dark' : 'light'}-${english ? 'en' : 'zh'}';
-            await captureSettingsReview(tester, captureKey, '$name-gateway');
-            final update = find.text(english ? 'Update Gateway' : '更新 Gateway');
-            await tester.ensureVisible(update);
-            await tester.pumpAndSettle();
-            expect(update.hitTestable(), findsOneWidget);
-            final guide = find.text(AppText.current('查看网关部署和回滚说明'));
-            await tester.scrollUntilVisible(
-              guide,
-              250,
-              scrollable: find.byType(Scrollable).first,
-            );
-            await tester.pumpAndSettle();
-            expect(guide.hitTestable(), findsOneWidget);
-            await captureSettingsReview(tester, captureKey, '$name-actions');
-            await tester.scrollUntilVisible(
-              find.text(versionNamespace.name),
-              -250,
-              scrollable: find.byType(Scrollable).first,
-            );
-            await tester.pumpAndSettle();
-            expect(api.calls.where((call) => call == 'get'), hasLength(1));
+            expect(find.byType(GatewayVersionSection), findsNothing);
+            final name = 'about-${width.toInt()}-$dark-$english';
+            await captureSettingsReview(tester, captureKey, '$name-brand');
+            for (final label in ['更新日志', '用户协议']) {
+              final target = find.text(AppText.current(label));
+              await tester.scrollUntilVisible(
+                target,
+                200,
+                scrollable: find.byType(Scrollable).first,
+              );
+              await tester.pumpAndSettle();
+              expect(target.hitTestable(), findsOneWidget);
+            }
+            await captureSettingsReview(tester, captureKey, '$name-links');
+            expect(api.calls, isEmpty);
             expect(tester.takeException(), isNull);
           },
         );

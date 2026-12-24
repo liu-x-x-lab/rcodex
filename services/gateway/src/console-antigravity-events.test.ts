@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 // @ts-expect-error Console 前端模块以纯 ESM JS 编写，单测直接加载源文件验证行为。
 import { antigravityEventView } from "./console-assets/console-antigravity-events.js";
-
-const currentDir = path.dirname(fileURLToPath(import.meta.url));
-const consoleCssPath = path.join(currentDir, "console-assets", "console.css");
+import { readConsoleBaseCss } from "./test-support/console-asset-helpers.test.js";
 
 test("Antigravity 工具事件将短类别放进 label，长标题只放摘要且不重复", () => {
   const longQueryTitle = "\"\\\"Gemini 4 Neon\\\" benchmark artificialanalysis OR SWE-bench OR comparison \\\"Claude\\\" \\\"GPT\\\"\" on Web";
@@ -74,7 +69,7 @@ test("Antigravity 工具事件按 toolType 映射各类短标签，命令在默�
 });
 
 test("执行轨迹行的工具胶囊具备宽度上限与省略，时间与展开按钮不折行", () => {
-  const css = fs.readFileSync(consoleCssPath, "utf8");
+  const css = readConsoleBaseCss();
   const labelBlock = css.match(/\.session-event-label\s*\{[^}]*\}/)?.[0] ?? "";
   const metaBlock = css.match(/\.session-event-time,\s*\.session-event-toggle\s*\{[^}]*\}/)?.[0] ?? "";
 

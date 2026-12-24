@@ -13,6 +13,8 @@ Future<String?> showExtensionSourceMenu({
   required String selectedSourceId,
 }) => showAppAnchoredMenu<String>(
   context: context,
+  gap: 6,
+  maxWidth: double.infinity, // 来源选择器与整行触发器等宽，保留完整的长名称。
   menuKey: const ValueKey('extension-source-menu'),
   builder: (context) {
     final tokens = context.appThemeTokens;

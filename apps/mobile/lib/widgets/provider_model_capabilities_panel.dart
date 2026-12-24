@@ -48,25 +48,52 @@ class _PanelState extends State<ProviderModelCapabilitiesPanel> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (selected != null)
-                DropdownButtonFormField<String>(
-                  key: ValueKey('provider-capability-model-$selected'),
-                  initialValue: selected,
-                  isExpanded: true,
-                  itemHeight: null,
-                  borderRadius: BorderRadius.circular(24),
-                  decoration: InputDecoration(
-                    labelText: AppText.current('查看模型'),
+              Row(
+                children: [
+                  Expanded(
+                    child: selected != null
+                        ? DropdownButtonFormField<String>(
+                            key: ValueKey(
+                              'provider-capability-model-$selected',
+                            ),
+                            initialValue: selected,
+                            isExpanded: true,
+                            itemHeight: null,
+                            borderRadius: BorderRadius.circular(24),
+                            decoration: InputDecoration(
+                              labelText: AppText.current('查看模型'),
+                            ),
+                            items: [
+                              for (final id in models)
+                                DropdownMenuItem(
+                                  value: id,
+                                  child: Text(
+                                    id,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (value) =>
+                                setState(() => _selected = value),
+                          )
+                        : Text(
+                            AppText.current('模型能力'),
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
                   ),
-                  items: [
-                    for (final id in models)
-                      DropdownMenuItem(
-                        value: id,
-                        child: Text(id, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => _selected = value),
-                ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: AppText.current('刷新能力'),
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
+                    onPressed: () =>
+                        setState(() => _catalog = widget.loadCatalog()),
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               if (snapshot.hasError)
                 Text(AppText.current('暂时无法读取模型能力'))
@@ -107,12 +134,6 @@ class _PanelState extends State<ProviderModelCapabilitiesPanel> {
               Text(
                 AppText.current('能力按当前网关规则显示，不代表连接测试结果。'),
                 style: Theme.of(context).textTheme.bodySmall,
-              ),
-              TextButton.icon(
-                onPressed: () =>
-                    setState(() => _catalog = widget.loadCatalog()),
-                icon: const Icon(Icons.refresh_rounded),
-                label: Text(AppText.current('刷新能力')),
               ),
             ],
           ),

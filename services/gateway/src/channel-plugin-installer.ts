@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnPlatformCommand } from "./platform-command.js";
 import {
   validateOfficialChannelPluginManifest,
 } from "./channel-plugin-manifest.js";
@@ -68,18 +68,16 @@ function appendBounded(current: string, chunk: Buffer | string): string {
 class DefaultChannelPluginNpmRunner implements ChannelPluginNpmRunner {
   run(executable: string, args: string[], cwd: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const child = spawn(executable, args, {
+      const child = spawnPlatformCommand(executable, args, {
         cwd,
         env: process.env,
-        shell: false,
         stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
       });
       let diagnostic = "";
-      child.stdout.on("data", (chunk: Buffer) => {
+      child.stdout?.on("data", (chunk: Buffer) => {
         diagnostic = appendBounded(diagnostic, chunk);
       });
-      child.stderr.on("data", (chunk: Buffer) => {
+      child.stderr?.on("data", (chunk: Buffer) => {
         diagnostic = appendBounded(diagnostic, chunk);
       });
       child.once("error", () => reject(new Error("channel_plugin_npm_unavailable")));

@@ -65,14 +65,15 @@ class _MetricCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appThemeTokens;
+    final textTheme = Theme.of(context).textTheme;
     return Semantics(
       label: '${item.label}: ${item.value}',
       child: Container(
-        constraints: const BoxConstraints(minHeight: 60),
-        padding: const EdgeInsets.all(12),
+        constraints: const BoxConstraints(minHeight: 54),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
         decoration: BoxDecoration(
           color: tokens.surfaceSoft,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -80,16 +81,25 @@ class _MetricCell extends StatelessWidget {
           children: [
             Text(
               item.label,
-              style: Theme.of(
-                context,
-              ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelSmall?.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: tokens.textMuted,
+              ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             Text(
               item.value,
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.titleSmall?.copyWith(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: tokens.textPrimary,
+              ),
             ),
           ],
         ),
@@ -110,33 +120,56 @@ class TokenUsageEfficiencySummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    final textTheme = Theme.of(context).textTheme;
     final rows = [
       (context.tr('缓存节省'), formatTokenCount(cachedTokens)),
       (context.tr('单会话中位数'), formatTokenCount(metrics.medianTokensPerSession)),
       (context.tr('Top 3 占比'), '${metrics.topThreeRate.toStringAsFixed(1)}%'),
     ];
     return Column(
-      children: rows
-          .map(
-            (row) => Container(
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(vertical: 12),
+      children: [
+        for (var i = 0; i < rows.length; i += 1) ...[
+          if (i > 0)
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              color: tokens.border.withValues(alpha: 0.55),
+            ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 42),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
               child: Row(
                 children: [
-                  Expanded(child: Text(row.$1)),
-                  const SizedBox(width: 16),
                   Expanded(
                     child: Text(
-                      row.$2,
+                      rows[i].$1,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontSize: 13.5,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      rows[i].$2,
                       textAlign: TextAlign.end,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: tokens.textPrimary,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          )
-          .toList(growable: false),
+          ),
+        ],
+      ],
     );
   }
 }

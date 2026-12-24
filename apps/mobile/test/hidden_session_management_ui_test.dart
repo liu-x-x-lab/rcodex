@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_vibecoding_mobile/widgets/hidden_session_management_controls.dart';
+import 'session_screen_sources.dart';
 
 void main() {
   testWidgets('隐藏任务选择图标不增加复选框列', (tester) async {
@@ -61,18 +62,27 @@ void main() {
   });
 
   test('SessionsScreen 保留隐藏任务管理和整行多选', () {
-    final source = File('lib/screens/sessions_screen.dart').readAsStringSync();
+    final source = sessionsSourceCode();
 
-    expect(source, contains('bool _hiddenSessionManagementMode = false;'));
-    expect(source, contains('Set<String> _selectedHiddenSessionIds'));
+    final state = File(
+      'lib/features/sessions/state/hidden_session_selection_controller.dart',
+    ).readAsStringSync();
+    final tile = File(
+      'lib/features/sessions/ui/session_drawer_list_widgets.dart',
+    ).readAsStringSync();
+    final tab = File(
+      'lib/features/sessions/ui/session_drawer_sessions_tab.dart',
+    ).readAsStringSync();
+    expect(state, contains('_managing = false'));
+    expect(state, contains('Set<String> _ids'));
     expect(source, contains('void _enterHiddenSessionManagement('));
-    expect(source, contains('onTap: _hiddenSessionManagementMode'));
+    expect(tile, contains('onTap: managing'));
     expect(source, contains('canBatchDeleteHiddenSession(session)'));
-    expect(source, contains('void _toggleAllHiddenSessions('));
+    expect(state, contains('void toggleAll('));
     expect(source, contains('HiddenSessionBatchDeleteBar('));
-    expect(source, contains('_HiddenSessionSectionHeader('));
-    expect(source, contains('_hiddenSessionsExpanded = true'));
-    expect(source, contains('result.failures.keys.toSet()'));
+    expect(tab, contains('HiddenSessionSectionHeader('));
+    expect(state, contains('_expanded = true'));
+    expect(state, contains('result.failures.keys.toSet()'));
     expect(source, contains('duration: AppMotion.resolve('));
   });
 }

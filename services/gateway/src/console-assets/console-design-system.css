@@ -1,4 +1,4 @@
-/* 统一设计 Token 与组件规范：收口色彩、圆角、间距、边框阴影、控件高度与层级秩序。 */
+/* rail-compact-20261201：统一设计 Token 与组件规范，收口色彩、圆角、间距、边框阴影、控件高度与层级秩序。 */
 
 :root {
   /* 4px 基准间距栅格 */
@@ -133,12 +133,12 @@
   --admin-control-height: var(--ds-control-md);
 }
 
-/* ===== 1. 左侧全局 Rail：固定不跳动、图标+短标签、修复左下角浮窗层级 ===== */
+/* ===== 1. 左侧全局 Rail：固定宽度、纯图标、稳定浮窗层级 ===== */
 
 @media (min-width: 761px) {
   body:not(.login-active):not(.auth-pending) .app-shell,
   body.session-rail-vertical:not(.login-active):not(.auth-pending) .app-shell {
-    --nav-rail-width: 68px;
+    --nav-rail-width: 52px;
     grid-template: minmax(0, 1fr) / var(--nav-rail-width) minmax(0, 1fr);
   }
 
@@ -148,12 +148,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    width: 56px;
-    min-width: 56px;
-    height: auto;
-    min-height: 48px;
-    padding: 6px 2px;
+    gap: 0;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
     border: 0;
     border-radius: var(--ds-radius-control);
     color: var(--text-secondary);
@@ -162,15 +162,7 @@
 
   .app-shell > .topbar .console-rail .tab-button > span,
   body.session-rail-vertical .topbar .console-rail .tab-button > span {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--font-size-meta);
-    line-height: 1.2;
-    font-weight: var(--weight-label);
-    text-align: center;
+    display: none;
   }
 }
 
@@ -193,10 +185,10 @@ body.session-rail-vertical:not(.login-active):not(.auth-pending) .app-shell > .t
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-1);
-  border-right: 1px solid var(--ds-border);
+  padding: var(--space-3) 4px;
   background: var(--ds-rail);
-  box-shadow: none;
+  /* 分隔线不占布局宽度，确保 52px 栏内完整容纳 44px 触摸热区。 */
+  box-shadow: inset -1px 0 var(--ds-border);
 }
 
 /* 浮窗展开时抬高外层 Rail 的层叠上下文，彻底解决被主工作区或吸底条遮挡的问题 */
@@ -241,9 +233,18 @@ body.session-rail-vertical .topbar .console-rail .tab-button[aria-selected="true
   color: var(--text);
 }
 
-.app-shell > .topbar .topbar-actions .topbar-logout-button:hover:not(:disabled) {
-  background: var(--red-soft);
-  color: var(--red-text);
+@media (max-width: 760px) {
+  body:not(.login-active):not(.auth-pending) .app-shell > .topbar,
+  body.session-rail-vertical:not(.login-active):not(.auth-pending) .app-shell > .topbar {
+    padding-inline: 0;
+  }
+
+  .app-shell > .topbar .topbar-actions .icon-button {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
 }
 
 .topbar .brand-copy .brand-name {
@@ -268,12 +269,33 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
   position: fixed;
   inset: auto auto var(--space-3) calc(var(--nav-rail-width) + var(--space-3));
   z-index: var(--z-popover);
-  width: min(400px, calc(100vw - var(--nav-rail-width) - var(--space-6)));
+  width: min(400px, calc(100vw - var(--nav-rail-width) - var(--space-4)));
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   box-shadow: var(--ds-shadow-popover);
+}
+
+/* 外框不随异步内容变化，滚动留在列表内，标题和刷新按钮保持可见。 */
+.app-shell > .topbar .topbar-quota-strip {
+  height: min(70vh, 520px);
+  max-height: calc(100dvh - var(--space-6));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.topbar-quota-head {
+  flex: 0 0 auto;
+}
+
+.topbar-quota-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
 }
 
 /* ===== 2. 全站基础控件（按钮、输入框、分段器、折叠） ===== */
@@ -534,6 +556,11 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
   box-shadow: var(--ds-shadow-popover);
 }
 
+/* 模型选择器可在新建小助手/新建会话等模态弹窗内触发，层级必须高于全站模态遮罩。 */
+.console-model-picker {
+  z-index: calc(var(--z-modal, 300) + 1300);
+}
+
 .topbar-runtime-strip[hidden],
 .topbar-quota-strip[hidden],
 .model-reasoning-more-popover[hidden] {
@@ -622,7 +649,7 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
   box-shadow: none;
 }
 
-/* ===== 4. 会话工作台：右侧停靠检查器分栏、文档流计划条与统一输入区 ===== */
+/* ===== 4. 会话工作台：工具栏对齐、悬浮工具面板、文档流计划条与统一输入区 ===== */
 
 .session-detail-pane:has(> .session-detail:not(.hidden)) {
   grid-template-rows: minmax(44px, max-content) auto 0 0 minmax(0, 1fr) auto;
@@ -653,119 +680,19 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
     padding: 0;
     gap: 2px;
   }
-
-  /* 工具面板打开时切为三列网格，右侧 360px 窄栏或 46% 宽阅读/Diff 栏贴边停靠，不遮挡消息流 */
-  .session-detail-pane:has(> .session-detail:not(.hidden)).has-inspector,
-  .session-detail-pane:has(> .session-detail:not(.hidden)):has(> .session-tool-layer > :is(
-    .session-drawer[aria-hidden="false"],
-    .session-file-drawer:not(.hidden),
-    .session-file-reader:not([hidden]),
-    .session-agent-detail-drawer:not(.hidden),
-    .workspace-git-diff:not([hidden])
-  )) {
-    grid-template-columns: minmax(0, 1fr) auto 360px;
-
-    & > .session-tabs {
-      grid-column: 1 / 2;
-    }
-
-    & > .session-detail > .session-tool-dock {
-      grid-column: 2 / 4;
-    }
-
-    & > .session-detail > :not(.session-tool-dock),
-    & > :not(.session-tabs):not(.session-detail):not(.session-tool-layer) {
-      grid-column: 1 / 3;
-    }
-
-    & > .session-tool-layer {
-      grid-area: 2 / 3 / 7 / 4;
-      position: relative;
-      inset: auto;
-      z-index: var(--z-inspector);
-      pointer-events: auto;
-      display: grid;
-      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-      place-items: stretch;
-      min-width: 0;
-      min-height: 0;
-      border-left: 1px solid var(--ds-border);
-      background: var(--ds-surface);
-      overflow: hidden;
-    }
-
-    & > .session-tool-layer > :is(
-      .session-drawer,
-      .session-file-drawer,
-      .session-file-reader,
-      .session-agent-detail-drawer,
-      .workspace-git-diff
-    ) {
-      grid-area: 1 / 1;
-      width: 100%;
-      height: 100%;
-      max-width: none;
-      max-height: none;
-      border: 0;
-      border-radius: 0;
-      box-shadow: none;
-      background: var(--ds-surface);
-    }
-  }
-
-  .session-detail-pane:has(> .session-detail:not(.hidden)).has-inspector-wide,
-  .session-detail-pane:has(> .session-detail:not(.hidden)):has(> .session-tool-layer > :is(.session-file-reader:not([hidden]), .workspace-git-diff:not([hidden]))) {
-    grid-template-columns: minmax(0, 1fr) auto clamp(440px, 46%, 720px);
-  }
-
-  .session-workbench .session-detail-pane.has-inspector > .session-tool-layer > .session-file-drawer,
-  .session-workbench .session-detail-pane:has(> .session-tool-layer > .session-file-drawer:not(.hidden)) > .session-tool-layer > .session-file-drawer {
-    width: 100%;
-    height: 100%;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
 }
 
-@media (max-width: 1100px) {
-  .session-detail-pane:has(> .session-detail:not(.hidden)).has-inspector,
-  .session-detail-pane:has(> .session-detail:not(.hidden)):has(> .session-tool-layer > :is(
-    .session-drawer[aria-hidden="false"],
-    .session-file-drawer:not(.hidden),
-    .session-file-reader:not([hidden]),
-    .session-agent-detail-drawer:not(.hidden),
-    .workspace-git-diff:not([hidden])
-  )) {
-    & > .session-tool-layer {
-      position: absolute;
-      inset: 44px 0 0 auto;
-      grid-area: auto;
-      width: min(400px, 100%);
-      height: auto;
-      z-index: var(--z-drawer);
-      pointer-events: auto;
-      background: var(--ds-surface);
-      border-left: 1px solid var(--ds-border);
-      box-shadow: var(--ds-shadow-modal);
-    }
-  }
-
-  .session-detail-pane > .session-tool-layer > :is(
-    .session-drawer,
-    .session-file-drawer,
-    .session-file-reader,
-    .session-agent-detail-drawer,
-    .workspace-git-diff
-  ) {
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    max-height: none;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
+/* 保留原版右上角悬浮工具卡片形态，仅统一边框、圆角与阴影令牌 */
+.session-detail-pane > .session-tool-layer > :is(
+  .session-drawer,
+  .session-file-drawer,
+  .session-file-reader,
+  .session-agent-detail-drawer,
+  .workspace-git-diff
+) {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-dialog);
+  box-shadow: var(--ds-shadow-popover);
 }
 
 @media (max-width: 600px) {
@@ -774,19 +701,6 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
     background: transparent;
     box-shadow: none;
     border-radius: var(--ds-radius-control);
-  }
-
-  .session-detail-pane:has(> .session-detail:not(.hidden)).has-inspector > .session-tool-layer,
-  .session-detail-pane:has(> .session-detail:not(.hidden)):has(> .session-tool-layer > :is(
-    .session-drawer[aria-hidden="false"],
-    .session-file-drawer:not(.hidden),
-    .session-file-reader:not([hidden]),
-    .session-agent-detail-drawer:not(.hidden),
-    .workspace-git-diff:not([hidden])
-  )) > .session-tool-layer {
-    inset-block-start: 52px;
-    width: 100%;
-    border-left: 0;
   }
 }
 
@@ -802,7 +716,18 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
   box-shadow: 0 0 0 2px var(--ds-accent-soft);
 }
 
-/* 计划面板回归第 2 行文档流，避免绝对定位盖住首条消息内容 */
+/* 存在进行中计划时放开第 2 行行高，使顶部计划栏留在正常文档流中，彻底避免遮挡消息流正文 */
+.session-detail-pane:has(> .session-detail:not(.hidden)):has(#sessionPlanPanel:not(.hidden)) {
+  grid-template-rows: minmax(44px, max-content) auto 0 0 minmax(0, 1fr) auto;
+}
+
+@media (max-width: 600px) {
+  .session-detail-pane:has(> .session-detail:not(.hidden)):has(#sessionPlanPanel:not(.hidden)) {
+    grid-template-rows: minmax(52px, max-content) auto 0 0 minmax(0, 1fr) auto;
+  }
+}
+
+/* 计划面板回归第 2 行文档流，避免绝对定位盖住首条消息内容，左右边缘与消息流保持对齐 */
 .session-detail-pane .session-plan-panel {
   position: relative;
   grid-row: 2 / 3;
@@ -810,18 +735,26 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
   inset-inline: auto;
   justify-self: center;
   align-self: start;
-  width: min(780px, calc(100% - var(--space-6)));
+  width: min(780px, calc(100% - 56px));
   max-width: none;
   max-height: none;
-  margin: var(--space-2) auto 0;
+  margin: var(--space-2) auto 6px;
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
-  box-shadow: none;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 5%);
+  overflow: hidden;
 }
 
 .session-detail-pane .session-plan-panel.is-expanded {
-  width: min(780px, calc(100% - var(--space-6)));
+  width: min(780px, calc(100% - 56px));
+}
+
+@media (max-width: 760px) {
+  .session-detail-pane .session-plan-panel,
+  .session-detail-pane .session-plan-panel.is-expanded {
+    width: calc(100% - 32px);
+  }
 }
 
 /* 改动审阅工作台：与全站画布及控件高度统一 */
@@ -1018,6 +951,15 @@ body.session-rail-vertical .topbar .topbar-quota-strip {
 
 /* 粗指针触摸设备兜底 44px 命中区 */
 @media (any-pointer: coarse) {
+  body.session-rail-vertical .topbar .console-rail .tab-button,
+  .app-shell > .topbar .console-rail .tab-button,
+  .app-shell > .topbar .topbar-actions .icon-button {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+
   .primary-button,
   .ghost-button,
   .danger-button,

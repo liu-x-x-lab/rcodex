@@ -105,6 +105,20 @@ export class TurnFileUndoService {
     } finally { release?.(); unpin(); }
   }
 
+  /** 复用启动/撤销互斥，避免检查空闲与移除工作树之间启动新会话。 */
+  async withIdleWorkspace(root: string, cutoff: number, work: () => Promise<void>): Promise<void> {
+    const release = this.gate.enter(root, "write");
+    try {
+      for (const item of this.pending.values()) if (overlapsUndoWorkspace(root, await item.root)) return;
+      await this.assertNoInterrupted(root);
+      for (const session of this.deps.listSessions()) {
+        if (!session.workspacePath || (!live(session) && Date.parse(session.lastUpdatedAt) <= cutoff)) continue;
+        if (overlapsUndoWorkspace(root, await canonicalUndoBoundary(session.workspacePath))) return;
+      }
+      await work();
+    } finally { release(); }
+  }
+
   async beginRun(workspacePath: string): Promise<() => void> {
     const root = await canonicalUndoBoundary(workspacePath);
     // 保存结束记录通常只需几次文件读取；同一工作区的下一轮等待记录就绪，避免跨轮拍摄。

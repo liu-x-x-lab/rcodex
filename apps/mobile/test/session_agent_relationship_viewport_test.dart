@@ -165,6 +165,41 @@ Finder panelWith(String id) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('视口更换定位和停止控制器后解绑旧回调，释放时保留外部控制器', (tester) async {
+    final first = SessionConversationPositionController();
+    final second = SessionConversationPositionController();
+    SessionSubagentStopController stop() => SessionSubagentStopController(
+      load: (_) async => {},
+      send: (_, _) async => {},
+    );
+    final oldStop = stop(), newStop = stop();
+    try {
+      await tester.pumpWidget(
+        fixture(position: first, stop: oldStop, rows: filler(2)),
+      );
+      expect(first.revealAgent, isNotNull);
+      await tester.pumpWidget(
+        fixture(position: second, stop: newStop, rows: filler(2)),
+      );
+      expect(first.revealAgent, isNull);
+      expect(first.revealAgentRelationships, isNull);
+      expect(second.revealAgent, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+      expect(second.revealAgent, isNull);
+      expect(second.revealAgentRelationships, isNull);
+      for (final item in [oldStop, newStop]) {
+        void listener() {}
+        item.addListener(listener);
+        item.removeListener(listener);
+      }
+    } finally {
+      // 外部控制器的轮询由注入方在测试时钟退出前停止。
+      for (final item in [first, second, oldStop, newStop]) {
+        item.dispose();
+      }
+    }
+  });
+
   testWidgets('目录定位未挂载历史面板、折叠保留、详情与停止确认', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

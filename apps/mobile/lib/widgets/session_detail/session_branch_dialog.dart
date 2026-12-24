@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../features/sessions/state/branch_access.dart';
 import '../../l10n/app_text.dart';
 import '../../models/auth_config.dart';
 import '../../models/remote_session.dart';
 import '../../models/runtime_model_catalog.dart';
-import '../../services/gateway_api_exception.dart';
-import '../../services/session_drawer_branch_controller.dart';
 
 /// 详情、消息和侧栏使用同一份选择及降级确认；关闭任一弹窗都不发起请求。
 Future<RemoteSessionModel?> branchWithProviderChoice({

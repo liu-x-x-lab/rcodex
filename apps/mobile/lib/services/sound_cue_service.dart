@@ -1,10 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 
+import '../di/platform_binding.dart';
+import '../di/service_registry.dart';
 import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../models/gateway_event.dart';
+import 'apns_push_service.dart';
 import 'sound_cue_settings_service.dart';
 
 enum SoundCueType { approvalRequested, sessionCompleted, sessionFailed }
@@ -50,13 +55,17 @@ class XiaomiFocusDiagnostics {
 }
 
 class SoundCueService {
-  SoundCueService._();
+  SoundCueService({
+    SoundCueSettingsService? settings,
+    this.apnsPush,
+    this.isAppResumed = PlatformBinding.isAppResumed,
+  }) : _settingsService = settings ?? ServiceRegistry.soundCueSettings;
+  final ApnsPushService? apnsPush;
+  final bool Function() isAppResumed;
 
-  static final SoundCueService instance = SoundCueService._();
   static const MethodChannel _nativeChannel = MethodChannel('rcodex/sound_cue');
 
-  final SoundCueSettingsService _settingsService =
-      SoundCueSettingsService.instance;
+  final SoundCueSettingsService _settingsService;
   final Map<String, DateTime> _playedCueKeys = <String, DateTime>{};
 
   Future<void> playPreview() async {
@@ -69,6 +78,7 @@ class SoundCueService {
       final result = await _nativeChannel.invokeMapMethod<String, dynamic>(
         'ensureNotificationPermission',
       );
+      unawaited((apnsPush ?? ServiceRegistry.apnsPush).refresh());
       return NotificationPermissionStatus.fromJson(result);
     } on MissingPluginException {
       return const NotificationPermissionStatus(required: false, granted: true);
@@ -114,6 +124,7 @@ class SoundCueService {
   }
 
   Future<void> playForEvent(GatewayEvent event) async {
+    if (event.isInternalSessionEvent) return;
     final cueType = _resolveCueType(event);
     final cueKey = _resolveCueKey(event, cueType);
     if (cueType == null || cueKey == null) {
@@ -152,8 +163,7 @@ class SoundCueService {
     }
   }
 
-  bool get _isForegroundActive =>
-      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  bool get _isForegroundActive => isAppResumed();
 
   SoundCueType? _resolveCueType(GatewayEvent event) {
     if (event.type == 'approval-requested' || event.type == 'input-requested') {
@@ -217,15 +227,18 @@ class SoundCueService {
         // 同一轮完成可能同时通过 session-status、session-finished、轮询兜底抵达。
         // 优先使用终态时间；旧快照缺少专用完成时间时使用 lastUpdatedAt，
         // 避免前台页面和首页双订阅因事件到达时间不同而重复播放。
-        final turnFinishedAt = [
-          sessionJson?['lastTurnFinishedAt'],
-          sessionJson?['finishedAt'],
-          sessionJson?['lastUpdatedAt'],
-          event.timestamp,
-        ].map((value) => value?.toString().trim() ?? '').firstWhere(
-          (value) => value.isNotEmpty,
-          orElse: () => event.timestamp,
-        );
+        final turnFinishedAt =
+            [
+                  sessionJson?['lastTurnFinishedAt'],
+                  sessionJson?['finishedAt'],
+                  sessionJson?['lastUpdatedAt'],
+                  event.timestamp,
+                ]
+                .map((value) => value?.toString().trim() ?? '')
+                .firstWhere(
+                  (value) => value.isNotEmpty,
+                  orElse: () => event.timestamp,
+                );
         return '${cueType.name}:$sessionId:$turnFinishedAt';
     }
   }
@@ -294,6 +307,10 @@ class SoundCueService {
     final notificationKey =
         cueType == SoundCueType.approvalRequested && sessionId.isNotEmpty
         ? _pendingNotificationKey(sessionId)
+        : defaultTargetPlatform == TargetPlatform.iOS &&
+              sessionId.isNotEmpty &&
+              sessionId.length <= 54
+        ? 'task:$sessionId'
         : null;
     try {
       await _nativeChannel.invokeMethod<bool>('showCueNotification', {
@@ -351,7 +368,7 @@ class SoundCueService {
         final approvalJson = (event.payload?['approval'] as Map?)
             ?.cast<String, dynamic>();
         final command = approvalJson?['command']?.toString().trim();
-        final body = AppText.soundApprovalBody(displayTitle, command);
+        final body = SessionText.soundApprovalBody(displayTitle, command);
         return _SoundCuePresentation(
           title: AppText.current('rCodex 需要授权'),
           body: body,
@@ -359,12 +376,12 @@ class SoundCueService {
       case SoundCueType.sessionCompleted:
         return _SoundCuePresentation(
           title: AppText.current('rCodex 已完成'),
-          body: AppText.soundCompletedBody(displayTitle),
+          body: SessionText.soundCompletedBody(displayTitle),
         );
       case SoundCueType.sessionFailed:
         return _SoundCuePresentation(
           title: AppText.current('rCodex 执行失败'),
-          body: AppText.soundFailedBody(displayTitle),
+          body: SessionText.soundFailedBody(displayTitle),
         );
     }
   }

@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Draw.io 离线预览</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --stage-bg: #0e1013;
+      --paper-bg: #ffffff;
+      --paper-border: rgba(255, 255, 255, 0.14);
+      --paper-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--stage-bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    body[data-theme="light"] {
+      --stage-bg: #f1f3f6;
+      --paper-border: rgba(15, 23, 42, 0.12);
+      --paper-shadow: 0 18px 42px rgba(15, 23, 42, 0.12);
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      cursor: grab;
+      touch-action: none;
+      background: var(--stage-bg);
+    }
+    #stage.dragging { cursor: grabbing; }
+    #transform-layer {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+    #paper {
+      position: relative;
+      padding: 28px;
+      border-radius: 10px;
+      background: var(--paper-bg);
+      border: 1px solid var(--paper-border);
+      box-shadow: var(--paper-shadow);
+      min-width: 240px;
+      min-height: 160px;
+      transition: background-color 160ms ease, filter 160ms ease;
+    }
+    body[data-paper="paper"] #paper {
+      background: #ffffff;
+      background-image: none;
+    }
+    body[data-paper="grid"] #paper {
+      background-color: #fafbfc;
+      background-image:
+        radial-gradient(circle, rgba(15, 23, 42, 0.18) 1px, transparent 1px),
+        linear-gradient(to right, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 23, 42, 0.04) 1px, transparent 1px);
+      background-size: 16px 16px, 64px 64px, 64px 64px;
+    }
+    body[data-paper="dark"] #paper {
+      background: #171a20;
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+    body[data-paper="dark"] #diagram-host svg {
+      filter: invert(0.9) hue-rotate(180deg);
+    }
+    #diagram-host {
+      display: inline-block;
+      line-height: 0;
+    }
+    #diagram-host svg {
+      display: block;
+      max-width: none !important;
+      height: auto;
+    }
+    .geDiagramContainer {
+      border: 0 !important;
+      background: transparent !important;
+      overflow: visible !important;
+    }
+  </style>
+</head>
+<body data-theme="dark" data-paper="paper">
+  <div id="stage">
+    <div id="transform-layer">
+      <div id="paper">
+        <div id="diagram-host"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.DRAWIO_BASE_URL = ".";
+    window.DRAWIO_VIEWER_BASE = ".";
+    window.STENCIL_PATH = ".";
+    window.STYLE_PATH = ".";
+    window.mxLoadResources = false;
+    window.mxLoadStylesheets = false;
+  </script>
+  <script src="./viewer-static.min.js"></script>
+  <script>
+    (function () {
+      var PROTOCOL = "rcodex-file-viewer/v1";
+      var sessionNonce = null;
+      var stage = document.getElementById("stage");
+      var layer = document.getElementById("transform-layer");
+      var hostEl = document.getElementById("diagram-host");
+
+      var currentViewer = null;
+      var pages = [];
+      var activePageIndex = 0;
+      var scale = 1;
+      var tx = 40;
+      var ty = 40;
+      var dragging = false;
+      var dragStartX = 0;
+      var dragStartY = 0;
+      var dragOriginX = 0;
+      var dragOriginY = 0;
+
+      function post(type, payload) {
+        window.parent.postMessage({
+          protocol: PROTOCOL,
+          nonce: sessionNonce,
+          type: type,
+          payload: payload
+        }, "*");
+      }
+
+      function applyTransform() {
+        layer.style.transform = "translate3d(" + tx + "px, " + ty + "px, 0) scale(" + scale + ")";
+      }
+
+      function emitState() {
+        post("viewer:state", {
+          activePageIndex: activePageIndex,
+          zoom: Number(scale.toFixed(3))
+        });
+      }
+
+      function disableRemoteMxAssets() {
+        if (window.mxClient) {
+          window.mxLoadResources = false;
+          window.mxLoadStylesheets = false;
+        }
+        if (window.GraphViewer) {
+          window.GraphViewer.prototype.lightboxChrome = false;
+          window.GraphViewer.prototype.responsive = false;
+        }
+        if (window.mxStencil) {
+          window.mxStencil.allowEval = false;
+        }
+        if (window.mxObjectCodec) {
+          window.mxObjectCodec.allowEval = false;
+        }
+        if (window.mxStylesheetCodec) {
+          window.mxStylesheetCodec.allowEval = false;
+        }
+      }
+
+      function fitToViewport() {
+        var paperEl = document.getElementById("paper");
+        var sw = stage.clientWidth || 800;
+        var sh = stage.clientHeight || 600;
+        var pw = paperEl.offsetWidth || 400;
+        var ph = paperEl.offsetHeight || 300;
+        var pad = 48;
+        var fitScale = Math.min((sw - pad) / Math.max(1, pw), (sh - pad) / Math.max(1, ph), 1.5);
+        scale = Math.max(0.15, Math.min(4, fitScale));
+        tx = Math.round((sw - pw * scale) / 2);
+        ty = Math.round((sh - ph * scale) / 2);
+        applyTransform();
+        emitState();
+      }
+
+      function extractMxXml(rawContent) {
+        var text = String(rawContent || "").trim();
+        if (!text) throw new Error("文件内容为空");
+        // 兼容 .drawio.svg 内嵌 content 属性中的 mxfile XML
+        if (/^<svg\b/i.test(text) || /^<\?xml[\s\S]*<svg\b/i.test(text)) {
+          var parser = new DOMParser();
+          var svgDoc = parser.parseFromString(text, "image/svg+xml");
+          var svgEl = svgDoc.documentElement;
+          var embedded = svgEl && svgEl.getAttribute("content");
+          if (embedded) {
+            text = embedded;
+          } else {
+            return { kind: "raw-svg", svgText: text };
+          }
+        }
+        var doc = window.mxUtils ? window.mxUtils.parseXml(text) : new DOMParser().parseFromString(text, "text/xml");
+        var root = doc && doc.documentElement;
+        if (!root || root.nodeName === "parsererror" || root.getElementsByTagName("parsererror").length > 0) {
+          throw new Error("XML 解析失败，文件可能已损坏");
+        }
+        var name = root.nodeName;
+        if (name !== "mxfile" && name !== "mxGraphModel") {
+          throw new Error("未检测到合法的 <mxfile> 或 <mxGraphModel> 根节点");
+        }
+        return { kind: "mx", root: root };
+      }
+
+      function renderDiagram(payload) {
+        hostEl.innerHTML = "";
+        currentViewer = null;
+        pages = [];
+        activePageIndex = 0;
+
+        var parsed = extractMxXml(payload.content);
+        if (parsed.kind === "raw-svg") {
+          hostEl.innerHTML = parsed.svgText;
+          pages = [{ id: "page-0", name: payload.fileName || "主画布" }];
+          requestAnimationFrame(function () {
+            fitToViewport();
+            post("viewer:rendered", { pages: pages, activePageIndex: 0, zoom: Number(scale.toFixed(3)) });
+          });
+          return;
+        }
+
+        if (!window.GraphViewer) {
+          throw new Error("Draw.io 离线渲染内核未加载");
+        }
+        disableRemoteMxAssets();
+
+        var diagramNodes = parsed.root.nodeName === "mxfile"
+          ? Array.prototype.slice.call(parsed.root.getElementsByTagName("diagram"))
+          : [];
+        if (diagramNodes.length > 0) {
+          pages = diagramNodes.map(function (node, idx) {
+            return {
+              id: node.getAttribute("id") || ("page-" + idx),
+              name: node.getAttribute("name") || ("第 " + (idx + 1) + " 页")
+            };
+          });
+        } else {
+          pages = [{ id: "page-0", name: payload.fileName || "第 1 页" }];
+        }
+
+        currentViewer = new window.GraphViewer(hostEl, parsed.root, {
+          nav: false,
+          resize: false,
+          center: false,
+          editable: false,
+          lightbox: false,
+          toolbar: null,
+          "check-visible-state": false,
+          "auto-fit": false,
+          "auto-crop": true
+        });
+
+        requestAnimationFrame(function () {
+          fitToViewport();
+          post("viewer:rendered", {
+            pages: pages,
+            activePageIndex: activePageIndex,
+            zoom: Number(scale.toFixed(3))
+          });
+        });
+      }
+
+      function collectSvgString() {
+        var svg = hostEl.querySelector("svg");
+        if (!svg) throw new Error("当前画布没有可导出的 SVG 图形");
+        var clone = svg.cloneNode(true);
+        var rect = svg.getBoundingClientRect();
+        var vb = clone.getAttribute("viewBox");
+        var width = Number(clone.getAttribute("width")) || Math.max(1, Math.round(rect.width / Math.max(scale, 0.01)));
+        var height = Number(clone.getAttribute("height")) || Math.max(1, Math.round(rect.height / Math.max(scale, 0.01)));
+        if (!vb) {
+          clone.setAttribute("viewBox", "0 0 " + width + " " + height);
+        }
+        clone.setAttribute("width", String(width));
+        clone.setAttribute("height", String(height));
+        clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        clone.style.filter = "none";
+
+        var paperMode = document.body.getAttribute("data-paper") || "paper";
+        var bg = paperMode === "dark" ? "#171a20" : "#ffffff";
+        // 暗色纸面需对图形节点保留反相滤镜，同时保持背景矩形不被反相，避免导出黑底黑线
+        if (paperMode === "dark") {
+          var invertGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+          invertGroup.setAttribute("style", "filter: invert(0.9) hue-rotate(180deg)");
+          var childNodes = Array.prototype.slice.call(clone.childNodes);
+          for (var i = 0; i < childNodes.length; i++) {
+            var node = childNodes[i];
+            if (node.nodeType === 1 && node.nodeName.toLowerCase() === "defs") continue;
+            invertGroup.appendChild(node);
+          }
+          clone.appendChild(invertGroup);
+        }
+        var bgRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        var vbParts = (clone.getAttribute("viewBox") || "").trim().split(/[\s,]+/);
+        if (vbParts.length === 4 && !isNaN(Number(vbParts[0])) && !isNaN(Number(vbParts[1]))) {
+          bgRect.setAttribute("x", vbParts[0]);
+          bgRect.setAttribute("y", vbParts[1]);
+        }
+        bgRect.setAttribute("width", "100%");
+        bgRect.setAttribute("height", "100%");
+        bgRect.setAttribute("fill", bg);
+        clone.insertBefore(bgRect, clone.firstChild);
+
+        var serializer = new XMLSerializer();
+        return {
+          svgText: '<?xml version="1.0" encoding="UTF-8"?>\n' + serializer.serializeToString(clone),
+          width: width,
+          height: height
+        };
+      }
+
+      function utf8ToBase64(text) {
+        var bytes = new TextEncoder().encode(text);
+        var bin = "";
+        var chunk = 0x8000;
+        for (var i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return btoa(bin);
+      }
+
+      function exportDiagram(requestId, format, exportScale) {
+        var collected = collectSvgString();
+        if (format === "svg") {
+          post("viewer:export-result", {
+            requestId: requestId,
+            format: "svg",
+            mimeType: "image/svg+xml",
+            svgText: collected.svgText
+          });
+          return;
+        }
+        var ratio = Math.max(1, Math.min(3, Number(exportScale) || 2));
+        var outW = Math.round(collected.width * ratio);
+        var outH = Math.round(collected.height * ratio);
+        if (outW > 8192 || outH > 8192) {
+          throw new Error("画布导出像素超过 8192x8192 安全上限，请改用 SVG 导出");
+        }
+        // 在 sandbox="allow-scripts"（null opaque origin）下，含 <foreignObject> 的 SVG 通过 blob: 加载会污染 Canvas，改用 data:image/svg+xml;base64 避免 taint
+        var url = "data:image/svg+xml;base64," + utf8ToBase64(collected.svgText);
+        var img = new Image();
+        img.onload = function () {
+          try {
+            var canvas = document.createElement("canvas");
+            canvas.width = outW;
+            canvas.height = outH;
+            var ctx = canvas.getContext("2d");
+            if (!ctx) throw new Error("Canvas 上下文初始化失败");
+            ctx.drawImage(img, 0, 0, outW, outH);
+            var dataUrl = canvas.toDataURL("image/png");
+            var comma = dataUrl.indexOf(",");
+            var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+            post("viewer:export-result", {
+              requestId: requestId,
+              format: "png",
+              mimeType: "image/png",
+              dataBase64: base64
+            });
+          } catch (err) {
+            post("viewer:error", {
+              requestId: requestId,
+              code: "export_png_failed",
+              message: err && err.message ? err.message : "导出 PNG 失败（可能包含跨域外链图片）"
+            });
+          }
+        };
+        img.onerror = function () {
+          post("viewer:error", {
+            requestId: requestId,
+            code: "export_png_failed",
+            message: "SVG 光栅化失败，请尝试导出 SVG"
+          });
+        };
+        img.src = url;
+      }
+
+      stage.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0) return;
+        dragging = true;
+        stage.classList.add("dragging");
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        dragOriginX = tx;
+        dragOriginY = ty;
+        stage.setPointerCapture(e.pointerId);
+      });
+      stage.addEventListener("pointermove", function (e) {
+        if (!dragging) return;
+        tx = dragOriginX + (e.clientX - dragStartX);
+        ty = dragOriginY + (e.clientY - dragStartY);
+        applyTransform();
+      });
+      function endDrag(e) {
+        if (!dragging) return;
+        dragging = false;
+        stage.classList.remove("dragging");
+        try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+      stage.addEventListener("pointerup", endDrag);
+      stage.addEventListener("pointercancel", endDrag);
+
+      stage.addEventListener("wheel", function (e) {
+        e.preventDefault();
+        var rect = stage.getBoundingClientRect();
+        var cx = e.clientX - rect.left;
+        var cy = e.clientY - rect.top;
+        var factor = e.deltaY < 0 ? 1.1 : 0.9;
+        var nextScale = Math.max(0.15, Math.min(4, scale * factor));
+        var ratio = nextScale / scale;
+        tx = cx - (cx - tx) * ratio;
+        ty = cy - (cy - ty) * ratio;
+        scale = nextScale;
+        applyTransform();
+        emitState();
+      }, { passive: false });
+
+      window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) return;
+        var msg = event.data;
+        if (!msg || msg.protocol !== PROTOCOL) return;
+
+        if (msg.type === "host:load") {
+          sessionNonce = msg.nonce || null;
+          var p = msg.payload || {};
+          document.body.setAttribute("data-theme", p.theme === "light" ? "light" : "dark");
+          var initialPaper = p.paperMode || (p.settings && p.settings.defaultPaper) || "paper";
+          document.body.setAttribute("data-paper", initialPaper);
+          try {
+            renderDiagram(p);
+          } catch (err) {
+            post("viewer:error", {
+              code: "drawio_render_failed",
+              message: err && err.message ? err.message : "Draw.io 解析渲染失败"
+            });
+          }
+          return;
+        }
+
+        if (!sessionNonce || msg.nonce !== sessionNonce) return;
+
+        if (msg.type === "host:set-theme") {
+          document.body.setAttribute("data-theme", msg.payload && msg.payload.theme === "light" ? "light" : "dark");
+        } else if (msg.type === "host:set-paper") {
+          var mode = (msg.payload && msg.payload.paperMode) || "paper";
+          document.body.setAttribute("data-paper", mode);
+        } else if (msg.type === "host:zoom") {
+          var action = msg.payload && msg.payload.action;
+          var sw = stage.clientWidth || 800;
+          var sh = stage.clientHeight || 600;
+          var cx = sw / 2;
+          var cy = sh / 2;
+          if (action === "fit") {
+            fitToViewport();
+            return;
+          }
+          var targetScale = action === "reset"
+            ? 1
+            : action === "in"
+              ? Math.min(4, scale * 1.2)
+              : Math.max(0.15, scale / 1.2);
+          var ratio = targetScale / scale;
+          tx = cx - (cx - tx) * ratio;
+          ty = cy - (cy - ty) * ratio;
+          scale = targetScale;
+          applyTransform();
+          emitState();
+        } else if (msg.type === "host:select-page") {
+          var idx = Number(msg.payload && msg.payload.pageIndex);
+          if (currentViewer && typeof currentViewer.selectPage === "function" && Number.isInteger(idx) && idx >= 0 && idx < pages.length) {
+            activePageIndex = idx;
+            currentViewer.selectPage(idx);
+            requestAnimationFrame(function () {
+              fitToViewport();
+            });
+          }
+        } else if (msg.type === "host:export") {
+          var reqId = msg.payload && msg.payload.requestId;
+          var fmt = msg.payload && msg.payload.format;
+          var expScale = msg.payload && msg.payload.scale;
+          try {
+            exportDiagram(reqId, fmt, expScale);
+          } catch (err) {
+            post("viewer:error", {
+              requestId: reqId,
+              code: "export_failed",
+              message: err && err.message ? err.message : "导出失败"
+            });
+          }
+        }
+      });
+
+      window.parent.postMessage({ protocol: PROTOCOL, type: "viewer:boot" }, "*");
+    })();
+  </script>
+</body>
+</html>

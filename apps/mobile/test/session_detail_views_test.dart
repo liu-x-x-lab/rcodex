@@ -13,8 +13,7 @@ import 'package:remote_vibecoding_mobile/models/session_plan_snapshot.dart';
 import 'package:remote_vibecoding_mobile/models/session_subagent_snapshot.dart';
 import 'package:remote_vibecoding_mobile/services/session_conversation_position_controller.dart';
 import 'package:remote_vibecoding_mobile/theme/app_theme_tokens.dart';
-import 'package:remote_vibecoding_mobile/theme/paseo_light_theme.dart';
-import 'package:remote_vibecoding_mobile/widgets/app_motion_switcher.dart';
+import 'package:remote_vibecoding_mobile/theme/warm_paper_theme.dart';
 import 'package:remote_vibecoding_mobile/widgets/running_mascot_indicator.dart';
 import 'package:remote_vibecoding_mobile/widgets/pending_action_bar.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_detail/older_events_load_header.dart';
@@ -23,7 +22,7 @@ import 'package:remote_vibecoding_mobile/widgets/session_detail/session_add_shee
 import 'package:remote_vibecoding_mobile/widgets/session_detail/session_connection_error_view.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_detail/session_detail_scaffold.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_detail/session_overview_sheet.dart';
-import 'package:remote_vibecoding_mobile/widgets/session_detail/session_loading_view.dart';
+import 'package:remote_vibecoding_mobile/widgets/chat_message_region.dart';
 import 'package:remote_vibecoding_mobile/widgets/session_subagent_floating_panel.dart';
 
 void main() {
@@ -86,7 +85,7 @@ void main() {
     );
 
     expect(find.text('connection failed'), findsOneWidget);
-    await tester.tap(find.text('重新连接'));
+    await tester.tap(find.text('重试'));
     expect(retried, isTrue);
   });
 
@@ -289,7 +288,7 @@ void main() {
     );
 
     expect(find.text('文件引用'), findsOneWidget);
-    expect(find.text('附件上传'), findsOneWidget);
+    expect(find.text('拍照'), findsOneWidget);
     expect(find.text('运行配置'), findsNothing);
     expect(find.text('诊断事件'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -336,34 +335,15 @@ void main() {
     expect(find.text('记忆设置'), findsNothing);
   });
 
-  testWidgets('加载视图使用中文产品文案', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: SessionLoadingView(session: _session)),
-    );
-    expect(find.text('正在加载会话...'), findsOneWidget);
-    expect(find.text('Session title'), findsOneWidget);
-    expect(find.text('工作区：/data/project'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('session-loading-tips-card')),
-      findsOneWidget,
-    );
-    expect(find.text('使用小技巧'), findsOneWidget);
-  });
-
-  testWidgets('会话加载视图英文模式保持路径原文', (tester) async {
+  testWidgets('慢加载使用本地化语义，不重复展示会话信息', (tester) async {
     AppText.setLocalePreset(AppLocalePreset.en);
     await tester.pumpWidget(
-      const MaterialApp(home: SessionLoadingView(session: _session)),
+      const MaterialApp(home: ChatMessageRegion(topPadding: 8)),
     );
-
-    expect(find.text('Loading conversation...'), findsOneWidget);
-    expect(
-      find.text('Connecting to the latest session state and recent messages.'),
-      findsOneWidget,
-    );
-    expect(find.text('Session'), findsOneWidget);
-    expect(find.text('Workspace: /data/project'), findsOneWidget);
-    expect(find.text('Quick tips'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 201));
+    expect(find.bySemanticsLabel('Loading messages…'), findsOneWidget);
+    expect(find.text('Session title'), findsNothing);
+    expect(find.textContaining('/data/project'), findsNothing);
   });
 
   testWidgets('页面壳区分待处理入口和更多操作入口', (tester) async {
@@ -402,7 +382,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.add_rounded));
     expect(openedAddActions, isTrue);
     expect(find.byType(SessionSubagentFloatingPanel), findsOneWidget);
-    expect(find.byType(AppMotionSwitcher), findsOneWidget);
+    expect(find.byType(ChatMessageRegion), findsOneWidget);
   });
 
   testWidgets('首次正文直接就位，不跟随整页淡入位移再次加载', (tester) async {
@@ -427,17 +407,18 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(ChatSkeleton), findsOneWidget);
     loading.value = false;
     await tester.pump();
     final content = find.byKey(const ValueKey('session-detail-content'));
     final firstRect = tester.getRect(content);
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.getRect(content), firstRect);
-    expect(find.byKey(const ValueKey('session-detail-loading')), findsOneWidget);
+    expect(find.byType(ChatSkeleton), findsNothing);
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(tester.getRect(content), firstRect);
-    expect(find.byKey(const ValueKey('session-detail-loading')), findsNothing);
+    expect(find.byKey(const ValueKey('chat-skeleton')), findsNothing);
     expect(content, findsOneWidget);
   });
 
@@ -706,12 +687,14 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        theme: PaseoLightTheme.apply(ThemeData.light()).copyWith(
-          scaffoldBackgroundColor: PaseoLightTheme.tokens.pageBackground,
+        theme: WarmPaperTheme.apply(ThemeData.light()).copyWith(
+          scaffoldBackgroundColor: WarmPaperTheme.tokens.pageBackground,
         ),
         home: RepaintBoundary(
           key: repaintBoundaryKey,
           child: _buildSessionDetailScaffold(
+            // 为左侧留出菜单外边距，避免 x=4 采到紧靠左边的标题胶囊。
+            onOpenSessionList: () {},
             controller: controller,
             positionController: positionController,
           ),
@@ -764,7 +747,7 @@ void main() {
       );
       image.dispose();
     });
-    final pageBackground = PaseoLightTheme.tokens.pageBackground;
+    final pageBackground = WarmPaperTheme.tokens.pageBackground;
     expect(
       _colorChannelDistance(statusBarPixel, pageBackground),
       greaterThanOrEqualTo(12),

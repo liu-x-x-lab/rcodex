@@ -1,13 +1,40 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/models/gateway_event.dart';
-import 'package:remote_vibecoding_mobile/services/sound_cue_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const channel = MethodChannel('rcodex/sound_cue');
+
+  testWidgets('内部执行不触发普通系统通道', (tester) async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return true;
+        });
+    for (final type in [
+      'session-status',
+      'session-finished',
+      'approval-requested',
+      'input-requested',
+    ]) {
+      final event = GatewayEvent(
+        type: type,
+        timestamp: '2026-01-01',
+        sessionId: 'internal',
+        payload: const {
+          'session': {'internalOrigin': 'botgroup', 'status': 'completed'},
+        },
+      );
+      await ServiceRegistry.soundCue.playForEvent(event);
+    }
+    await tester.pump(const Duration(seconds: 2));
+    expect(calls, isEmpty);
+  });
 
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -23,7 +50,7 @@ void main() {
           return true;
         });
 
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'session-finished',
         sessionId: 'session-completed-1',
@@ -56,7 +83,7 @@ void main() {
           return true;
         });
 
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'session-finished',
         sessionId: 'session-completed-2',
@@ -80,7 +107,7 @@ void main() {
           return true;
         });
 
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'session-finished',
         sessionId: 'session-completed-latest-prompt',
@@ -123,7 +150,7 @@ void main() {
       },
     };
 
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'session-finished',
         sessionId: 'session-completed-dedupe',
@@ -131,7 +158,7 @@ void main() {
         payload: payload,
       ),
     );
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'session-finished',
         sessionId: 'session-completed-dedupe',
@@ -160,7 +187,7 @@ void main() {
       'status': 'completed',
       'lastUpdatedAt': '2026-05-22T08:05:00.000Z',
     };
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'session-finished',
         sessionId: 'session-completed-updated-at',
@@ -172,7 +199,7 @@ void main() {
         },
       ),
     );
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'session-finished',
         sessionId: 'session-completed-updated-at',
@@ -197,7 +224,7 @@ void main() {
           return true;
         });
 
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'approval-requested',
         sessionId: 'session-approval-island',
@@ -231,7 +258,7 @@ void main() {
           return true;
         });
 
-    await SoundCueService.instance.dismissPendingActionNotifications(
+    await ServiceRegistry.soundCue.dismissPendingActionNotifications(
       'session-clear-approval',
     );
 
@@ -252,7 +279,7 @@ void main() {
           return true;
         });
 
-    await SoundCueService.instance.playForEvent(
+    await ServiceRegistry.soundCue.playForEvent(
       const GatewayEvent(
         type: 'input-requested',
         sessionId: 'session-input-island',
@@ -288,7 +315,7 @@ void main() {
           };
         });
 
-    final diagnostics = await SoundCueService.instance
+    final diagnostics = await ServiceRegistry.soundCue
         .getXiaomiFocusDiagnostics();
 
     expect(diagnostics.protocol, 3);

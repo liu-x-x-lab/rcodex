@@ -6,6 +6,44 @@ import 'package:remote_vibecoding_mobile/widgets/app_floating_scaffold.dart';
 import 'package:remote_vibecoding_mobile/widgets/settings_ui.dart';
 
 void main() {
+  for (final theme in [
+    AppThemeFactory.warmPaper(),
+    AppThemeFactory.warmCharcoal(),
+  ]) {
+    testWidgets('320dp ${theme.brightness} 顶栏实底、保存热区及短渐隐', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            appBar: AppFloatingAppBar(
+              leading: const BackButton(),
+              title: const Text('模型服务名称非常非常长的配置'),
+              actions: [
+                FilledButton(onPressed: () {}, child: const Text('保存')),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(tester.widget<AppBar>(find.byType(AppBar)).backgroundColor!.a, 1);
+      expect(
+        tester.getSize(find.byType(FilledButton)).height,
+        greaterThanOrEqualTo(44),
+      );
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('app-floating-app-bar-fade')))
+            .height,
+        10,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('首屏内容避让状态栏，滚动后经过固定导航下方', (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1;
@@ -16,7 +54,7 @@ void main() {
     var tapped = 0;
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppThemeFactory.paseoLight(),
+        theme: AppThemeFactory.warmPaper(),
         home: AppFloatingScaffold(
           scrollBodyBehindAppBar: true,
           appBar: const AppFloatingAppBar(title: Text('设置')),
@@ -87,7 +125,7 @@ void main() {
         MaterialApp(
           theme: dark
               ? AppThemeFactory.developerDark()
-              : AppThemeFactory.paseoLight(),
+              : AppThemeFactory.warmPaper(),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(
               context,

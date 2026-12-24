@@ -17,7 +17,14 @@ let selectedModel = "model-a";
 let selectedThoughtLevel = "high";
 let selectedMode = "default";
 const hasModels = mode.startsWith("models");
-const hasPermissions = mode === "permissions";
+const hasPermissions = mode.startsWith("permissions");
+const permissionValues = {
+  "permissions-1.5.30": ["default", "accept-edits", "plan"],
+  "permissions-default": ["default"],
+  "permissions-unsupported": ["plan", "full"],
+  "permissions-both": ["default", "accept-edits", "auto"],
+}[mode] ?? ["default", "auto"];
+if (mode === "permissions-unsupported") selectedMode = "plan";
 const configuration = () => (hasModels || hasPermissions) ? { configOptions: [{
   id: "engine", name: "Model", category: "model", type: "select", currentValue: selectedModel,
   options: [{ group: "google", name: "Google", options: [
@@ -28,7 +35,7 @@ const configuration = () => (hasModels || hasPermissions) ? { configOptions: [{
   options: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }],
 }, {
   id: "mode", name: "Mode", category: "mode", type: "select", currentValue: selectedMode,
-  options: [{ value: "default", name: "default" }, { value: "auto", name: "auto" }],
+  options: permissionValues.map((value) => ({ value, name: value })),
 }] : [])] } : {};
 const modelsInfo = hasPermissions ? { availableModels: [
   { modelId: "model-a-low", name: "Model A (Low)" },
@@ -40,7 +47,7 @@ const modelsInfo = hasPermissions ? { availableModels: [
 ], currentModelId: "model-a-high" } : undefined;
 
 function record(method, params) {
-  appendFileSync(trace, `${JSON.stringify({ pid: process.pid, method, params })}\n`);
+  appendFileSync(trace, `${JSON.stringify({ pid: process.pid, method, params, full: flags.includes("--dangerously-skip-permissions") })}\n`);
 }
 
 function send(fields) {
@@ -114,7 +121,7 @@ reader.on("line", (line) => {
       assert.ok(["engine", "model", "thought_level", "mode"].includes(params.configId));
       if (params.configId === "engine" || params.configId === "model") assert.ok(["model-a", "model-b"].includes(params.value));
       if (params.configId === "thought_level") assert.ok(["low", "medium", "high"].includes(params.value));
-      if (params.configId === "mode") assert.ok(["default", "auto"].includes(params.value));
+      if (params.configId === "mode") assert.ok(permissionValues.includes(params.value));
       if (mode === "models-reject") return fail(id, -32602);
       if (mode !== "models-unconfirmed") {
         if (params.configId === "engine" || params.configId === "model") selectedModel = params.value;
@@ -128,6 +135,9 @@ reader.on("line", (line) => {
     case "session/prompt": {
       assert.equal(params.sessionId, sessionId);
       record(method, params);
+      if (mode === "permissions-quota") {
+        return send({ id, error: { code: -32001, message: "RESOURCE_EXHAUSTED: Quota exceeded. Retry in 25m." } });
+      }
       const prompt = params.prompt[0].text;
       if (prompt === "model-update") {
         selectedModel = "model-b";

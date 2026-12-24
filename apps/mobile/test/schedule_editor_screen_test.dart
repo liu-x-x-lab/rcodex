@@ -125,6 +125,10 @@ void main() {
       250,
       scrollable: find.byType(Scrollable).first,
     );
+    // 输入框的滚动动画结束后，再定位到未被底部保存栏遮挡的位置。
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('执行方式'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('执行方式'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('会话巡检'));

@@ -6,6 +6,7 @@
  */
 
 #include "board_power.h"
+#include "board_gateway_client.h"
 #include "audio.h"
 #include "bsp/esp32_p4_wifi6_touch_lcd_4b.h"
 #include "driver/gpio.h"
@@ -13,6 +14,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <stddef.h>
 
 static const char *TAG = "board_power";
 
@@ -59,7 +61,10 @@ static void apply_level(board_power_level_t level, bool force)
     } else {
         apply_backlight(s_brightness);
     }
+    bool waking = s_level == BOARD_POWER_SCREEN_OFF && level != BOARD_POWER_SCREEN_OFF;
     s_level = level;
+    // 物理按键与触控共用唤醒路径，打断息屏等待。
+    if (waking) board_gateway_client_request_refresh();
 }
 
 static void power_poll_cb(void *arg)
@@ -155,7 +160,7 @@ void board_power_activity(void)
 
 bool board_power_consume_wake(void)
 {
-    bool was_off = s_forced_off || s_level == BOARD_POWER_SCREEN_OFF;
+    bool was_off = s_forced_off || s_level != BOARD_POWER_ACTIVE;
     board_power_activity();
     return was_off;
 }

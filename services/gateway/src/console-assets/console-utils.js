@@ -1,4 +1,4 @@
-import { questionIndex, inputQuestionView } from "./console-input-request.js?v=structured-questions-20261016-schedule-recovery-20261020";
+import { questionIndex, inputQuestionView } from "./console-input-request.js?v=structured-questions-20261016-schedule-recovery-20261020-question-collapse-20261201";
 import {
   messageContextSignature,
   normalizeMessageAttachments,
@@ -342,7 +342,9 @@ export function tokenUsageFromMessage(message) {
     return null;
   }
   const sourceProvider = typeof jsonPayload.sourceProvider === "string" ? jsonPayload.sourceProvider : "";
-  const isAcpProvider = sourceProvider === "antigravity" || sourceProvider === "deveco-code";
+  const isAcpProvider = jsonPayload.sourceProtocol === "acp"
+    || sourceProvider === "antigravity"
+    || sourceProvider === "deveco-code";
   const hasTurnUsage = Boolean(tokenUsage.turnUsage && typeof tokenUsage.turnUsage === "object");
   const total = tokenBlockFromEvent(tokenUsage.total || {});
   const eventLast = tokenBlockFromEvent(tokenUsage.last || {});

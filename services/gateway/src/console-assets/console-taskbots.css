@@ -1,0 +1,1560 @@
+/* 小助手工作台：完全对齐会话页（openclaw）的 258px 轻灰侧栏 + 通透曲线画布 + 780px 阅读列 + 会话同款输入盒与统一模型选型器。 */
+
+.taskbots-page {
+  min-width: 0;
+}
+
+#view-taskbots {
+  padding: 0;
+  max-width: none;
+}
+
+#taskbotsContent {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 复用统一工作台骨架（258px 侧栏 + 右侧柔光曲线底纹由 console-workbench-unified.css 统一提供） */
+.taskbots-workbench {
+  position: relative;
+}
+
+.taskbots-workbench > .console-workbench-main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--chat-canvas, var(--ds-canvas));
+}
+
+/* 左侧 258px 静谧小助手列表（1 Bot = 1 唯一会话，复刻 .session-list-row 质感） */
+.taskbot-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.taskbot-list-item {
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chat-secondary, var(--text-secondary));
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  transition: background-color var(--ds-fast) var(--ds-ease), box-shadow var(--ds-fast) var(--ds-ease);
+}
+
+.taskbot-list-item:hover {
+  background: var(--chat-hover, var(--ds-hover));
+  box-shadow: var(--chat-hover-shadow, none);
+}
+
+.taskbot-list-item.active {
+  background: var(--chat-selected, var(--ds-active));
+  box-shadow: var(--chat-selection-shadow, none);
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbot-list-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.taskbot-list-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.taskbot-list-item-name {
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+  font-weight: 450;
+  color: var(--chat-secondary, var(--text-secondary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskbot-list-item.active .taskbot-list-item-name {
+  color: var(--chat-ink, var(--text));
+  font-weight: 600;
+}
+
+.taskbot-list-item-sub {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskbot-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--chat-muted, var(--text-muted));
+}
+
+.taskbot-dot.tone-primary { background: var(--chat-accent, var(--primary)); }
+.taskbot-dot.tone-warn { background: var(--amber, #d97706); }
+.taskbot-dot.tone-ok { background: var(--green, #16a34a); }
+
+/* 吉祥物 SVG 与自定义图片 / GIF / 小视频头像容器 */
+.taskbot-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.taskbot-avatar svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: opacity 140ms ease;
+}
+
+.taskbot-avatar.has-loaded-media > svg {
+  opacity: 0;
+}
+
+.taskbot-avatar-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center;
+  border-radius: inherit;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.taskbot-avatar-media.is-loaded {
+  opacity: 1;
+}
+
+.taskbot-avatar-xs { width: 22px; height: 22px; border-radius: 7px; }
+.taskbot-avatar-sm { width: 28px; height: 28px; border-radius: 8px; }
+.taskbot-avatar-md { width: 32px; height: 32px; border-radius: 9px; }
+.taskbot-avatar-lg { width: 42px; height: 42px; border-radius: 12px; }
+.taskbot-avatar-xl { width: 64px; height: 64px; border-radius: 18px; }
+
+/* BOT群内的头像容器自动适配内嵌 .taskbot-avatar 填满，不额外叠加白底或外圈边框 */
+:is(.botgroup-avatar-chip, .botgroup-msg-avatar, .botgroup-stage-avatar, .botgroup-live-avatar, .botgroup-mention-option-avatar, .botgroup-member-picker-avatar) > .taskbot-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+:is(.botgroup-avatar-chip, .botgroup-msg-avatar, .botgroup-stage-avatar, .botgroup-live-avatar, .botgroup-mention-option-avatar, .botgroup-member-picker-avatar):has(> .taskbot-avatar) {
+  background: transparent;
+}
+
+/* 顶部极简透明页头（与会话页 44px 工具条对齐） */
+.taskbots-topbar {
+  flex: none;
+  min-height: 46px;
+  padding: 6px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: transparent;
+}
+
+.taskbots-topbar-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.taskbots-topbar-title {
+  margin: 0;
+  font-size: var(--font-size-section);
+  line-height: var(--line-height-section);
+  font-weight: 600;
+  color: var(--chat-ink, var(--text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.taskbots-topbar-sub {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 轻盈分段切换胶囊 */
+.taskbots-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--chat-list, var(--ds-sidebar)) 82%, transparent);
+  flex: none;
+}
+
+.taskbots-seg-btn {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chat-secondary, var(--text-secondary));
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background-color var(--ds-fast) var(--ds-ease), color var(--ds-fast) var(--ds-ease);
+}
+
+.taskbots-seg-btn:hover {
+  color: var(--chat-ink, var(--text));
+  background: color-mix(in srgb, var(--chat-hover, var(--ds-hover)) 70%, transparent);
+}
+
+.taskbots-seg-btn.active {
+  background: var(--chat-paper, var(--ds-surface));
+  color: var(--chat-ink, var(--text));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.taskbot-pill-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chat-accent, var(--primary)) 16%, transparent);
+  color: var(--chat-accent, var(--primary));
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+}
+
+.taskbot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  background: var(--chat-hover, var(--ds-hover));
+  color: var(--chat-secondary, var(--text-secondary));
+  white-space: nowrap;
+}
+
+.taskbot-badge.tone-primary {
+  background: color-mix(in srgb, var(--chat-accent, var(--primary)) 14%, transparent);
+  color: var(--chat-accent, var(--primary));
+}
+
+.taskbot-badge.tone-warn {
+  background: color-mix(in srgb, var(--amber, #d97706) 16%, transparent);
+  color: var(--amber, #d97706);
+}
+
+.taskbot-badge.tone-ok {
+  background: color-mix(in srgb, var(--green, #16a34a) 15%, transparent);
+  color: var(--green, #16a34a);
+}
+
+.taskbot-badge.tone-danger {
+  background: color-mix(in srgb, var(--danger, #dc2626) 15%, transparent);
+  color: var(--danger, #dc2626);
+}
+
+/* 对话主画布：复用会话页 780px 阅读列 + 通透无框助手消息 + 会话同款 .session-input-bar / .session-input-box */
+.taskbots-chat-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.taskbots-chat-feed {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 28px 18px;
+}
+
+.taskbots-chat-stream {
+  width: min(780px, 100%);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.taskbots-chat-welcome {
+  width: min(520px, 100%);
+  margin: 10vh auto 0;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.taskbots-chat-welcome h4 {
+  margin: 4px 0 0;
+  font-size: var(--font-size-dialog);
+  line-height: var(--line-height-dialog);
+  font-weight: 600;
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbots-chat-welcome p {
+  margin: 0;
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-msg-user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.taskbots-msg-user-wrap {
+  max-width: 78%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.taskbots-msg-task-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.taskbots-msg-task-id {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-msg-user-bubble {
+  max-width: 100%;
+  padding: 10px 15px;
+  border-radius: 16px;
+  border: 0;
+  background: var(--chat-selected, var(--ds-active));
+  color: var(--chat-ink, var(--text));
+  font-size: var(--font-size-section);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.taskbots-msg-bot-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.taskbots-msg-bot-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.taskbots-msg-bot-name {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: 600;
+  color: var(--chat-secondary, var(--text-secondary));
+}
+
+.taskbots-msg-bot-meta {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-msg-bot-body {
+  padding-inline-start: 30px;
+  font-size: var(--font-size-section);
+  line-height: 1.55;
+  color: var(--chat-ink, var(--text));
+  word-break: break-word;
+}
+
+.taskbots-changed-files {
+  margin-inline-start: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--chat-hover, var(--ds-hover)) 52%, transparent);
+  padding: 6px 12px;
+}
+
+.taskbots-changed-files summary {
+  cursor: pointer;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-secondary, var(--text-secondary));
+  font-weight: 500;
+}
+
+.taskbots-changed-files .taskbots-pre {
+  margin-top: 8px;
+}
+
+/* 对话内联任务确认卡：去四周硬框，用轻左竖标与柔和语义底面融入对话流 */
+.taskbots-inline-task-card {
+  margin-inline-start: 30px;
+  padding: 12px 14px;
+  border: 0;
+  border-inline-start: 3px solid color-mix(in srgb, var(--amber, #d97706) 68%, transparent);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--amber, #d97706) 5.5%, var(--chat-paper, var(--ds-surface)));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.taskbots-inline-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.taskbots-inline-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.taskbots-inline-card-title {
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+  font-weight: 600;
+  color: var(--chat-ink, var(--text));
+  word-break: break-word;
+}
+
+.taskbots-inline-note-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--chat-edge, var(--ds-border));
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: var(--chat-canvas, var(--ds-canvas));
+  color: var(--chat-ink, var(--text));
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+}
+
+.taskbots-inline-note-input:focus {
+  outline: none;
+  border-color: var(--chat-accent, var(--primary));
+}
+
+.taskbots-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-accent, var(--primary));
+  font-weight: 500;
+}
+
+.taskbots-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--chat-accent, var(--primary));
+  animation: taskbots-live-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes taskbots-live-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+/* 执行中实时轨迹：去多重边框盒子，改左侧细导轨 + 极轻底面，与会话页执行过程调性一致 */
+.taskbots-live-panel {
+  margin-inline-start: 30px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--chat-ink, var(--text)) 11%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.taskbots-live-steps {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 2px 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.taskbots-live-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-secondary, var(--text-secondary));
+}
+
+.taskbots-live-step.is-done {
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-live-step.is-running {
+  color: var(--chat-ink, var(--text));
+  font-weight: 500;
+}
+
+.taskbots-live-step.is-failed {
+  color: var(--danger, #dc2626);
+}
+
+.taskbots-live-step-mark {
+  flex: none;
+  width: 14px;
+  text-align: center;
+}
+
+.taskbots-live-step.is-running .taskbots-live-step-mark {
+  color: var(--chat-accent, var(--primary));
+  animation: taskbots-live-pulse 1.5s ease-in-out infinite;
+}
+
+.taskbots-live-step-text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.taskbots-live-step-text.is-cmd {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: var(--line-height-code);
+}
+
+.taskbots-live-reasoning {
+  max-height: 140px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: color-mix(in srgb, var(--chat-hover, var(--ds-hover)) 52%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.taskbots-live-section-tag {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+  font-weight: 600;
+}
+
+.taskbots-live-reasoning-text {
+  font-size: var(--font-size-meta);
+  line-height: 1.5;
+  color: var(--chat-secondary, var(--text-secondary));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.taskbots-live-preview {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: color-mix(in srgb, var(--chat-accent, var(--primary)) 5%, transparent);
+  color: var(--chat-secondary, var(--text-secondary));
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.taskbots-msg-bot-body p {
+  margin-block: 0.45em;
+}
+
+.taskbots-msg-bot-body pre {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--chat-hover, var(--ds-hover)) 60%, var(--chat-paper, var(--ds-surface)));
+  border: 0;
+  overflow-x: auto;
+}
+
+.taskbots-inline-link {
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chat-muted, var(--text-muted));
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  cursor: pointer;
+}
+
+.taskbots-inline-link:hover {
+  background: var(--chat-hover, var(--ds-hover));
+  color: var(--chat-ink, var(--text));
+}
+
+/* 对话底部输入框：直接复用 .session-input-bar / .session-input-box / .session-composer-toolbar / .session-send-button，
+   并以更高优先级清除 console-admin-fields.css 与 console-workbench-unified.css 对管理页 textarea 的外框、阴影与 120px 最小高度覆盖。 */
+.taskbots-input-bar {
+  flex: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+#view-taskbots.console-admin-page.console-workbench-page .taskbots-input-bar .session-input-box {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+  min-height: 88px;
+  padding: 4px 6px;
+  gap: 0;
+}
+
+#view-taskbots.console-admin-page.console-workbench-page .taskbots-input-bar .session-composer-body {
+  min-width: 0;
+}
+
+#view-taskbots.console-admin-page.console-workbench-page .taskbots-input-bar .session-input-box textarea,
+#view-taskbots.console-admin-page.console-workbench-page .taskbots-input-bar .session-input-box textarea:hover,
+#view-taskbots.console-admin-page.console-workbench-page .taskbots-input-bar .session-input-box textarea:focus,
+#view-taskbots.console-admin-page.console-workbench-page .taskbots-input-bar .session-input-box textarea:focus-visible {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 38px;
+  max-height: 126px;
+  padding: 8px 8px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: 0;
+  resize: none;
+  overflow-y: hidden;
+  color: var(--chat-ink, var(--text));
+  font-size: var(--font-size-section);
+  line-height: 1.5;
+}
+
+.taskbots-composer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: auto;
+  min-width: 0;
+}
+
+.taskbots-clear-btn {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-clear-btn:hover {
+  background: var(--chat-hover, var(--ds-hover));
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbots-clear-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 弹窗与配置页中与会话页同款的统一模型触发器 */
+.taskbots-model-picker-field-btn {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--chat-edge, var(--ds-border));
+  border-radius: var(--ds-radius-control, 6px);
+  background: var(--chat-canvas, var(--ds-canvas));
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbots-model-picker-field-btn:hover:not(:disabled),
+.taskbots-model-picker-field-btn[aria-expanded="true"] {
+  border-color: var(--ds-border-strong, var(--chat-edge));
+  background: var(--chat-hover, var(--ds-hover));
+}
+
+.taskbots-picker-provider-pill {
+  flex: 0 0 auto;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+  white-space: nowrap;
+}
+
+/* 二级内容区（记忆与人格 / 配置）：去四周边框，靠单层柔和纸面与留白分区 */
+.taskbots-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 24px 28px;
+}
+
+.taskbots-body-inner {
+  width: min(980px, 100%);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.taskbots-card {
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--chat-paper, var(--ds-surface)) 86%, var(--chat-canvas, var(--ds-canvas)));
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.taskbots-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.taskbots-card-title {
+  margin: 0;
+  font-size: var(--font-size-section);
+  line-height: var(--line-height-section);
+  font-weight: 600;
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbots-meta-note {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.taskbots-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.taskbots-field.full {
+  grid-column: 1 / -1;
+}
+
+.taskbots-field label {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-secondary, var(--text-secondary));
+  font-weight: 500;
+}
+
+.taskbots-input,
+.taskbots-select,
+.taskbots-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--chat-edge, var(--ds-border));
+  border-radius: var(--ds-radius-control, 6px);
+  padding: 7px 10px;
+  background: var(--chat-canvas, var(--ds-canvas));
+  color: var(--chat-ink, var(--text));
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+}
+
+.taskbots-ghost-select {
+  appearance: auto;
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--chat-secondary, var(--text-secondary));
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  max-width: 220px;
+  cursor: pointer;
+}
+
+.taskbots-ghost-select:hover,
+.taskbots-ghost-select:focus-visible {
+  background: var(--chat-hover, var(--ds-hover));
+  color: var(--chat-ink, var(--text));
+  outline: none;
+}
+
+.taskbots-ghost-select option,
+.taskbots-select option {
+  background: var(--chat-paper, var(--ds-surface));
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbots-textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+.taskbots-textarea.code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: var(--line-height-code);
+  min-height: 300px;
+}
+
+.taskbots-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.taskbots-split {
+  display: grid;
+  grid-template-columns: minmax(230px, 280px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.taskbots-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.taskbots-sublist-row {
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--chat-secondary, var(--text-secondary));
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background-color var(--ds-fast) var(--ds-ease);
+}
+
+.taskbots-sublist-row:hover {
+  background: var(--chat-hover, var(--ds-hover));
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbots-sublist-row.active {
+  background: var(--chat-selected, var(--ds-active));
+  color: var(--chat-ink, var(--text));
+  box-shadow: var(--chat-selection-shadow, none);
+}
+
+.taskbots-sublist-title {
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.taskbots-markdown-box {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--chat-hover, var(--ds-hover)) 44%, transparent);
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+  overflow-x: auto;
+  word-break: break-word;
+}
+
+.taskbots-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--chat-hover, var(--ds-hover)) 48%, transparent);
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: var(--line-height-code);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.taskbots-notice-bar {
+  padding: 10px 14px;
+  border: 0;
+  border-inline-start: 3px solid color-mix(in srgb, var(--amber, #d97706) 72%, transparent);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--amber, #d97706) 7%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.taskbots-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--chat-muted, var(--text-muted));
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+}
+
+/* 可视化 Orca 吉祥物点选器（图标网格 + 配饰胶囊 + 彩色圆点） */
+.taskbots-avatar-studio {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--chat-canvas, var(--ds-canvas));
+}
+
+.taskbots-avatar-preview-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.taskbots-avatar-preview-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.taskbots-avatar-upload-btn {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--chat-hover, var(--ds-hover));
+  color: var(--chat-ink, var(--text));
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--ds-fast) var(--ds-ease), color var(--ds-fast) var(--ds-ease);
+}
+
+.taskbots-avatar-upload-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--chat-accent, var(--primary)) 12%, transparent);
+  color: var(--chat-accent, var(--primary));
+}
+
+.taskbots-avatar-upload-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.taskbots-avatar-hint {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-avatar-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.taskbots-chip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.taskbots-mascot-chip {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--chat-paper, var(--ds-surface));
+  color: var(--chat-secondary, var(--text-secondary));
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  cursor: pointer;
+}
+
+.taskbots-mascot-chip:hover {
+  background: var(--chat-hover, var(--ds-hover));
+  color: var(--chat-ink, var(--text));
+}
+
+.taskbots-mascot-chip.active {
+  border-color: var(--chat-accent, var(--primary));
+  background: color-mix(in srgb, var(--chat-accent, var(--primary)) 10%, var(--chat-paper, var(--ds-surface)));
+  color: var(--chat-accent, var(--primary));
+  font-weight: 600;
+}
+
+.taskbots-swatch-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform var(--ds-fast) var(--ds-ease);
+}
+
+.taskbots-swatch-btn:hover {
+  transform: scale(1.1);
+}
+
+.taskbots-swatch-btn.active {
+  border-color: var(--chat-ink, var(--text));
+  box-shadow: 0 0 0 2px var(--chat-paper, var(--ds-surface)) inset;
+}
+
+.taskbots-swatch-coral { background: #F06543; }
+.taskbots-swatch-ocean { background: #2563EB; }
+.taskbots-swatch-iris { background: #7C3AED; }
+.taskbots-swatch-moss { background: #16A34A; }
+.taskbots-swatch-amber { background: #D97706; }
+.taskbots-swatch-rose { background: #E11D48; }
+.taskbots-swatch-cyan { background: #0891B2; }
+.taskbots-swatch-slate { background: #475569; }
+
+/* 弹窗复刻全站 .claw-dialog 柔影浮层（低于 console-model-picker 的 z-index: 1600） */
+.taskbots-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 300);
+  background: var(--ds-scrim, rgb(18 18 16 / 34%));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.taskbots-modal {
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: var(--ds-radius-dialog, 14px);
+  border: 0;
+  background: var(--chat-paper, var(--ds-surface));
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--ds-shadow-modal);
+}
+
+.taskbots-modal h3 {
+  margin: 0;
+  font-size: var(--font-size-dialog);
+  line-height: var(--line-height-dialog);
+  color: var(--chat-ink, var(--text));
+}
+
+/* 骨架屏加载态（复用全站 session-restore-breathe 与 session-restore-line 视觉语言） */
+.taskbot-sidebar-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px;
+  animation: session-restore-breathe 1.6s ease-in-out infinite;
+}
+
+.taskbot-skeleton-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+}
+
+.taskbot-skeleton-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: none;
+  background: color-mix(in srgb, var(--text-muted) 16%, var(--surface-subtle));
+}
+
+.taskbot-skeleton-lines {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.taskbot-skeleton-title-bar {
+  width: 132px;
+  height: 12px;
+}
+
+.taskbot-skeleton-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  animation: session-restore-breathe 1.6s ease-in-out infinite;
+}
+
+.taskbot-skeleton-tab-pill {
+  width: 58px;
+  height: 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text-muted) 14%, var(--surface-subtle));
+}
+
+.taskbots-chat-skeleton {
+  width: min(780px, 100%);
+  margin-inline: auto;
+}
+
+.taskbots-skeleton-composer {
+  width: min(780px, 100%);
+  margin-inline: auto;
+  height: 88px;
+  animation: session-restore-breathe 1.6s ease-in-out infinite;
+}
+
+.taskbots-brain-skeleton {
+  animation: session-restore-breathe 1.6s ease-in-out infinite;
+}
+
+.taskbot-skeleton-doc-row {
+  padding: 10px 11px;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.taskbot-skeleton-editor-card {
+  min-height: 280px;
+  gap: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskbot-sidebar-skeleton,
+  .taskbot-skeleton-tabs,
+  .taskbots-skeleton-composer,
+  .taskbots-brain-skeleton {
+    animation: none;
+  }
+}
+
+/* 人格首次引导条：无外框，用轻左竖标和极淡底色引导 */
+.taskbots-persona-guide {
+  padding: 12px 16px;
+  border: 0;
+  border-inline-start: 3px solid color-mix(in srgb, var(--chat-accent, var(--primary)) 58%, transparent);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--chat-accent, var(--primary)) 5%, var(--chat-paper, var(--ds-surface)));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.taskbots-persona-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.taskbots-persona-guide-head > div {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--font-size-content);
+  line-height: var(--line-height-content);
+  color: var(--chat-ink, var(--text));
+}
+
+/* 记忆与人格满高自适应工作台：摆脱 console-admin-fields.css 对 textarea 的 120px 硬覆盖，桌面宽屏双栏各自独立滚动 */
+.taskbots-brain-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px 20px 18px;
+}
+
+.taskbots-brain-inner {
+  width: min(1240px, 100%);
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 12px;
+}
+
+.taskbots-brain-toolbar {
+  padding: 8px 4px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: none;
+}
+
+.taskbots-brain-status {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.taskbots-brain-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+}
+
+.taskbots-completeness-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chat-accent, var(--primary)) 10%, transparent);
+}
+
+.taskbots-completeness-label {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: 600;
+  color: var(--chat-accent, var(--primary));
+  white-space: nowrap;
+}
+
+.taskbots-progress-track {
+  display: inline-flex;
+  width: 64px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--chat-muted, var(--text-muted)) 22%, transparent);
+}
+
+.taskbots-progress-track.is-compact {
+  width: 72px;
+  height: 4px;
+}
+
+.taskbots-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 180ms ease;
+}
+
+.taskbots-progress-fill.tone-primary {
+  background: var(--chat-accent, var(--primary));
+}
+
+.taskbots-progress-fill.tone-warn {
+  background: var(--amber, #d97706);
+}
+
+.taskbots-progress-fill.tone-danger {
+  background: var(--red, #dc2626);
+}
+
+.taskbots-brain-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(220px, 256px) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 14px;
+}
+
+.taskbots-brain-nav {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 10px;
+  border: 0;
+  background: color-mix(in srgb, var(--chat-list, var(--ds-sidebar)) 76%, transparent);
+  gap: 3px;
+}
+
+.taskbots-sublist-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.taskbots-size-tag {
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.taskbots-sublist-section-label {
+  padding: 10px 10px 3px;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: 600;
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-sublist-section-label.is-first {
+  padding-top: 4px;
+}
+
+.taskbots-sublist-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-right: 8px;
+  margin-top: 4px;
+}
+
+.taskbots-sublist-section-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.taskbots-sublist-empty {
+  padding: 8px 10px;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+}
+
+.taskbots-brain-editor-card {
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.taskbots-brain-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--chat-rule, rgb(0 0 0 / 5%));
+  flex: none;
+}
+
+.taskbots-brain-doc-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.taskbots-doc-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--chat-hover, var(--ds-hover));
+  gap: 2px;
+}
+
+.taskbots-doc-mode-btn {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--chat-secondary, var(--text-secondary));
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--ds-fast, 140ms) ease, color var(--ds-fast, 140ms) ease;
+}
+
+.taskbots-doc-mode-btn.active {
+  background: var(--chat-paper, var(--ds-surface));
+  color: var(--chat-ink, var(--text));
+  font-weight: 600;
+  box-shadow: var(--chat-selection-shadow, none);
+}
+
+.taskbots-brain-path-field {
+  padding: 10px 16px 0;
+  flex: none;
+}
+
+.taskbots-brain-editor-surface {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--chat-canvas, var(--ds-canvas));
+}
+
+/* 高优先级覆盖 console-admin-fields.css 的 min-height: 120px，让文档编辑框自适应铺满视口剩余高度 */
+#view-taskbots.console-admin-page.console-workbench-page #taskbotDocEditor,
+#view-taskbots.console-admin-page.console-workbench-page #taskbotDocEditor:hover,
+#view-taskbots.console-admin-page.console-workbench-page #taskbotDocEditor:focus,
+#view-taskbots.console-admin-page.console-workbench-page #taskbotDocEditor:focus-visible {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: clamp(360px, calc(100vh - 330px), 780px);
+  padding: 16px 18px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: 0;
+  resize: none;
+  overflow-y: auto;
+  tab-size: 2;
+  color: var(--chat-ink, var(--text));
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: 1.65;
+}
+
+.taskbots-brain-preview {
+  flex: 1 1 auto;
+  min-height: clamp(360px, calc(100vh - 330px), 780px);
+  overflow-y: auto;
+  padding: 18px 22px;
+  color: var(--chat-ink, var(--text));
+  font-size: var(--font-size-reading);
+  line-height: var(--line-height-reading);
+  word-break: break-word;
+}
+
+.taskbots-brain-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--chat-rule, rgb(0 0 0 / 5%));
+  background: transparent;
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  color: var(--chat-muted, var(--text-muted));
+  flex: none;
+}
+
+.taskbots-brain-foot-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 980px) {
+  .taskbots-brain-body {
+    overflow-y: auto;
+    padding: 12px 14px 20px;
+  }
+  .taskbots-brain-inner {
+    flex: 0 0 auto;
+  }
+  .taskbots-split,
+  .taskbots-brain-split,
+  .taskbots-form-grid,
+  .taskbots-avatar-studio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .taskbots-brain-nav {
+    max-height: 220px;
+  }
+  #view-taskbots.console-admin-page.console-workbench-page #taskbotDocEditor,
+  .taskbots-brain-preview {
+    min-height: 420px;
+  }
+  .taskbots-chat-feed {
+    padding-inline: 14px;
+  }
+}

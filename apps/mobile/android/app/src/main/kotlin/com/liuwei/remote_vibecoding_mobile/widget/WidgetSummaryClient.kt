@@ -64,6 +64,15 @@ class WidgetSummaryClient(private val context: Context) {
     }
 
     private fun fetchSummaryFrom(baseUrl: String, token: String): FetchedWidgetSummary {
+        if (RelayE2eeCryptoNative.parseRelayTarget(baseUrl, "/widget/summary") != null) {
+            val e2eeResponse = sharedE2eeClient(context).fetchGet(
+                baseUrl = baseUrl,
+                innerPath = "/widget/summary",
+                token = token,
+            )
+            return decodeSummaryResponse(e2eeResponse.statusCode, e2eeResponse.body)
+        }
+
         // 小组件后台刷新必须一次请求拿到全部信息，避免桌面刷新时串行打多个接口拖慢 CF 链路。
         val connection = (URL("$baseUrl/widget/summary").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -75,19 +84,26 @@ class WidgetSummaryClient(private val context: Context) {
 
         try {
             val statusCode = connection.responseCode
-            if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                throw WidgetSummaryException("unauthorized")
+            val body = if (statusCode in 200..299) {
+                connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else {
+                ""
             }
-            if (statusCode !in 200..299) {
-                throw WidgetSummaryException("http_$statusCode")
-            }
-
-            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val summary = WidgetSummaryJsonParser.parse(JSONObject(body))
-            return FetchedWidgetSummary(summary, body)
+            return decodeSummaryResponse(statusCode, body)
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun decodeSummaryResponse(statusCode: Int, body: String): FetchedWidgetSummary {
+        if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            throw WidgetSummaryException("unauthorized")
+        }
+        if (statusCode !in 200..299) {
+            throw WidgetSummaryException("http_$statusCode")
+        }
+        val summary = WidgetSummaryJsonParser.parse(JSONObject(body))
+        return FetchedWidgetSummary(summary, body)
     }
 
     private fun probeGateway(baseUrl: String): Boolean {
@@ -124,7 +140,7 @@ class WidgetSummaryClient(private val context: Context) {
         }.getOrNull()
     }
 
-    private fun persistCachedSummary(config: WidgetAuthConfig, body: String) {
+    internal fun persistCachedSummary(config: WidgetAuthConfig, body: String) {
         // 只缓存已经成功解析过的原始 JSON，失败时展示旧成功状态，避免瞬时网络抖动覆盖桌面。
         preferences.edit()
             .putString(CACHED_SUMMARY_BODY_KEY, body)
@@ -137,6 +153,23 @@ class WidgetSummaryClient(private val context: Context) {
         private const val CACHED_SUMMARY_BODY_KEY = "rcodex_widget_last_summary_json"
         private const val CACHED_SUMMARY_SAVED_AT_KEY = "rcodex_widget_last_summary_saved_at"
         private const val CACHED_SUMMARY_IDENTITY_KEY = "rcodex_widget_last_summary_identity"
+
+        @Volatile
+        private var e2eeClient: RelayE2eeNativeClient? = null
+
+        private fun sharedE2eeClient(context: Context): RelayE2eeNativeClient {
+            return e2eeClient ?: synchronized(this) {
+                e2eeClient ?: RelayE2eeNativeClient(
+                    pinLookup = { gatewayId ->
+                        val prefs = context.applicationContext.getSharedPreferences(
+                            "FlutterSharedPreferences",
+                            Context.MODE_PRIVATE,
+                        )
+                        RelayE2eeNativeClient.readPinnedPublicKey(prefs, gatewayId)
+                    },
+                ).also { e2eeClient = it }
+            }
+        }
     }
 }
 

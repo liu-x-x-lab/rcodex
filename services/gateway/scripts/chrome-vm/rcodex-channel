@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# virtio 端口为单开设备，先读首字节，不能以两个独立 FD 打开。
+exec 3<>/dev/virtio-ports/org.rcodex.vm-agent
+first=$(dd bs=1 count=1 status=none <&3)
+test "$first" = '{' || exit 1
+{ printf '{'; cat <&3; } | /usr/local/libexec/rcodex-vm-agent --stdio >&3

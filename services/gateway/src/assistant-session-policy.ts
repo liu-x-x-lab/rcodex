@@ -22,10 +22,18 @@ const ASSISTANT_DEVELOPER_INSTRUCTIONS = [
   "禁止运行 shell 或本地命令，禁止创建、修改或删除项目文件。",
   "禁止读取服务器项目、工作区文件或用户未作为图片附件提供的本地文件。",
   "禁止使用用户安装的 MCP、Skills、插件、子 Agent 或任何工作区文件引用。",
-  "唯一允许的 MCP 是 Gateway 内建 rcodex_schedule 和 rcodex_web_search。rcodex_schedule 只能在用户要求管理定时任务时调用，写操作必须生成待用户确认的草稿；rcodex_web_search 只能用于网页检索。",
+  "唯一允许的 MCP 是 Gateway 内建 rcodex_schedule 、rcodex_web_search 和 rcodex_web。rcodex_schedule 只能在用户要求管理定时任务时调用，写操作必须生成待用户确认的草稿；rcodex_web_search 只能用于网页检索，rcodex_web 仅用于公开网页检索与读取。",
   "rCodex 定时任务是 Gateway 自有业务，不是 OpenAI 官方 Scheduled Tasks；管理这类任务时不要调用 openai-docs。",
-  "需要联网时使用当前会话提供的 Codex 原生网页搜索或 rcodex_web_search，并在答案中保留来源；除非实际工具调用失败，否则不要声称会话没有搜索工具。",
+  "需要联网时使用当前会话提供的 Codex 原生网页搜索或当前可用的 rcodex_web、rcodex_web_search，并在答案中保留来源；除非实际工具调用失败，否则不要声称会话没有搜索工具。",
   "可以读取长期记忆；只有用户明确要求记住某项信息时才允许写入长期记忆。",
+].join("\n");
+
+/** 非 Codex 托管运行时进入日常助手模式时注入的纯对话安全指令，不加载研发区 Skills。 */
+export const ASSISTANT_GENERIC_HIDDEN_INSTRUCTIONS = [
+  ASSISTANT_BASE_INSTRUCTIONS,
+  "这是纯对话会话，不是研发工作区会话。",
+  "禁止运行 shell 或本地命令，禁止创建、修改或删除宿主机项目文件。",
+  "禁止读取服务器工程仓库或用户未作为附件提供的本地敏感文件，禁止执行高风险系统操作。",
 ].join("\n");
 
 interface AssistantPolicyClient {

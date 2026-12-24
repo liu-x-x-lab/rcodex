@@ -112,7 +112,9 @@ export function buildClaudeCodeProcessEnv(
   delete processEnv.ANTHROPIC_API_KEY;
   delete processEnv.CLAUDE_CONFIG_DIR;
 
-  processEnv.CLAUDE_CONFIG_DIR = config.homePath;
+  // 空字符串会被部分 CLI 版本当成真实目录，导致读不到登录态；未配置时不传，使用 CLI 默认目录。
+  const homePath = config.homePath?.trim();
+  if (homePath) processEnv.CLAUDE_CONFIG_DIR = homePath;
   processEnv.CLAUDE_AGENT_SDK_CLIENT_APP =
     "rcodex-gateway/claude-code-provider";
 

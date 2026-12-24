@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../models/approval_rule.dart';
 import '../theme/app_theme_tokens.dart';
 import 'settings_surface.dart';
@@ -21,6 +22,7 @@ class ApprovalRulesSummaryStrip extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return SettingsSurface(
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
       child: Row(
         children: [
           Icon(
@@ -31,7 +33,7 @@ class ApprovalRulesSummaryStrip extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              AppText.rulesSummary(totalRules, projectCount),
+              SessionText.rulesSummary(totalRules, projectCount),
               style: textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.w700,
@@ -108,7 +110,7 @@ class ApprovalRuleConsoleCard extends StatelessWidget {
       child: InkWell(
         onTap: onToggleExpanded,
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -164,7 +166,7 @@ class ApprovalRuleConsoleCard extends StatelessWidget {
                 ],
               ),
               if (expanded) ...[
-                const SizedBox(height: 20),
+                const SizedBox(height: 12),
                 _RuleDetailBlock(
                   title: context.tr('完整项目'),
                   body: rule.workspacePath,
@@ -214,6 +216,7 @@ class ApprovalRulesEmptyPanel extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return SettingsSurface(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

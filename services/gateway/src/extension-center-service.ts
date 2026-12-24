@@ -85,12 +85,18 @@ export interface ExtensionClaudeCodeCatalog {
   ): Promise<GatewayExtensionList<GatewayRuntimeExtensionItem>>;
 }
 
+export interface ExtensionCenterSkillMatcher {
+  hasManagedSkill(skillId: string): boolean;
+  getSkillProjectionInputs?: () => Array<{ id: string; name: string; enabled: boolean }>;
+}
+
 export interface ExtensionCenterServiceOptions {
   codexCatalogForProvider?: (providerId: string) => ExtensionCodexCatalog;
   claudeCodeCatalog?: ExtensionClaudeCodeCatalog;
   isPiAgentInstalled?: () => Promise<boolean>;
   deepSeekHarnessCatalog?: ExtensionDeepSeekHarnessCatalog;
   piAgentCatalog?: ExtensionPiAgentCatalog;
+  skillCenterManager?: ExtensionCenterSkillMatcher;
   categoryCacheTtlMs?: number;
   now?: () => number;
 }
@@ -182,7 +188,81 @@ export class ExtensionCenterService {
     }
   }
 
+  invalidateCategoryCache(category?: ExtensionCategoryId): void {
+    if (!category) {
+      this.categoryCache.clear();
+      return;
+    }
+    const marker = `\0${category}\0`;
+    for (const key of this.categoryCache.keys()) {
+      if (key.includes(marker)) {
+        this.categoryCache.delete(key);
+      }
+    }
+  }
+
   private async listCategoryUncached(
+    source: GatewayExtensionSource,
+    category: ExtensionCategoryId,
+    capability: GatewayExtensionCategory,
+    query: ExtensionCategoryQuery,
+  ): Promise<GatewayExtensionCategoryList> {
+    const result = await this.fetchCategoryUncached(source, category, capability, query);
+    if (category === "skills") {
+      return this.annotateGatewayManagedSkills(result);
+    }
+    return result;
+  }
+
+  private annotateGatewayManagedSkills(
+    list: GatewayExtensionCategoryList,
+  ): GatewayExtensionCategoryList {
+    const managedByName = new Map<string, string>();
+    for (const skill of this.options.skillCenterManager?.getSkillProjectionInputs?.() ?? []) {
+      if (!skill.enabled) continue;
+      managedByName.set(skill.id.toLowerCase(), skill.id);
+      if (skill.name.trim()) {
+        managedByName.set(skill.name.trim().toLowerCase(), skill.id);
+      }
+    }
+    const items = list.items.map((rawItem) => {
+      if (!rawItem || typeof rawItem !== "object") return rawItem;
+      const item = rawItem as Record<string, unknown>;
+      if (item.managedBy === "gateway") return rawItem;
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      if (name.startsWith("rcodex-skill--")) {
+        const id = name.slice("rcodex-skill--".length).trim();
+        return {
+          ...item,
+          managedBy: "gateway",
+          ...(id ? { gatewaySkillId: id } : {}),
+        };
+      }
+      if (item.scope === "workspace" || item.scope === "repo") {
+        return {
+          ...item,
+          managedBy: item.managedBy ?? "workspace",
+        };
+      }
+      if (item.scope === "global" && name) {
+        const matchedGatewayId = managedByName.get(name.toLowerCase());
+        if (matchedGatewayId) {
+          return {
+            ...item,
+            managedBy: "gateway",
+            gatewaySkillId: matchedGatewayId,
+          };
+        }
+      }
+      return {
+        ...item,
+        managedBy: item.managedBy ?? "provider-native",
+      };
+    });
+    return { ...list, items };
+  }
+
+  private async fetchCategoryUncached(
     source: GatewayExtensionSource,
     category: ExtensionCategoryId,
     capability: GatewayExtensionCategory,

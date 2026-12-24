@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_vibecoding_mobile/models/gateway_event.dart';
@@ -277,17 +279,22 @@ void main() {
       compaction.details!.singleWhere((d) => d.title == '压缩摘要').body,
       '# 任务背景\n真实上下文',
     );
-    var reads = 0;
+    const first = '# 完整上下文\n';
+    const last = '尾部内容';
+    final next = utf8.encode(first).length;
+    final requests = <(String, int)>[];
     await tester.pumpWidget(
       MaterialApp(
         home: HistoricalDiffScope(
           load: (ref, offset) async {
-            reads++;
+            requests.add((ref, offset));
+            final text = offset == 0 ? first : last;
             return {
               'contentRef': ref,
-              'text': '# 完整上下文\n尾部内容',
-              'startByte': 0,
-              'endByte': 35,
+              'text': text,
+              'startByte': offset,
+              'endByte': offset + utf8.encode(text).length,
+              if (offset == 0) 'nextOffset': next,
               'omittedBytes': 0,
             };
           },
@@ -300,23 +307,36 @@ void main() {
       ),
     );
     expect(find.text('压缩摘要'), findsNothing);
-    expect(reads, 0);
+    expect(requests, isEmpty);
     await tester.tap(find.text('上下文已压缩'));
-    await tester.pump();
+    // 展开首帧已构建详情，但手风琴仍在裁剪链接的点击区域。
+    await tester.pumpAndSettle();
     expect(find.text('150000 tokens'), findsOneWidget);
     expect(find.text('压缩摘要'), findsOneWidget);
     expect(find.textContaining('真实上下文'), findsOneWidget);
-    expect(reads, 0);
+    expect(requests, isEmpty);
     await tester.ensureVisible(find.text('查看完整内容'));
-    await tester.tap(find.text('查看完整内容'));
+    await tester.tap(find.text('查看完整内容').hitTestable());
     await tester.pump();
     await settleCodeReader(tester);
-    expect(reads, 1);
+    expect(requests, [('summary', 0)]);
     expect(find.byType(PiHistoricalDiffPage), findsOneWidget);
     expect(
       tester.widget<CodeDocumentView>(find.byType(CodeDocumentView)).isDiff,
       isFalse,
     );
+    String content() =>
+        tester.widget<CodeDocumentView>(find.byType(CodeDocumentView)).content;
+    expect(content(), first);
+    await tester.tap(find.text('下一页'));
+    await tester.pump();
+    await settleCodeReader(tester);
+    expect(content(), last);
+    await tester.tap(find.text('上一页'));
+    await tester.pump();
+    await settleCodeReader(tester);
+    expect(content(), first);
+    expect(requests, [('summary', 0), ('summary', next), ('summary', 0)]);
     expect(tester.takeException(), isNull);
   });
 

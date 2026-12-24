@@ -1,5 +1,6 @@
 import Flutter
 import Photos
+import UIKit
 
 final class ImageGallerySaver {
   private static let channelName = "rcodex/image_gallery"
@@ -19,6 +20,10 @@ final class ImageGallerySaver {
       }
       if call.method == "getSaveCacheDirectory" {
         self.getSaveCacheDirectory(result: result)
+        return
+      }
+      if call.method == "shareImage" {
+        self.share(call: call, result: result)
         return
       }
       guard call.method == "saveImage" else {
@@ -196,6 +201,59 @@ final class ImageGallerySaver {
       "image/heif",
     ]
     return normalized.flatMap { supported.contains($0) ? $0 : nil }
+  }
+
+  private func share(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard
+      let arguments = call.arguments as? [String: Any],
+      let path = arguments["path"] as? String,
+      normalizedMimeType(arguments["mimeType"] as? String) != nil
+    else {
+      result(FlutterError(code: "invalid_image", message: "Image arguments are invalid.", details: nil))
+      return
+    }
+
+    guard let fileURL = validatedFileURL(path: path, result: result) else {
+      return
+    }
+
+    DispatchQueue.main.async {
+      guard let presenter = Self.topViewController() else {
+        result(FlutterError(code: "share_unavailable", message: "Unable to find active view controller.", details: nil))
+        return
+      }
+      let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+      if let popover = activityVC.popoverPresentationController {
+        popover.sourceView = presenter.view
+        popover.sourceRect = CGRect(
+          x: presenter.view.bounds.midX,
+          y: presenter.view.bounds.maxY - 88,
+          width: 1,
+          height: 1
+        )
+        popover.permittedArrowDirections = []
+      }
+      presenter.present(activityVC, animated: true) {
+        result(true)
+      }
+    }
+  }
+
+  private static func topViewController() -> UIViewController? {
+    let keyWindow: UIWindow?
+    if #available(iOS 13.0, *) {
+      keyWindow = UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .flatMap { $0.windows }
+        .first { $0.isKeyWindow }
+    } else {
+      keyWindow = UIApplication.shared.keyWindow
+    }
+    var current = keyWindow?.rootViewController
+    while let presented = current?.presentedViewController {
+      current = presented
+    }
+    return current
   }
 
   private func complete(_ result: @escaping FlutterResult, value: Any?) {

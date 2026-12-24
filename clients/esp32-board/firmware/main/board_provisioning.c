@@ -84,7 +84,7 @@ static void build_pairing_info(char *board_url,
     board_config_get_device_id(board_id, sizeof(board_id));
     snprintf(board_url, board_url_len, "http://%s:%d", ip, BOARD_HTTP_PORT);
     snprintf(pairing_uri, pairing_uri_len,
-             "rcodex-board://pair?boardId=%s&boardUrl=http%%3A%%2F%%2F%s%%3A%d&name=rCodex%%20Cute%%20Board",
+             "rcodex-board://pair?boardId=%s&boardUrl=http%%3A%%2F%%2F%s%%3A%d&name=rCodex%%20Board",
              board_id, ip, BOARD_HTTP_PORT);
 }
 
@@ -176,7 +176,7 @@ static void start_wifi_setup(bool initial)
         s_setup_ssid,
         SETUP_URL,
         initial
-            ? "配网完成后，我会自动显示 Gateway 绑定二维码。"
+            ? "联网后将显示网关配对码。"
             : "输入新 WiFi；连接成功后才会删除旧 WiFi。",
         s_wifi_allow_cancel);
 }
@@ -224,7 +224,7 @@ static void start_gateway_pairing(void)
     if (!wifi_comm_is_connected()) {
         s_state = PROVISION_STATE_IDLE;
         board_ui_show_status(BOARD_UI_STATE_ERROR, "还没联网",
-                             "请先在 CFG 更换 WiFi", 6);
+                             "请先在设置中更换 WiFi", 6);
         return;
     }
 

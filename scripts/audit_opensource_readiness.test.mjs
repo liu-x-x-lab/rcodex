@@ -8,7 +8,6 @@ import { auditOpensourceReadiness } from "./audit_opensource_readiness.mjs";
 async function createMinimalValidRepo(rootDir) {
   const dirs = [
     "services/gateway/src",
-    "services/relay",
     "apps/desktop",
     "plugins/feishu",
   ];
@@ -34,7 +33,6 @@ async function createMinimalValidRepo(rootDir) {
 
   for (const pkgPath of [
     "services/gateway/package.json",
-    "services/relay/package.json",
     "apps/desktop/package.json",
     "plugins/feishu/package.json",
   ]) {
@@ -122,6 +120,23 @@ test("export 模式拦截残留的内部过程文档而 repo 模式跳过保留"
     await fs.writeFile(path.join(tmpDir, "process_log.md"), "internal log entry\n");
     await fs.mkdir(path.join(tmpDir, "docs/plans"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, "docs/plans/plan.md"), "# plan\n");
+    await fs.mkdir(path.join(tmpDir, "docs/internal/rules"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "docs/internal/rules/release-gateway.md"), "# internal\n");
+    await fs.mkdir(path.join(tmpDir, "services/relay"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "services/relay/index.ts"), "// proprietary relay\n");
+    await fs.mkdir(path.join(tmpDir, "scripts"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "scripts/archive_logs.py"), "# internal\n");
+    await fs.mkdir(path.join(tmpDir, "deploy/version/releases"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "deploy/version/releases/1.0.0.md"), "# release\n");
+    await fs.mkdir(path.join(tmpDir, "apps/desktop_flutter"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "apps/desktop_flutter/.flutter-plugins-dependencies"), "{}\n");
+    await fs.writeFile(path.join(tmpDir, "apps/desktop_flutter/README.md"), "# legacy desktop\n");
+    await fs.mkdir(path.join(tmpDir, "packages/rcodex_desktop_host"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "packages/rcodex_desktop_host/pubspec.yaml"), "name: rcodex_desktop_host\n");
+    await fs.writeFile(path.join(tmpDir, "scripts/build_desktop_flutter_local.sh"), "#!/usr/bin/env bash\n");
+    await fs.writeFile(path.join(tmpDir, "scripts/build_desktop_flutter_local.ps1"), "# legacy\n");
+    await fs.writeFile(path.join(tmpDir, "scripts/package_desktop_gateway_runtime.sh"), "#!/usr/bin/env bash\n");
+    await fs.writeFile(path.join(tmpDir, "scripts/package_desktop_gateway_runtime.ps1"), "# legacy\n");
 
     const repoResult = await auditOpensourceReadiness({ rootDir: tmpDir, mode: "repo" });
     assert.equal(repoResult.ok, true, repoResult.errors.join("\n"));
@@ -130,6 +145,17 @@ test("export 模式拦截残留的内部过程文档而 repo 模式跳过保留"
     assert.equal(exportResult.ok, false);
     assert.equal(exportResult.errors.some((e) => e.includes("process_log.md")), true);
     assert.equal(exportResult.errors.some((e) => e.includes("docs/plans")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("docs/internal")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("services/relay")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("scripts/archive_logs.py")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("deploy/version/releases")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("apps/desktop_flutter/.flutter-plugins-dependencies")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("export 模式不得包含内部文件或目录: apps/desktop_flutter")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("packages/rcodex_desktop_host")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("scripts/build_desktop_flutter_local.sh")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("scripts/build_desktop_flutter_local.ps1")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("scripts/package_desktop_gateway_runtime.sh")), true);
+    assert.equal(exportResult.errors.some((e) => e.includes("scripts/package_desktop_gateway_runtime.ps1")), true);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

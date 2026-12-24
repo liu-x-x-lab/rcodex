@@ -3,12 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../routing/app_router.dart';
+import '../../di/app_scope.dart';
+import '../../features/session_detail/state/preview_access.dart';
 import '../../l10n/app_text.dart';
 import '../../models/auth_config.dart';
 import '../../models/chat_image.dart';
-import '../../services/chat_image_loader.dart';
-import '../../services/session_image_catalog.dart';
-import '../../services/session_image_source_resolver.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_theme_tokens.dart';
 import 'session_image_rail_dock.dart';
@@ -27,6 +27,7 @@ class SessionImageRail extends StatefulWidget {
     this.suppressed = false,
     required this.maxHeight,
     this.onRetryHistory,
+    this.onRequestHistory,
   });
   final List<SessionImageItem> images;
   final AuthConfig gatewayConfig;
@@ -36,6 +37,7 @@ class SessionImageRail extends StatefulWidget {
   final bool suppressed;
   final double maxHeight;
   final VoidCallback? onRetryHistory;
+  final VoidCallback? onRequestHistory;
 
   @override
   State<SessionImageRail> createState() => _SessionImageRailState();
@@ -89,7 +91,9 @@ class _SessionImageRailState extends State<SessionImageRail> {
           : math.max(0, keys.indexOf(selectedKey ?? ''));
       final previous = _wheel;
       _wheel = FixedExtentScrollController(initialItem: _selected);
-      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      AppScope.read(
+        context,
+      ).binding.addPostFrameCallback((_) => previous.dispose());
       _keys = keys;
     }
   }
@@ -129,6 +133,7 @@ class _SessionImageRailState extends State<SessionImageRail> {
     ResolvedChatImage image,
   ) async {
     if (_previewing) return;
+    widget.onRequestHistory?.call();
     setState(() {
       _previewing = true;
       _accessibilityFocus = null;
@@ -138,28 +143,27 @@ class _SessionImageRailState extends State<SessionImageRail> {
     final namespace = widget.namespaceId;
     final session = widget.sessionId;
     var selectedKey = items[index].key;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ChatImageViewerScreen(
-          source: source,
-          initialProvider: image.provider,
-          initialSaveSource: image.saveSource,
-          initialIndex: index,
-          items: [
-            for (final item in items)
-              ChatImageViewerItem(
-                key: item.key,
-                resolveSource: (refresh) => resolveSessionImageSource(
-                  item: item,
-                  config: config,
-                  namespaceId: namespace,
-                  sessionId: session,
-                  refresh: refresh,
-                ),
+    await AppRouter.pushPage<void>(
+      context,
+      (_) => ChatImageViewerScreen(
+        source: source,
+        initialProvider: image.provider,
+        initialSaveSource: image.saveSource,
+        initialIndex: index,
+        items: [
+          for (final item in items)
+            ChatImageViewerItem(
+              key: item.key,
+              resolveSource: (refresh) => resolveSessionImageSource(
+                item: item,
+                config: config,
+                namespaceId: namespace,
+                sessionId: session,
+                refresh: refresh,
               ),
-          ],
-          onPageChanged: (index) => selectedKey = items[index].key,
-        ),
+            ),
+        ],
+        onPageChanged: (index) => selectedKey = items[index].key,
       ),
     );
     if (!mounted ||
@@ -217,6 +221,7 @@ class _SessionImageRailState extends State<SessionImageRail> {
         collapseRequestId: collapseRequestId,
         previewing: _previewing,
         accessibilityFocused: _accessibilityFocus != null,
+        onExpanded: widget.onRequestHistory,
         child: child!,
       ),
       child: RepaintBoundary(

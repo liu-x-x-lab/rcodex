@@ -324,4 +324,35 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(find.text('读取历史 · 42%'), findsOneWidget);
   });
+
+  test('支持解析 antigravity 导入来源且五项完整保留不被截断', () {
+    expect(importableThreadProviderLabel('antigravity'), 'Antigravity CLI');
+    final payload = ImportableThreadsPayload.fromJson({
+      'sources': [
+        for (final provider in [
+          'codex',
+          'claude-code',
+          'deepseek-harness',
+          'pi-agent',
+          'antigravity',
+        ])
+          {
+            'provider': provider,
+            'enabled': true,
+            'supported': provider != 'deepseek-harness' && provider != 'pi-agent',
+            'status':
+                provider == 'deepseek-harness' || provider == 'pi-agent'
+                ? 'unsupported'
+                : 'available',
+            'itemCount': provider == 'antigravity' ? 3 : 1,
+          },
+      ],
+      'groups': const [],
+    });
+
+    expect(payload.sources, hasLength(5));
+    expect(payload.sources.last.provider, 'antigravity');
+    expect(payload.sources.last.providerLabel, 'Antigravity CLI');
+    expect(payload.sources.last.itemCount, 3);
+  });
 }

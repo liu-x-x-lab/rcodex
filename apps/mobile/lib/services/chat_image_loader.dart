@@ -1,46 +1,54 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/chat_image.dart';
-import 'chat_image_save_service.dart';
 import 'chat_image_disk_index.dart';
+import 'chat_image_save_service.dart';
 import 'generated_image_cache_service.dart';
 import 'relay_e2ee_http_client.dart';
 
-// 正文、悬浮缩略图和全屏预览共享进行中请求及短期结果，避免重复下载。
-const _maxRetainedImages = 16;
+part 'images/chat_image_fetch_helpers.dart';
+part 'images/chat_image_source_loader.dart';
+
+// 正文、悬浮缩略图和全屏预览共享进行中请求及内存结果，避免重复下载。
+const _maxRetainedImages = 64;
 const _maxRetainedBytes = 32 * 1024 * 1024;
+const _memoryHotCacheTtl = Duration(minutes: 15);
+const _revalidationCooldown = Duration(seconds: 3);
+const maxChatImageDiskCacheBytes = 15 * 1024 * 1024;
+const _maxChatImageDownloadBytes = 25 * 1024 * 1024;
+
 final _resolved =
-    <Object, ({ResolvedChatImage image, DateTime at, int bytes})>{};
+    <
+      Object,
+      ({
+        ResolvedChatImage image,
+        DateTime at,
+        int bytes,
+        String? etag,
+        String? sha256,
+        DateTime? revalidatedAt,
+      })
+    >{};
 final _inFlight = <Object, Future<ResolvedChatImage?>>{};
+final _revalidationInFlight = <Object, Future<void>>{};
 var _retainedBytes = 0;
 
 Future<ResolvedChatImage?> resolveChatImage(
   ChatImageSourceModel source,
   GeneratedImageCacheService cacheService, {
   bool refresh = false,
+  void Function(ResolvedChatImage updated)? onRevalidated,
 }) {
-  final headers =
-      source.headers.entries.map((e) => '${e.key}:${e.value}').toList()..sort();
-  final key = (
-    cacheService,
-    cacheService.generation,
-    source.namespaceId,
-    source.sessionId,
-    source.originalSource,
-    source.uri,
-    source.sha256,
-    headers.join('\n'),
-    source.sha256?.isNotEmpty == true ? null : source.bytes,
-  );
+  final key = _chatImageCacheKey(source, cacheService);
   final cached = _resolved.remove(key);
   if (cached != null) {
     _retainedBytes -= cached.bytes;
-    if (!refresh &&
-        DateTime.now().difference(cached.at) < const Duration(seconds: 30)) {
+    if (!refresh && DateTime.now().difference(cached.at) < _memoryHotCacheTtl) {
       _resolved[key] = cached;
       _retainedBytes += cached.bytes;
       return _inFlight[key] ??=
@@ -48,232 +56,171 @@ Future<ResolvedChatImage?> resolveChatImage(
             final provider = cached.image.provider;
             // 系统回收或容量淘汰后，不继续向缩略图返回已不存在的文件。
             if (provider is! FileImage || await provider.file.exists()) {
+              if (source.revalidateWithEtag &&
+                  source.uri != null &&
+                  (cached.revalidatedAt == null ||
+                      DateTime.now().difference(cached.revalidatedAt!) >=
+                          _revalidationCooldown)) {
+                unawaited(
+                  _revalidateCachedImage(
+                    key,
+                    source,
+                    cacheService,
+                    cachedEtag: cached.etag,
+                    cachedSha256: cached.sha256,
+                    generation: cacheService.generation,
+                    onRevalidated: onRevalidated,
+                  ),
+                );
+              }
               return cached.image;
             }
             _resolved.remove(key);
-            return _loadChatImage(source, cacheService);
+            final loaded = await _loadChatImage(
+              key,
+              source,
+              cacheService,
+              onRevalidated: onRevalidated,
+            );
+            return loaded?.image;
           }().whenComplete(() {
             _inFlight.remove(key);
           });
     }
   }
   return _inFlight[key] ??=
-      _loadChatImage(source, cacheService, refresh: refresh)
-          .then((image) {
-            if (image != null) {
-              final bytes = image.provider is MemoryImage
-                  ? (image.provider as MemoryImage).bytes.length
-                  : 0;
-              if (bytes <= _maxRetainedBytes) {
-                _resolved[key] = (
-                  image: image,
-                  at: DateTime.now(),
-                  bytes: bytes,
-                );
-                _retainedBytes += bytes;
-                while (_resolved.length > _maxRetainedImages ||
-                    _retainedBytes > _maxRetainedBytes) {
-                  _retainedBytes -= _resolved
-                      .remove(_resolved.keys.first)!
-                      .bytes;
-                }
-              }
+      _loadChatImage(
+            key,
+            source,
+            cacheService,
+            refresh: refresh,
+            onRevalidated: onRevalidated,
+          )
+          .then((result) {
+            if (result != null) {
+              _storeMemoryEntry(
+                key,
+                result.image,
+                etag: result.etag,
+                sha256: result.sha256,
+                revalidatedAt: result.fromNetwork ? DateTime.now() : null,
+              );
             }
-            return image;
+            return result?.image;
           })
           .whenComplete(() {
             _inFlight.remove(key);
           });
 }
 
-const _maxChatImageDownloadBytes = 25 * 1024 * 1024;
-
-class ResolvedChatImage {
-  const ResolvedChatImage({required this.provider, required this.saveSource});
-
-  final ImageProvider provider;
-  final ChatImageSaveSource saveSource;
-}
-
-String _suggestedChatImageFileName(ChatImageSourceModel source) {
-  final hash = source.sha256?.trim() ?? '';
-  if (hash.length >= 12) {
-    return 'rCodex-${hash.substring(0, 12)}';
+void _storeMemoryEntry(
+  Object key,
+  ResolvedChatImage image, {
+  String? etag,
+  String? sha256,
+  DateTime? revalidatedAt,
+}) {
+  final previous = _resolved.remove(key);
+  if (previous != null) {
+    _retainedBytes -= previous.bytes;
   }
-  final label = source.displayLabel.trim();
-  return label.isEmpty ? 'rCodex-image' : label;
-}
-
-String _chatImageMimeType(
-  ChatImageSourceModel source,
-  http.BaseResponse response,
-) {
-  final value = source.mimeType ?? response.headers['content-type'];
-  final normalized = value?.split(';').first.trim().toLowerCase() ?? '';
-  return normalized.startsWith('image/') ? normalized : 'image/png';
-}
-
-Future<void> _persistDirectChatImage(
-  ChatImageSourceModel source,
-  GeneratedImageCacheService cacheService,
-  List<int> bytes,
-  int generation,
-) async {
-  try {
-    await cacheService.putBytes(
-      namespaceId: source.namespaceId!,
-      sessionId: source.sessionId!,
-      sha256Value: source.sha256!,
-      mimeType: source.mimeType ?? 'image/png',
+  final bytes = image.provider is MemoryImage
+      ? (image.provider as MemoryImage).bytes.length
+      : 0;
+  if (bytes <= _maxRetainedBytes) {
+    _resolved[key] = (
+      image: image,
+      at: DateTime.now(),
       bytes: bytes,
-      expectedGeneration: generation,
+      etag: etag,
+      sha256: sha256,
+      revalidatedAt: revalidatedAt,
     );
-  } catch (_) {
-    // 实时图片已经可以展示，缓存失败不影响当前会话。
+    _retainedBytes += bytes;
+    while (_resolved.length > _maxRetainedImages ||
+        _retainedBytes > _maxRetainedBytes) {
+      _retainedBytes -= _resolved.remove(_resolved.keys.first)!.bytes;
+    }
   }
 }
 
-Future<ResolvedChatImage?> _loadChatImage(
+Future<void> _revalidateCachedImage(
+  Object key,
   ChatImageSourceModel source,
   GeneratedImageCacheService cacheService, {
-  bool refresh = false,
-}) async {
-  final generation = cacheService.generation;
-  final suggestedFileName = _suggestedChatImageFileName(source);
-  final directBytes = source.bytes;
-  if (directBytes != null && directBytes.isNotEmpty) {
-    if (source.cacheEligible) {
-      await _persistDirectChatImage(
-        source,
-        cacheService,
-        directBytes,
-        generation,
-      );
-    }
-    return ResolvedChatImage(
-      provider: MemoryImage(directBytes),
-      saveSource: ChatImageSaveSource.bytes(
-        bytes: directBytes,
-        mimeType: source.mimeType ?? 'image/png',
-        suggestedFileName: suggestedFileName,
-      ),
-    );
-  }
+  String? cachedEtag,
+  String? cachedSha256,
+  required int generation,
+  void Function(ResolvedChatImage updated)? onRevalidated,
+}) {
+  final existing = _revalidationInFlight[key];
+  if (existing != null) return existing;
 
-  if (source.cacheEligible && !refresh) {
-    try {
-      final cached = await cacheService.find(
-        namespaceId: source.namespaceId!,
-        sessionId: source.sessionId!,
-        sha256Value: source.sha256!,
-        mimeType: source.mimeType ?? 'image/png',
-      );
-      if (cached != null) {
-        return ResolvedChatImage(
-          provider: FileImage(cached),
-          saveSource: ChatImageSaveSource.file(
-            file: cached,
-            mimeType: source.mimeType ?? 'image/png',
-            suggestedFileName: suggestedFileName,
-          ),
+  late final Future<void> task;
+  task =
+      () async {
+        final diskEntry = cachedSha256 == null || cachedEtag == null
+            ? await findChatImageOnDisk(source, cacheService)
+            : null;
+        final etagToSend = cachedEtag ?? diskEntry?.etag;
+        final downloaded = await _downloadImageFromNetwork(
+          source,
+          ifNoneMatch: etagToSend,
         );
-      }
-    } catch (_) {
-      // 缓存不可用时继续尝试 Gateway 图片代理。
-    }
-  }
+        if (downloaded == null || generation != cacheService.generation) return;
 
-  if (!source.cacheEligible && !refresh) {
-    try {
-      final cached = await findChatImageOnDisk(source, cacheService);
-      if (cached != null) {
-        return ResolvedChatImage(
-          provider: FileImage(cached.file),
-          saveSource: ChatImageSaveSource.file(
-            file: cached.file,
-            mimeType: cached.mimeType,
-            suggestedFileName: suggestedFileName,
-          ),
-        );
-      }
-    } catch (_) {
-      /* 磁盘不可用时仍可联网预览。 */
-    }
-  }
+        if (downloaded.notModified) {
+          final current = _resolved[key];
+          if (current != null) {
+            _resolved[key] = (
+              image: current.image,
+              at: DateTime.now(),
+              bytes: current.bytes,
+              etag: downloaded.etag ?? current.etag,
+              sha256: current.sha256,
+              revalidatedAt: DateTime.now(),
+            );
+          }
+          return;
+        }
 
-  final uri = source.uri;
-  if (uri == null) {
-    return null;
-  }
-  final client = createRelayE2eeClient();
-  // 总时限包含响应头和正文；超时主动关闭连接，而非仅放弃等待。
-  final deadline = Timer(const Duration(seconds: 30), client.close);
-  try {
-    final response = await client
-        .send(http.Request('GET', uri)..headers.addAll(source.headers))
-        .timeout(const Duration(seconds: 30));
-    if (response.statusCode < 200 ||
-        response.statusCode >= 300 ||
-        (response.contentLength ?? 0) > _maxChatImageDownloadBytes) {
-      return null;
-    }
-    final buffer = BytesBuilder(copy: false);
-    await for (final chunk in response.stream.timeout(
-      const Duration(seconds: 30),
-    )) {
-      if (buffer.length + chunk.length > _maxChatImageDownloadBytes) {
-        return null;
-      }
-      buffer.add(chunk);
-    }
-    final bytes = buffer.takeBytes();
-    if (bytes.isEmpty) return null;
-    final mimeType = _chatImageMimeType(source, response);
-    if (generation == cacheService.generation &&
-        (source.cacheEligible || chatImageDiskKey(source) != null)) {
-      try {
-        final file = source.cacheEligible
-            ? await cacheService.putBytes(
-                namespaceId: source.namespaceId!,
-                sessionId: source.sessionId!,
-                sha256Value: source.sha256!,
-                mimeType: mimeType,
-                bytes: bytes,
-                expectedGeneration: generation,
-              )
-            : await persistChatImageSource(
-                source,
-                cacheService,
-                bytes,
-                mimeType,
-                expectedGeneration: generation,
-              );
-        if (file == null) throw const FormatException('图片缓存不可用');
-        if (!await file.exists()) throw const FormatException('图片缓存已回收');
-        return ResolvedChatImage(
-          provider: FileImage(file),
-          saveSource: ChatImageSaveSource.file(
-            file: file,
-            mimeType: mimeType,
-            suggestedFileName: suggestedFileName,
-          ),
+        final newSha = crypto.sha256.convert(downloaded.bytes).toString();
+        var oldSha = cachedSha256;
+        if (oldSha == null && diskEntry != null) {
+          try {
+            oldSha = (await crypto.sha256.bind(diskEntry.file.openRead()).first)
+                .toString();
+          } catch (_) {}
+        }
+
+        final updated = await _buildAndPersistDownloadedImage(
+          source,
+          cacheService,
+          bytes: downloaded.bytes,
+          computedSha: newSha,
+          mimeType: downloaded.mimeType,
+          etag: downloaded.etag,
+          suggestedFileName: _suggestedChatImageFileName(source),
+          generation: generation,
         );
-      } catch (_) {
-        // 磁盘缓存失败时仍使用已下载的内存数据完成当前预览。
-      }
-    }
-    return ResolvedChatImage(
-      provider: MemoryImage(bytes),
-      saveSource: ChatImageSaveSource.bytes(
-        bytes: bytes,
-        mimeType: mimeType,
-        suggestedFileName: suggestedFileName,
-      ),
-    );
-  } catch (_) {
-    return null;
-  } finally {
-    deadline.cancel();
-    client.close();
-  }
+        if (generation != cacheService.generation) return;
+
+        _storeMemoryEntry(
+          key,
+          updated.image,
+          etag: updated.etag,
+          sha256: newSha,
+          revalidatedAt: DateTime.now(),
+        );
+
+        if (oldSha != newSha) {
+          onRevalidated?.call(updated.image);
+        }
+      }().whenComplete(() {
+        if (identical(_revalidationInFlight[key], task)) {
+          _revalidationInFlight.remove(key);
+        }
+      });
+  _revalidationInFlight[key] = task;
+  return task;
 }

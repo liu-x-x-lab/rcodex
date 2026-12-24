@@ -1,7 +1,7 @@
 import '../../l10n/app_text.dart';
 import 'package:flutter/material.dart';
 import '../../models/remote_session.dart';
-import '../../services/schedule_repository.dart';
+import '../../features/schedules/state/schedule_access.dart';
 import '../app_modal_bottom_sheet.dart';
 import '../app_sheet_content.dart';
 import 'schedule_layout.dart';

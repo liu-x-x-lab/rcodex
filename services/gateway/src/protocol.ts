@@ -1,6 +1,7 @@
 import type { ApprovalDecision, ApprovalRequest } from "./approval.js";
 import type { TimelineItem } from "./agent-runtime-event.js";
 import type { InputRequest } from "./input-request.js";
+import type { MemoryTurnCapturedEvent } from "./memory-bridge/memory-governance-types.js";
 import type { PublicScheduleDraft } from "./schedule-draft-service.js";
 import type { ScheduleRunStatus } from "./schedule.js";
 import type { RemoteSession, SessionAttachment, SessionStatus } from "./session.js";
@@ -23,6 +24,7 @@ export const SERVER_MESSAGE_TYPES = [
   "session-subagent-output",
   "session-generated-image",
   "session-memory-citation",
+  "session-memory-captured",
   "session-plan-updated",
   "session-subagents-updated",
   "schedule-draft",
@@ -33,6 +35,10 @@ export const SERVER_MESSAGE_TYPES = [
   "input-requested",
   "input-resolved",
   "session-finished",
+  "botgroup-update",
+  "taskbot-update",
+  "plugins.changed",
+  "session.usage.updated",
   "error",
 ] as const;
 
@@ -172,6 +178,10 @@ export interface SessionMemoryCitationPayload {
   sourceThreadCount: number;
 }
 
+export interface SessionMemoryCapturedPayload extends MemoryTurnCapturedEvent {
+  sessionId: string;
+}
+
 export type SessionPlanStepStatus = "pending" | "inProgress" | "completed";
 
 export interface SessionPlanStep {
@@ -185,6 +195,17 @@ export interface SessionPlanUpdatedPayload {
   turnId: string;
   explanation: string | null;
   steps: SessionPlanStep[];
+}
+
+export interface PlanSnapshot {
+  /** 可选单行计划说明（≤200 字符） */
+  explanation?: string;
+  /** 步骤清单（1~24 条，单条 step ≤120 字符） */
+  steps: SessionPlanStep[];
+  /** 仅在轮次失败/中断/取消且留档时置为 true；实时态与正常完成态省略 */
+  interrupted?: boolean;
+  /** ISO-8601 最近更新时间 */
+  updatedAt: string;
 }
 
 export type SessionSubagentStatus =
@@ -311,6 +332,44 @@ export interface ErrorPayload {
   details?: Record<string, unknown>;
 }
 
+export interface BotGroupUpdatePayload {
+  groupId: string;
+  latestSeq: number;
+  updatedAt: string;
+  reason: string;
+}
+
+export interface TaskBotUpdatePayload {
+  botId: string;
+  updatedAt: string;
+  reason: string;
+}
+
+export interface PluginsChangedPayload {
+  reason: string;
+  pluginId?: string;
+  updatedAt: string;
+}
+
+export interface SessionUsageUpdatedEventPayload {
+  sessionId: string;
+  updatedAt: string;
+  status?: string;
+  currentTps: number;
+  peakTps: number;
+  avgTps: number;
+  deltaOutputTokens: number;
+  model?: string;
+  provider?: string;
+  usage: {
+    total: number;
+    input: number;
+    cachedInput: number;
+    output: number;
+    reasoning: number;
+  };
+}
+
 export type ServerMessage =
   | ServerEnvelope<"gateway-ready", GatewayReadyPayload>
   | ServerEnvelope<"pong", PongPayload>
@@ -322,6 +381,7 @@ export type ServerMessage =
   | ServerEnvelope<"session-subagent-output", SessionSubagentOutputPayload>
   | ServerEnvelope<"session-generated-image", SessionGeneratedImagePayload>
   | ServerEnvelope<"session-memory-citation", SessionMemoryCitationPayload>
+  | ServerEnvelope<"session-memory-captured", SessionMemoryCapturedPayload>
   | ServerEnvelope<"session-plan-updated", SessionPlanUpdatedPayload>
   | ServerEnvelope<"session-subagents-updated", SessionSubagentsUpdatedPayload>
   | ServerEnvelope<"schedule-draft", ScheduleDraftPayload>
@@ -332,4 +392,8 @@ export type ServerMessage =
   | ServerEnvelope<"input-requested", InputRequestedPayload>
   | ServerEnvelope<"input-resolved", InputResolvedPayload>
   | ServerEnvelope<"session-finished", SessionFinishedPayload>
+  | ServerEnvelope<"botgroup-update", BotGroupUpdatePayload>
+  | ServerEnvelope<"taskbot-update", TaskBotUpdatePayload>
+  | ServerEnvelope<"plugins.changed", PluginsChangedPayload>
+  | ServerEnvelope<"session.usage.updated", SessionUsageUpdatedEventPayload>
   | ServerEnvelope<"error", ErrorPayload>;

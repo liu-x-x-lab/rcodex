@@ -58,7 +58,7 @@ void main() {
 
   final themes = {
     'light': AppThemeFactory.professionalLight(),
-    'paseo': AppThemeFactory.paseoLight(),
+    'warmPaper': AppThemeFactory.warmPaper(),
     'dark': AppThemeFactory.developerDark(),
   };
   for (final entry in themes.entries) {
@@ -262,7 +262,7 @@ void main() {
     final api = _FakeExtensionApi(sources: _runtimeSources);
     await _pump(tester, api);
 
-    expect(find.text('扩展'), findsOneWidget);
+    expect(find.text('扩展能力'), findsOneWidget);
     expect(find.text('Codex（Gateway 环境）'), findsOneWidget);
 
     await _selectSource(tester, '本机 DSH');

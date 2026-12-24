@@ -12,8 +12,8 @@ export const TITLEBAR_HEIGHT = 40;
 
 export function buildTitlebarOverlay(darkMode = false) {
   return {
-    color: darkMode ? "#0e1015" : "#f7f7f8",
-    symbolColor: darkMode ? "#f4f4f5" : "#1a1a1e",
+    color: darkMode ? "#121417" : "#f4f3ef",
+    symbolColor: darkMode ? "#F0F2F4" : "#191918",
     height: TITLEBAR_HEIGHT,
   };
 }
@@ -127,6 +127,13 @@ export function attachConsoleView(window, options = {}) {
         }
       },
     );
+  }
+  if (options.onLoadSuccess) {
+    consoleWebContents.on("did-finish-load", () => {
+      options.onLoadSuccess({
+        validatedUrl: consoleWebContents.getURL?.() || "",
+      });
+    });
   }
   if (options.onRendererGone) {
     consoleWebContents.on("render-process-gone", (_event, details) => {

@@ -7,8 +7,9 @@ import { pipeline } from "node:stream/promises";
 import Busboy from "busboy";
 import {
   assertAttachmentUploadAllowed, assertSessionAttachmentKindAllowed,
-  createAttachmentFileName, ensurePathInside, MAX_INLINE_ATTACHMENT_BYTES,
-  MAX_ATTACHMENTS_PER_TURN, withExtractedOfficeText,
+  createAttachmentFileName, ensurePathInside, isInlineImageMimeType,
+  MAX_INLINE_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TURN,
+  resolveImageAttachmentMimeType, withExtractedOfficeText,
 } from "./attachment.js";
 import { sessionTypeOf, type RemoteSession, type SessionAttachment } from "./session.js";
 
@@ -75,17 +76,33 @@ export function readAttachmentMultipart(
         const absolutePath = path.resolve(directory, storedName);
         ensurePathInside(directory, absolutePath);
         let size = 0;
+        const headerChunks: Buffer[] = [];
+        let headerBytesCollected = 0;
         const output = createWriteStream(absolutePath, { flags: "wx" });
         createdPaths.push(absolutePath);
         streams.push(file, output);
-        file.on("data", (chunk: Buffer) => { size += chunk.length; });
+        file.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (headerBytesCollected < 32 && chunk.length > 0) {
+            const slice = chunk.subarray(0, 32 - headerBytesCollected);
+            headerChunks.push(Buffer.from(slice));
+            headerBytesCollected += slice.length;
+          }
+        });
         const write = pipeline(file, output).then(() => {
           if (failed) return;
           assertAttachmentUploadAllowed({ originalName, mimeType, size });
-          // 大图片完整保存为文件引用，避免后续运行时将整张图片转成巨大的 Base64。
-          const storedKind = sessionTypeOf(session) !== "assistant" && size > MAX_INLINE_ATTACHMENT_BYTES
+          const headerBytes = headerChunks.length > 0 ? Buffer.concat(headerChunks) : undefined;
+          const resolvedMimeType = kind === "image"
+            ? (resolveImageAttachmentMimeType(safeName, mimeType, headerBytes) ?? mimeType)
+            : mimeType;
+          // 大图片或非原生内联格式（如 HEIC/HEIF 伪装 .png）保存为文件引用，避免上游视觉通道 400 报错。
+          const storedKind = (
+            size > MAX_INLINE_ATTACHMENT_BYTES
+            || (kind === "image" && !isInlineImageMimeType(resolvedMimeType))
+          )
             ? "file" : kind;
-          attachments.push({ id, originalName: safeName, mimeType, size, kind: storedKind,
+          attachments.push({ id, originalName: safeName, mimeType: resolvedMimeType, size, kind: storedKind,
             absolutePath, relativePath: path.posix.join(".rcodex", "attachments", session.id, storedName) });
         }).catch(fail);
         // 创建时即挂错误处理，不能等整个请求 finish 才处理超限/断流异常。
@@ -100,8 +117,7 @@ export function readAttachmentMultipart(
     parser.on("finish", () => {
       void Promise.all(writes).then(async () => {
         if (failed) return;
-        const result = sessionTypeOf(session) === "assistant" ? attachments
-          : await Promise.all(attachments.map(withExtractedOfficeText));
+        const result = await Promise.all(attachments.map(withExtractedOfficeText));
         detach();
         resolve(result);
       }).catch(fail);

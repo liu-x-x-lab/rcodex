@@ -1,10 +1,13 @@
+import type { CodexProviderRuntimeClient } from "./codex-provider-runtime-client.js";
 import fs from "node:fs";
 import path from "node:path";
 import type http from "node:http";
 import type { ResolvedCodexCommand } from "./codex-command.js";
 import {
+  CODEX_PLATFORM_UNSUPPORTED_MESSAGE,
   CODEX_RECOMMENDED_VERSION,
   probeCodexCliVersion,
+  sanitizeCodexInstallerOutput,
   type CodexRuntimeInstaller,
 } from "./codex-runtime-installer.js";
 import {
@@ -43,7 +46,9 @@ export interface RuntimeManagerDependencies {
   devecoCodeInstaller: DevecoCodeRuntimeInstaller;
   resolveCodexCommand: () => ResolvedCodexCommand;
   refreshCodexConfig: () => ResolvedCodexCommand;
-  stopCodexRuntimes: () => Promise<void>;
+  /** Claude SDK 安装或更新成功后触发。 */
+  onClaudeRuntimeReady?: () => void;
+  stopCodexRuntimes: (action: "update" | "remove") => Promise<void>;
   readJsonBody: (req: http.IncomingMessage) => Promise<unknown>;
   writeJson: (res: http.ServerResponse, statusCode: number, payload: unknown) => void;
 }
@@ -66,11 +71,15 @@ export async function inspectRuntimeStatus(
 ): Promise<RuntimeStatusItem> {
   if (id === "codex") {
     const resolved = deps.resolveCodexCommand();
+    // 鸿蒙等平台无官方原生二进制：不查询 npm 最新版、禁用在线安装/更新入口，避免误装不可用版本。
+    const platformUnsupported = deps.codexInstaller.platformInstallUnsupported;
     let version = resolved.version;
     if (!version && resolved.available) {
       version = await probeCodexCliVersion(resolved.executable, resolved.argumentPrefix);
     }
-    const latestVersion = options.checkUpdate ? await deps.codexInstaller.checkLatestVersion(true) : undefined;
+    const latestVersion = options.checkUpdate && !platformUnsupported
+      ? await deps.codexInstaller.checkLatestVersion(true)
+      : undefined;
     return {
       id: "codex",
       label: "Codex CLI",
@@ -82,9 +91,14 @@ export async function inspectRuntimeStatus(
       runtimeDir: deps.codexInstaller.runtimeDir,
       recommendedVersion: CODEX_RECOMMENDED_VERSION,
       installing: deps.codexInstaller.installing,
-      canInstall: true,
-      canUpdate: true,
-      canRemove: resolved.source === "managed",
+      canInstall: !platformUnsupported,
+      canUpdate: !platformUnsupported,
+      canRemove:
+        resolved.source === "managed"
+        || (platformUnsupported && deps.codexInstaller.hasManagedContentSync()),
+      note: platformUnsupported
+        ? "当前系统使用社区适配版 Codex，请在系统包管理器中更新。"
+        : undefined,
     };
   }
 
@@ -128,12 +142,16 @@ export async function inspectRuntimeStatus(
 
   if (id === "antigravity") {
     const agy = await deps.antigravityInstaller.getStatus(Boolean(options.checkUpdate));
+    const latestVersion = options.checkUpdate && agy.installed
+      ? await deps.antigravityInstaller.checkLatestVersion(true)
+      : undefined;
     return {
       id: "antigravity",
       label: "Antigravity CLI",
       installed: agy.installed,
       source: agy.source,
       ...(agy.version ? { version: agy.version } : {}),
+      ...(latestVersion ? { latestVersion } : {}),
       displayCommand: agy.displayCommand,
       installing: agy.installing,
       canInstall: true,
@@ -209,15 +227,16 @@ export async function handleRuntimeManagerRoute(
     try {
       if (id === "codex") {
         if (action === "update") {
-          await deps.codexInstaller.updateToLatest();
-          await deps.stopCodexRuntimes();
-        } else {
-          await deps.codexInstaller.ensureInstalled(requestedVersion ?? CODEX_RECOMMENDED_VERSION);
+          const installed = await deps.codexInstaller.updateToLatest();
+          await activateCodexUpdate(deps, res, installed.version);
+          return true;
         }
+        await deps.codexInstaller.ensureInstalled(requestedVersion ?? CODEX_RECOMMENDED_VERSION);
         deps.refreshCodexConfig();
       } else if (id === "claude-code") {
         if (action === "update") await deps.claudeInstaller.updateToLatest();
         else await deps.claudeInstaller.ensureInstalled(requestedVersion ?? CLAUDE_SDK_RECOMMENDED_VERSION);
+        deps.onClaudeRuntimeReady?.();
       } else if (id === "pi-agent") {
         await deps.piInstaller.load();
       } else if (id === "antigravity") {
@@ -232,10 +251,13 @@ export async function handleRuntimeManagerRoute(
       deps.writeJson(res, 200, { ok: true, runtime });
     } catch (error) {
       const code = error instanceof Error ? error.message : `${id}_${action}_failed`;
-      const status = code.includes("invalid_version") ? 400 : 500;
+      const platformUnsupported = id === "codex" && code === "codex_install_platform_unsupported";
+      const status = code.includes("invalid_version") || platformUnsupported ? 400 : 500;
       deps.writeJson(res, status, {
         error: code,
-        message: `${action === "update" ? "更新" : "安装"} ${id} 运行时失败，请检查网络连接后重试。`,
+        message: platformUnsupported
+          ? CODEX_PLATFORM_UNSUPPORTED_MESSAGE
+          : formatRuntimeActionFailureMessage(id, action, error, code),
       });
     }
     return true;
@@ -244,7 +266,7 @@ export async function handleRuntimeManagerRoute(
   if (method === "DELETE" && !action) {
     try {
       if (id === "codex") {
-        await deps.stopCodexRuntimes();
+        await deps.stopCodexRuntimes("remove");
         await deps.codexInstaller.remove();
         deps.refreshCodexConfig();
       } else if (id === "claude-code") {
@@ -266,4 +288,90 @@ export async function handleRuntimeManagerRoute(
   }
 
   return false;
+}
+
+export async function retireIdleCodexRuntimes(client: Pick<CodexProviderRuntimeClient,
+  "resourceInstances" | "assertCanChangeProvider" | "invalidateProvider">) {
+  // 更新不走全局停机路径。先检查全部槽位，再由 invalidateProvider 加锁复查。
+  const ids = new Set<string>();
+  for (const instance of client.resourceInstances()) {
+    if (!instance.providerId) throw new Error("codex_provider_runtime_busy");
+    ids.add(instance.providerId);
+  }
+  for (const id of ids) client.assertCanChangeProvider(id);
+  const results = await Promise.allSettled([...ids].map(id => client.invalidateProvider(id)));
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+// current.json 已提交。此后的异常不能归因于下载，也不能仅凭磁盘版本宣告切换成功。
+async function activateCodexUpdate(deps: RuntimeManagerDependencies, res: http.ServerResponse, version: string) {
+  const pending = (status: number, error: string, reason: string) =>
+    deps.writeJson(res, status, { error, installedVersion: version, message: `Codex CLI ${version} 已安装，${reason}` });
+  let stage: "refresh" | "stop" | "inspect" = "refresh";
+  let runtime: RuntimeStatusItem;
+  try {
+    // 先更新后续实例使用的启动命令，再回收旧实例，避免回收期间新建实例沿用旧命令。
+    const command = deps.refreshCodexConfig();
+    if (!command.available || command.source !== "managed" || command.version !== version) {
+      return pending(409, "codex_runtime_not_selected", command.source === "env"
+        ? "当前仍使用自定义命令，请检查 CODEX_COMMAND 配置。" : "当前未选中新版本，请检查运行时配置。");
+    }
+    stage = "stop";
+    try {
+      await deps.stopCodexRuntimes("update");
+    } catch (error) {
+      // 正常退出可能略超过两秒。只对超时再等一次，重新检查忙闲，不强杀。
+      if (!(error instanceof Error && error.message === "codex_provider_process_stop_timeout")) throw error;
+      await deps.stopCodexRuntimes("update");
+    }
+    stage = "inspect";
+    runtime = await inspectRuntimeStatus("codex", deps);
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    if (stage === "stop" && (code === "codex_provider_runtime_busy" || code === "codex_provider_runtime_changing"))
+      return pending(409, code, "运行时正在使用中，请在任务结束后重试切换。");
+    if (stage === "stop" && code === "codex_provider_process_stop_timeout")
+      return pending(409, code, "旧进程尚未退出，请稍后重试切换。");
+    // 不把底层错误正文或本地路径返回给客户端。
+    const errorCode = `codex_runtime_${stage}_failed`;
+    console.warn("[runtime]", errorCode, code === "codex_provider_process_stop_failed" ? code : "unknown");
+    return pending(500, errorCode, stage === "refresh" ? "配置刷新失败，请重试切换。"
+      : stage === "stop" ? "旧进程停止失败，请检查运行时状态。" : "暂时无法确认生效版本，请刷新查看。");
+  }
+  if (!runtime.installed || runtime.source !== "managed" || runtime.version !== version)
+    return pending(409, "codex_runtime_version_changed", "当前运行时版本已变化，请刷新查看。");
+  deps.writeJson(res, 200, { ok: true, runtime });
+}
+
+function formatRuntimeActionFailureMessage(
+  id: ManagedRuntimeId,
+  action: "install" | "update",
+  error: unknown,
+  code: string,
+): string {
+  const actionLabel = action === "update" ? "更新" : "安装";
+  if (code.includes("invalid_version")) {
+    return `${actionLabel} ${id} 失败：版本号格式无效。`;
+  }
+  const rawDetail =
+    error && typeof error === "object" && "detail" in error && typeof (error as { detail?: unknown }).detail === "string"
+      ? sanitizeCodexInstallerOutput((error as { detail: string }).detail)
+      : "";
+  if (rawDetail) {
+    if (code === "codex_update_check_failed") {
+      return `检查 ${id} 最新版本失败：${rawDetail}`;
+    }
+    return `${actionLabel} ${id} 运行时失败：${rawDetail}`;
+  }
+  if (code === "codex_update_check_failed") {
+    return `检查 ${id} 最新版本失败，请检查网络连接或 npm 镜像配置后重试。`;
+  }
+  if (error instanceof Error && error.message && !/^[a-z0-9_]+$/i.test(error.message)) {
+    const safeMessage = sanitizeCodexInstallerOutput(error.message);
+    if (safeMessage) {
+      return `${actionLabel} ${id} 运行时失败：${safeMessage}`;
+    }
+  }
+  return `${actionLabel} ${id} 运行时失败，请检查网络连接后重试。`;
 }

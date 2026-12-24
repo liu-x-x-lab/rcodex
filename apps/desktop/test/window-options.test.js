@@ -69,13 +69,13 @@ test("远程 Console WebContentsView 使用显式分区且只注入固定主题 
 
 test("Windows 原生标题栏按钮区域跟随系统浅色和深色模式", () => {
   assert.deepEqual(buildTitlebarOverlay(false), {
-    color: "#f7f7f8",
-    symbolColor: "#1a1a1e",
+    color: "#f4f3ef",
+    symbolColor: "#191918",
     height: TITLEBAR_HEIGHT,
   });
   assert.deepEqual(buildTitlebarOverlay(true), {
-    color: "#0e1015",
-    symbolColor: "#f4f4f5",
+    color: "#121417",
+    symbolColor: "#F0F2F4",
     height: TITLEBAR_HEIGHT,
   });
 });

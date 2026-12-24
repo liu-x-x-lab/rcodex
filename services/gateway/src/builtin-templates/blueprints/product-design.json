@@ -1,0 +1,46 @@
+{
+  "id": "builtin-bp-product-design",
+  "name": "产品设计与体验工作室",
+  "description": "从想法直达高保真前端体验：产品需求收敛、UX 流程与 UI 视觉规范并行出稿、品牌图形配合及前端还原。",
+  "category": "product-design",
+  "tags": ["产品设计", "UX/UI", "高保真还原"],
+  "requiresWorkspace": true,
+  "defaultWorktreeMode": "isolated",
+  "orchestration": {
+    "autonomousEnabled": true,
+    "maxAutonomousHops": 14,
+    "guidelines": "# 团队协作约定\n\n1. **产品定界**：@pm 负责拆解场景、划定目标与非目标及验收标准，统一调度设计并行出稿。\n2. **体验与视觉并行**：@ux 输出操作路径与空/加载/错态规范，@ui 对齐设计系统输出 Token 与亮暗主题标尺，@brand 按需提供品牌图形与图标规范。\n3. **高保真还原**：设计定稿后交 @frontend 还原实现；严禁把内部研发术语或过程性说明写进面向用户的界面文案。"
+  },
+  "members": [
+    {
+      "memberKey": "pm",
+      "roleTemplateId": "builtin-role-pm",
+      "role": "lead",
+      "handle": "pm"
+    },
+    {
+      "memberKey": "ux",
+      "roleTemplateId": "builtin-role-ux",
+      "role": "specialist",
+      "handle": "ux"
+    },
+    {
+      "memberKey": "ui",
+      "roleTemplateId": "builtin-role-ui",
+      "role": "specialist",
+      "handle": "ui"
+    },
+    {
+      "memberKey": "brand",
+      "roleTemplateId": "builtin-role-brand",
+      "role": "specialist",
+      "handle": "brand"
+    },
+    {
+      "memberKey": "frontend",
+      "roleTemplateId": "builtin-role-frontend",
+      "role": "dev",
+      "handle": "frontend"
+    }
+  ]
+}

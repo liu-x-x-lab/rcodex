@@ -1,15 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../features/session_detail/state/conversation_access.dart';
 import '../../l10n/app_text.dart';
+import '../../l10n/domains/session_text.dart';
 import '../../models/auth_config.dart';
 import '../../models/chat_message.dart';
 import '../../models/session_turn_speed.dart';
-import '../../services/session_event_tone.dart';
 import '../../models/session_conversation_turn.dart';
-import '../../services/session_process_summary.dart';
 import '../chat_message_bubble.dart';
-import '../../services/gateway_api.dart';
+import '../../theme/app_motion.dart';
+import '../motion/neon_shimmer_text.dart';
 import '../pi_historical_diff.dart';
 import '../system_event_card.dart';
 import 'schedule_draft_card.dart';
@@ -128,6 +129,12 @@ class SessionThinkingProcessHeader extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final title = _title(context, elapsed);
 
+    final isRunning = status == SessionConversationTurnStatus.running;
+    final titleStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: colorScheme.primary,
+      fontWeight: FontWeight.w700,
+    );
+
     return Padding(
       padding: const EdgeInsets.only(top: 2, bottom: 6),
       child: Semantics(
@@ -146,24 +153,29 @@ class SessionThinkingProcessHeader extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.psychology_alt_outlined,
-                      size: 18,
-                      color: colorScheme.primary,
-                    ),
+                    if (isRunning)
+                      NeonThreeDotPulse(color: colorScheme.primary)
+                    else
+                      Icon(
+                        Icons.psychology_alt_outlined,
+                        size: 18,
+                        color: colorScheme.primary,
+                      ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        title,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colorScheme.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: NeonShimmerText(
+                        text: title,
+                        active: isRunning,
+                        style: titleStyle,
                       ),
                     ),
                     AnimatedRotation(
                       turns: expanded ? 0.5 : 0,
-                      duration: const Duration(milliseconds: 160),
+                      duration: AppMotion.resolveCrossFade(
+                        context,
+                        normal: AppMotion.snappyDuration,
+                      ),
+                      curve: AppMotion.snappyCurve,
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
                         size: 20,
@@ -183,7 +195,7 @@ class SessionThinkingProcessHeader extends StatelessWidget {
   String _title(BuildContext context, Duration? elapsed) {
     final summary = this.summary;
     if (summary == null) {
-      return AppText.executionProcessLabel(
+      return SessionText.executionProcessLabel(
         elapsed,
         failed: status == SessionConversationTurnStatus.failed,
         cancelled: status == SessionConversationTurnStatus.cancelled,
@@ -209,10 +221,10 @@ class SessionThinkingProcessHeader extends StatelessWidget {
         : labels.join(AppText.isCurrentEnglish ? ', ' : '、');
     final parts = <String>[
       action,
-      AppText.executionProcessItemCount(summary.itemCount),
+      SessionText.executionProcessItemCount(summary.itemCount),
       if (status == SessionConversationTurnStatus.failed) context.tr('失败'),
       if (status == SessionConversationTurnStatus.cancelled) context.tr('已取消'),
-      if (elapsed != null) AppText.thinkingDuration(elapsed),
+      if (elapsed != null) SessionText.thinkingDuration(elapsed),
     ];
     return parts.join(' · ');
   }

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
 import '../models/pi_model_metadata.dart';
-import 'app_dialog.dart';
+import 'dart:convert';
+import 'settings_ui.dart';
+import 'app_floating_app_bar.dart';
+import 'settings_scaffold.dart';
 import 'pi_model_catalog_panel.dart';
 import 'pi_model_settings.dart';
 
@@ -25,6 +28,14 @@ class PiModelEditDialog extends StatefulWidget {
 }
 
 class _PiModelEditDialogState extends State<PiModelEditDialog> {
+  late final String _initial;
+  String _snapshot() => jsonEncode([
+    _api,
+    _reasoning,
+    _images,
+    _compat,
+    for (final field in _fields.values) field.text,
+  ]);
   final _form = GlobalKey<FormState>();
   final _fields = <String, TextEditingController>{};
   String _api = '';
@@ -48,6 +59,7 @@ class _PiModelEditDialogState extends State<PiModelEditDialog> {
   void initState() {
     super.initState();
     _load(widget.definition);
+    _initial = _snapshot();
   }
 
   void _load(Map<String, dynamic> model) {
@@ -269,114 +281,128 @@ class _PiModelEditDialogState extends State<PiModelEditDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AppDialog(
-    icon: Icons.tune_rounded,
-    title: Text(AppText.current('模型详情')),
-    content: SizedBox(
-      width: 520,
-      child: Form(
-        key: _form,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SelectableText(widget.id),
-            if (widget.onLookup != null)
-              PiModelCatalogPanel(
-                key: ValueKey(_catalogRevision),
-                onLookup: widget.onLookup!,
-                readDraft: _metadataDraft,
-                applyDraft: _applyMetadata,
-                actions: [if (widget.onTest != null) _testAction()],
-              )
-            else if (widget.onTest != null)
-              _testAction(),
-            _field('name', '显示名称', length: 160),
-            _select('API 协议', _api, {
-              '': '继承 Provider',
-              for (final api in piModelApis.skip(1)) api: api,
-            }, (v) => _api = v),
-            _pair(
-              _select('推理能力', _reasoning, const {
-                '': '自动',
-                'true': '支持',
-                'false': '不支持',
-              }, (v) => _reasoning = v),
-              _select('图片输入', _images, const {
-                '': '自动',
-                'true': '支持',
-                'false': '不支持',
-              }, (v) => _images = v),
-            ),
-            _pair(
-              _field('contextWindow', '上下文窗口（Token）', max: 10000000),
-              _field('maxTokens', '最大输出（Token）', max: 1000000),
-            ),
-            Text(
-              AppText.current('留空使用已知模型规格；未知模型的能力需按上游说明配置。'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            ExpansionTile(
-              title: Text(AppText.current('价格（美元 / 百万 Token）')),
-              children: [
-                _pair(
-                  _field('cost.input', '输入', max: 1000000, price: true),
-                  _field('cost.output', '输出', max: 1000000, price: true),
-                ),
-                _pair(
-                  _field('cost.cacheRead', '缓存读取', max: 1000000, price: true),
-                  _field('cost.cacheWrite', '缓存写入', max: 1000000, price: true),
-                ),
-                Text(
-                  AppText.current('基础参考价格，阶梯和渠道费用以服务商账单为准；未填不代表免费。'),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-            ExpansionTile(
-              title: Text(AppText.current('推理档位映射')),
-              children: [
-                Text(AppText.current('填 - 表示不支持；留空继承。xhigh/max 需要填写明确的映射值。')),
-                for (final level in _levels) _field('thinking.$level', level),
-              ],
-            ),
-            PiCompatibilityEditor(
-              value: _compat,
-              onChanged: (v) => setState(() => _compat = v),
-            ),
-            if (_message != null)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(_message!),
+  Widget build(BuildContext context) => SettingsDraftGuard(
+    dirty: () => _snapshot() != _initial,
+    changes: Listenable.merge(_fields.values.toList()),
+    busy: _testing,
+    child: SettingsScaffold(
+      appBar: AppFloatingAppBar(title: Text(AppText.current('模型详情'))),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Form(
+          key: _form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(widget.id),
+              if (widget.onLookup != null)
+                PiModelCatalogPanel(
+                  key: ValueKey(_catalogRevision),
+                  onLookup: widget.onLookup!,
+                  readDraft: _metadataDraft,
+                  applyDraft: _applyMetadata,
+                  actions: [if (widget.onTest != null) _testAction()],
+                )
+              else if (widget.onTest != null)
+                _testAction(),
+              _field('name', '显示名称', length: 160),
+              _select('API 协议', _api, {
+                '': '继承 Provider',
+                for (final api in piModelApis.skip(1)) api: api,
+              }, (v) => _api = v),
+              _pair(
+                _select('推理能力', _reasoning, const {
+                  '': '自动',
+                  'true': '支持',
+                  'false': '不支持',
+                }, (v) => _reasoning = v),
+                _select('图片输入', _images, const {
+                  '': '自动',
+                  'true': '支持',
+                  'false': '不支持',
+                }, (v) => _images = v),
               ),
+              _pair(
+                _field('contextWindow', '上下文窗口（Token）', max: 10000000),
+                _field('maxTokens', '最大输出（Token）', max: 1000000),
+              ),
+              Text(
+                AppText.current('留空使用已知模型规格；未知模型的能力需按上游说明配置。'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              ExpansionTile(
+                title: Text(AppText.current('价格（美元 / 百万 Token）')),
+                children: [
+                  _pair(
+                    _field('cost.input', '输入', max: 1000000, price: true),
+                    _field('cost.output', '输出', max: 1000000, price: true),
+                  ),
+                  _pair(
+                    _field('cost.cacheRead', '缓存读取', max: 1000000, price: true),
+                    _field(
+                      'cost.cacheWrite',
+                      '缓存写入',
+                      max: 1000000,
+                      price: true,
+                    ),
+                  ),
+                  Text(
+                    AppText.current('基础参考价格，阶梯和渠道费用以服务商账单为准；未填不代表免费。'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+              ExpansionTile(
+                title: Text(AppText.current('推理档位映射')),
+                children: [
+                  Text(AppText.current('填 - 表示不支持；留空继承。xhigh/max 需要填写明确的映射值。')),
+                  for (final level in _levels) _field('thinking.$level', level),
+                ],
+              ),
+              PiCompatibilityEditor(
+                value: _compat,
+                onChanged: (v) => setState(() => _compat = v),
+              ),
+              if (_message != null)
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(_message!),
+                ),
+            ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          children: [
+            TextButton(
+              onPressed: _testing
+                  ? null
+                  : () => setState(() {
+                      _catalogRevision++;
+                      _load({});
+                    }),
+              child: Text(AppText.current('重置为自动')),
+            ),
+            TextButton(
+              onPressed: _testing ? null : () => Navigator.maybePop(context),
+              child: Text(AppText.current('取消')),
+            ),
+            FilledButton(
+              key: const ValueKey('pi-model-apply'),
+              onPressed: _testing
+                  ? null
+                  : () {
+                      final draft = _definition();
+                      if (draft != null) Navigator.of(context).pop(draft);
+                    },
+              child: Text(AppText.current('应用')),
+            ),
           ],
         ),
       ),
     ),
-    actions: [
-      TextButton(
-        onPressed: _testing
-            ? null
-            : () => setState(() {
-                _catalogRevision++;
-                _load({});
-              }),
-        child: Text(AppText.current('重置为自动')),
-      ),
-      TextButton(
-        onPressed: _testing ? null : () => Navigator.pop(context),
-        child: Text(AppText.current('取消')),
-      ),
-      FilledButton(
-        key: const ValueKey('pi-model-apply'),
-        onPressed: _testing
-            ? null
-            : () {
-                final draft = _definition();
-                if (draft != null) Navigator.of(context).pop(draft);
-              },
-        child: Text(AppText.current('应用')),
-      ),
-    ],
   );
 }

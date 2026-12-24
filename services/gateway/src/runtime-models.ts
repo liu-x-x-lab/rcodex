@@ -256,16 +256,16 @@ export function buildRuntimeModelCatalogFromProviders(
     const isCodexLike =
       provider.type === "codex" || provider.type === "openai-compatible";
 
+    const scopedOptions = options.providerModelOptions?.get(provider.id);
     const configuredModels = provider.models.length > 0
       ? provider.models
-      : isCodexLike
+      : isCodexLike && !(provider.type === "codex" && scopedOptions && scopedOptions.length > 0)
         ? config.codexAvailableModels
         // 原生 Claude 可继承全局目录；第三方空列表不能借用其他端点的候选型号。
         : provider.type === "claude-code" && !provider.baseUrl?.trim()
           ? [...config.claudeAvailableModels, config.claudeDefaultModel]
           : [];
 
-    const scopedOptions = options.providerModelOptions?.get(provider.id);
     const models = scopedOptions !== undefined
       ? buildProviderModels(
           configuredModels,

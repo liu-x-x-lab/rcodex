@@ -33,9 +33,9 @@ rcodex-gateway service status
 
 Windows 已有安装如果存在 `C:\ProgramData\rCodex\Gateway\gateway.env`，升级后会继续使用原目录，不自动搬迁或覆盖数据。
 
-Gateway npm 包已直接依赖官方 `@openai/codex`，安装 Gateway 时 npm 会同时安装当前平台的 Codex 运行时，普通用户不再需要单独执行 `npm install -g @openai/codex`。内置运行时只解决程序安装；首次使用仍需在当前 Windows 用户下完成 ChatGPT 登录，或在 Provider 配置中保存可用的 API 地址、模型和凭据。
+Gateway 会复用可用的 Codex CLI。未检测到时，可以在 Console 的 Provider 页面安装托管版本。运行时可用不等同于已登录；执行模型任务仍需有效的账号登录态或 Provider 凭据。
 
-新配置默认不写入 `CODEX_COMMAND`。该变量已经废弃：旧配置中的 `CODEX_COMMAND=codex`、企业统一安装路径、系统 PATH 命令，以及 VS Code `openai.chatgpt-*` 扩展内的版本化 `codex.exe` 都不会再覆盖 Gateway 内置 Codex，也不需要用户手工删除。需要升级 Codex 时直接升级 Gateway npm 包，避免 app-server 协议版本不一致。
+新配置默认不写入 `CODEX_COMMAND`。Gateway 优先使用显式指定的非默认命令，然后依次查找托管版、随包提供的版本（如有）和服务 PATH 中的系统版。默认占位值 `codex` 不会禁用自动检测。
 
 ## 查看生效配置
 
@@ -68,8 +68,13 @@ rcodex-gateway service uninstall
 各平台实现：
 
 - Windows：当前用户计划任务，登录后无窗口运行，工作目录固定为当前用户目录，能读取当前用户 Codex 登录态；不要求管理员权限或 Windows 账户密码，关闭执行安装命令的终端不会停止服务。
-- macOS：LaunchAgent，登录后自动启动。
+- macOS：LaunchAgent，登录后自动启动。它不会加载交互式 shell 的配置。服务启动时会把自身 Node 可执行文件所在目录补到 PATH 末尾，因此能复用安装在同一 Node 环境下的全局 Codex CLI，无需重复安装。已有 PATH 的查找顺序不变。
 - Linux：user-level systemd；如需未登录也自动启动，可额外配置 `loginctl enable-linger <用户名>`。
+- OpenHarmony PC：内置「PID 文件 + 分离进程」后台服务，无需 root；`service start` 会等待旧进程退出、拉起新进程并轮询 `/healthz` 就绪后返回，`service status` 未运行时返回非零退出码。服务日志默认在 `~/.rcodex/gateway/data/logs/service.log`，超过 5 MiB 自动轮转为 `.log.1`。
+
+### OpenHarmony PC（鸿蒙 PC）
+
+OpenHarmony PC 没有官方 Node.js 发行版，安装前需先通过系统应用市场或 HNP 安装 Node.js 22 或更高版本；一键安装脚本在检测不到 Node 22+ 时会提示安装来源，不会去 nodejs.org 下载不存在的 OpenHarmony 包。后台服务为内置分离进程管理，系统没有开机自启机制，设备重启后需手动执行 `rcodex-gateway service start`。`service stop` 会先校验 `/proc/<pid>/cmdline` 进程身份再发送信号，避免重启后 PID 复用误杀无关进程。
 
 Windows 的 `service start` 会等待后台进程和 `/healthz` 同时就绪；若任务启动后立即退出，命令会返回失败并显示日志路径。`service status` 会同时显示计划任务、Gateway PID、HTTP 健康状态、配置目录和日志目录。默认日志为：
 
@@ -102,7 +107,7 @@ rcodex-gateway service status
 
 Windows 从旧计划任务定义升级时，重新执行 `service install` 会覆盖任务定义并移除旧 PowerShell 启动文件，但不会覆盖已有 `gateway.env`、会话数据或 Provider 配置。后台配置只保存 Node、Gateway CLI、工作目录和日志路径，不包含密码、token 或 Provider 凭据。
 
-升级 Gateway 时会随包更新内置 Codex 依赖；所有历史 `CODEX_COMMAND` 配置均被忽略，运行时不会从 PATH、VS Code 扩展或其他外部位置回退。
+使用系统版 Codex 时，由原安装工具管理其版本；升级 Gateway 不会替换系统版 Codex。
 
 如果没有安装后台服务，只是用 `rcodex-gateway start` 前台调试，升级后停止旧进程，再重新执行：
 

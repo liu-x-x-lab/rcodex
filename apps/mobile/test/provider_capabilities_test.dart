@@ -129,6 +129,12 @@ void main() {
     expect(antigravity.runtimeConfig.permissionModes, ['ask', 'auto', 'full']);
     expect(antigravity.actions.canSteer, isTrue);
     expect(antigravity.actions.canUpdateRuntimeConfig, isTrue);
+    expect(antigravity.sessionTypes, ['development', 'assistant']);
+    expect(claude.sessionTypes, ['development', 'assistant']);
+    expect(pi.sessionTypes, ['development', 'assistant']);
+    expect(deepSeek.sessionTypes, ['development', 'assistant']);
+    expect(devecoCode.sessionTypes, ['development', 'assistant']);
+    expect(unknown.sessionTypes, ['development']);
     expect(devecoCode.runtimeConfig.model, isTrue);
     expect(devecoCode.runtimeConfig.reasoningEffort, isTrue);
     expect(devecoCode.runtimeConfig.permissionModes, ['ask', 'auto', 'full']);

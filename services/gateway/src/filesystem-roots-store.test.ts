@@ -82,6 +82,43 @@ test("并发添加不丢更新，别名/重复幂等，32 个新增上限不限�
   await assert.rejects(store.add(overflow), /filesystem_roots_limit/);
   assert.equal((await store.add(alias)).path, extra);
   assert.equal((await store.add(configured)).path, configured);
+  const child = path.join(extra, "child"); await fs.mkdir(child);
+  const persisted = await fs.readFile(file, "utf8");
+  assert.deepEqual(await store.add(child), { ...store.snapshot(), path: child });
+  assert.equal(store.snapshot().roots.length, 33);
+  assert.equal(await fs.readFile(file, "utf8"), persisted);
+});
+
+test("选择已有根内子目录仅返回真实路径，同前缀的兄弟目录仍需独立授权", async (t) => {
+  const { base, configured, file } = await fixture(t);
+  const child = path.join(configured, "nested", "child");
+  const sibling = configured + "-sibling";
+  const alias = path.join(base, "alias");
+  await fs.mkdir(child, { recursive: true });
+  await fs.mkdir(sibling);
+  await fs.symlink(child, alias, "dir");
+  const saved: string[][] = [];
+  const published: string[] = [];
+  const store = new FilesystemRootsStore(file, [configured], {
+    save: (_, document) => { saved.push([...document.roots]); },
+  });
+  await store.load();
+  const post = (value: string) => handleFilesystemRootsRoute({
+    method: "POST", pathname: "/filesystem/roots", authorized: true, readBody: async () => ({ path: value }),
+  }, store, (root) => published.push(root));
+  const initial = store.snapshot();
+  assert.deepEqual(await post(alias), { statusCode: 200, body: { ...initial, path: child } });
+  assert.deepEqual(store.snapshot(), initial);
+  assert.deepEqual(saved, []);
+  assert.deepEqual(published, []);
+  await post(sibling);
+  assert.deepEqual(saved, [[sibling]]);
+  assert.deepEqual(published, [sibling]);
+  const nested = path.join(sibling, "nested");
+  await fs.mkdir(nested);
+  assert.deepEqual(await post(nested), { statusCode: 200, body: { ...store.snapshot(), path: nested } });
+  assert.deepEqual(saved, [[sibling]]);
+  assert.deepEqual(published, [sibling]);
 });
 
 test("非法路径、文件、不存在及无访问权限拒绝，保存失败不发布且后续能恢复", async (t) => {
@@ -111,7 +148,7 @@ test("新增不重新 realpath 已有根；重启拒绝被替换为 symlink 的�
   const store = new FilesystemRootsStore(file, [configured]); await store.load();
   await store.add(extra);
   await fs.rmdir(configured); await fs.symlink(outside, configured, "dir");
-  const newRoot = path.join(base, "new"); await fs.mkdir(newRoot); await store.add(newRoot);
+  const newRoot = path.join(outside, "new"); await fs.mkdir(newRoot); await store.add(newRoot);
   assert.deepEqual(store.snapshot().roots, [configured, extra, newRoot]);
   await fs.rmdir(extra); await fs.symlink(outside, extra, "dir");
   const restarted = new FilesystemRootsStore(file, [configured]);
@@ -164,4 +201,54 @@ test("roots 路由认证、body 8KiB 上限、错误脱敏和成功发布", asyn
   const result = await handleFilesystemRootsRoute({ ...request, authorized: true, readBody: async () => ({ path: os.tmpdir() }) }, failing,
     () => assert.fail("保存失败不能发布"));
   assert.equal(result?.statusCode, 500); assert.doesNotMatch(JSON.stringify(result), /secret|private/);
+});
+
+test("重启仅对目录 ENOENT 告警跳过并保留磁盘记录；悬空 symlink/非目录/EACCES 仍拒绝启动", async (t) => {
+  const { configured, extra, file, base } = await fixture(t);
+  const removed = path.join(base, "temp-removed");
+  const added = path.join(base, "after-restart");
+  await fs.mkdir(removed);
+  await fs.mkdir(added);
+  const initial = new FilesystemRootsStore(file, [configured]);
+  await initial.load();
+  await initial.add(removed);
+  await initial.add(extra);
+  await fs.rmdir(removed);
+
+  const warnings: string[] = [];
+  const restarted = new FilesystemRootsStore(file, [configured], { warn: (msg) => warnings.push(msg) });
+  await restarted.load();
+  assert.deepEqual(restarted.snapshot().roots, [configured, extra]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /temp-removed/);
+
+  // 后续新增其他根目录时，仍保留磁盘中暂时不可用的记录（防外置盘误删）。
+  await restarted.add(added);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")).roots, [removed, extra, added]);
+
+  // 若目录恢复后重新 add，直接激活而不重复写入磁盘记录。
+  await fs.mkdir(removed);
+  const beforeReadd = await fs.readFile(file, "utf8");
+  assert.equal((await restarted.add(removed)).path, removed);
+  assert.equal(await fs.readFile(file, "utf8"), beforeReadd);
+  assert.deepEqual(restarted.snapshot().roots, [configured, extra, added, removed]);
+
+  // 悬空 symlink 不能被误判为 ENOENT 跳过。
+  const dangling = path.join(base, "dangling");
+  await fs.symlink(path.join(base, "never-existed"), dangling, "dir");
+  await fs.writeFile(file, JSON.stringify({ version: 1, roots: [dangling] }));
+  const badSymlink = new FilesystemRootsStore(file, [configured]);
+  await assert.rejects(badSymlink.load(), /filesystem_roots_storage_failed/);
+  assert.deepEqual(badSymlink.snapshot().roots, [configured]);
+
+  // 非目录（普通文件）与访问权限错误（EACCES）仍保持 fail-closed。
+  const regular = path.join(base, "regular-root");
+  await fs.writeFile(regular, "x");
+  await fs.writeFile(file, JSON.stringify({ version: 1, roots: [regular] }));
+  await assert.rejects(new FilesystemRootsStore(file, [configured]).load(), /filesystem_roots_storage_failed/);
+
+  await fs.writeFile(file, JSON.stringify({ version: 1, roots: [extra] }));
+  const denied = new FilesystemRootsStore(file, [configured], { access: async () => { throw new Error("EACCES"); } });
+  await assert.rejects(denied.load(), /filesystem_roots_storage_failed/);
+  assert.deepEqual(denied.snapshot().roots, [configured]);
 });

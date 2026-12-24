@@ -158,11 +158,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.beforeCursors.length, greaterThanOrEqualTo(5));
     expect(find.text('记录0'), findsOneWidget);
-    expect(find.text('回到最新'), findsOneWidget);
-    await tester.tap(find.text('回到最新'));
+    final jumpLatest = find.byTooltip('回到最新');
+    expect(jumpLatest, findsOneWidget);
+    expect(tester.getSize(jumpLatest).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(jumpLatest).height, greaterThanOrEqualTo(44));
+    await tester.tap(jumpLatest);
     await tester.pumpAndSettle();
     expect(find.text('记录719'), findsOneWidget);
-    expect(find.text('回到最新'), findsNothing);
+    expect(find.byTooltip('回到最新'), findsNothing);
   });
 
   testWidgets('独立状态快照更新错误空态，旧历史响应不会覆盖新状态', (tester) async {

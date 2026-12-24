@@ -165,7 +165,7 @@ const char *board_settings_screen_off_label(uint16_t sec)
 {
     switch (sec) {
     case 0:
-        return "LONG";
+        return "常亮";
     case 60:
         return "1 MIN";
     case 300:

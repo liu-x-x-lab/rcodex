@@ -19,6 +19,104 @@ const IMAGE_MIME_TYPES = new Set([
   "image/webp",
   "image/gif",
 ]);
+const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+const HEIC_BRANDS = new Set(["heic", "heix"]);
+const HEIF_BRANDS = new Set(["mif1", "msf1", "hevc", "hevx"]);
+const AVIF_BRANDS = new Set(["avif", "avis"]);
+
+/** 是否为上游多模态视觉通道原生支持的 4 种内联图片格式（PNG/JPEG/WebP/GIF）。 */
+export function isInlineImageMimeType(mimeType: string): boolean {
+  return IMAGE_MIME_TYPES.has(mimeType.trim().toLowerCase());
+}
+
+/**
+ * 仅扫描文件头魔数（最多前 16 字节）识别真实图片 MIME，
+ * 用于修正客户端未带 Content-Type（application/octet-stream）或扩展名与真实编码不一致（如 HEIC/HEIF 存成 .png）的情况。
+ */
+export function sniffImageMimeType(bytes: Buffer): string | undefined {
+  if (bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 6) {
+    const gifHeader = bytes.toString("ascii", 0, 6);
+    if (gifHeader === "GIF87a" || gifHeader === "GIF89a") {
+      return "image/gif";
+    }
+  }
+  if (bytes.length >= 12
+    && bytes.toString("latin1", 0, 4) === "RIFF"
+    && bytes.toString("latin1", 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  if (bytes.length >= 12 && bytes.toString("ascii", 4, 8) === "ftyp") {
+    const brand = bytes.toString("ascii", 8, 12).toLowerCase();
+    if (HEIC_BRANDS.has(brand)) return "image/heic";
+    if (HEIF_BRANDS.has(brand)) return "image/heif";
+    if (AVIF_BRANDS.has(brand)) return "image/avif";
+  }
+  return undefined;
+}
+
+/**
+ * 解析附件的真实图片 MIME：
+ * 1. 优先采用文件头魔数识别出的真实编码（如 HEIC/HEIF 伪装 .png、或 octet-stream 真实 JPEG）；
+ * 2. 其次保留已合法声明的原生图片 MIME；
+ * 3. 若声明为空或 application/octet-stream，则按图片扩展名回退。
+ */
+export function resolveImageAttachmentMimeType(
+  fileName: string,
+  mimeType: string,
+  headerBytes?: Buffer,
+): string | undefined {
+  const sniffed = headerBytes ? sniffImageMimeType(headerBytes) : undefined;
+  if (sniffed) {
+    return sniffed;
+  }
+  const normalizedMime = mimeType.trim().toLowerCase();
+  if (IMAGE_MIME_TYPES.has(normalizedMime)) {
+    return normalizedMime;
+  }
+  if (!normalizedMime || normalizedMime === "application/octet-stream") {
+    return IMAGE_MIME_BY_EXTENSION[path.extname(fileName).toLowerCase()];
+  }
+  return undefined;
+}
+
+/**
+ * 仅在真实格式属于原生内联视觉通道支持的 4 种格式（PNG/JPEG/WebP/GIF）时返回 MIME；
+ * 遇到 HEIC/HEIF/AVIF（即使伪装了 .png 后缀）返回 undefined，避免发给上游视觉 API 触发 400 Unable to process input image。
+ */
+export function resolveInlineImageMimeType(
+  fileName: string,
+  mimeType: string,
+  headerBytes?: Buffer,
+): string | undefined {
+  const resolved = resolveImageAttachmentMimeType(fileName, mimeType, headerBytes);
+  return resolved && isInlineImageMimeType(resolved) ? resolved : undefined;
+}
+
+/** 只读取文件前 maxBytes（默认 32 字节）用于魔数识别，保持常数时间与有界内存。 */
+export async function readAttachmentHeaderBytes(filePath: string, maxBytes = 32): Promise<Buffer> {
+  const handle = await fs.open(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 export function sanitizeAttachmentFileName(fileName: string): string {
   const baseName = path.basename(fileName || "attachment");
@@ -61,11 +159,11 @@ export function assertAttachmentUploadAllowed(input: {
 }
 
 export function assertSessionAttachmentKindAllowed(
-  sessionType: SessionType,
+  _sessionType: SessionType,
   kind: SessionAttachment["kind"],
 ): void {
-  if (sessionType === "assistant" && kind !== "image") {
-    throw new Error("assistant_attachment_type_unsupported");
+  if (kind !== "file" && kind !== "image") {
+    throw new Error("invalid_attachment_kind");
   }
 }
 

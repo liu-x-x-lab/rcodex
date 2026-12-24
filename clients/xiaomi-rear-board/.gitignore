@@ -1,0 +1,7 @@
+config.json
+downloads/
+node_modules/
+android/build/
+android/debug.keystore
+*.apk
+*.keystore

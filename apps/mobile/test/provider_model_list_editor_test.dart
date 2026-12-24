@@ -61,6 +61,7 @@ void main() {
                   padding: const EdgeInsets.all(16),
                   child: ProviderModelListEditor(
                     models: models,
+                    refreshAction:const IconButton(onPressed:null,icon:Icon(Icons.refresh)),
                     defaultModel: 'm20',
                     onDefaultChanged: (_) {},
                     onChanged: (_) {},
@@ -71,6 +72,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        expect(find.text('${AppText.current('模型')} (256)'), findsOneWidget);
+        expect(find.textContaining(AppText.current('模型列表')), findsNothing);
         expect(find.text('${AppText.current('默认模型')}: m20'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('provider-model-remove-m20')),

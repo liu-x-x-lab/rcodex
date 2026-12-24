@@ -21,8 +21,8 @@ export async function handleFilesystemRootsRoute(request: {
     const body = await request.readBody();
     const input = body && typeof body === "object" && !Array.isArray(body) ? (body as { path?: unknown }).path : undefined;
     const result = await store.add(input);
-    // 同一事件循环内同步发布给复制了授权列表的服务，不重建缓存和历史游标签名密钥。
-    publish(result.path);
+    // 子目录继承已有授权；只向持有列表副本的服务发布实际根目录。
+    if (result.roots.includes(result.path)) publish(result.path);
     return { statusCode: 200, body: result };
   } catch (error) {
     if (error instanceof FilesystemRootsError) return { statusCode: error.statusCode,

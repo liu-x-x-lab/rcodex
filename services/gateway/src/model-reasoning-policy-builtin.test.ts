@@ -53,6 +53,14 @@ for (const model of dshModels) {
   });
 }
 
+test("内置 Codex deepseek-v4-1-flash-1017 仅开放支持档位且默认不用 medium", () => {
+  const value = resolveModelReasoning({ type: "openai-compatible", baseUrl: "https://api.mistral.ai/v1" }, "deepseek-v4-1-flash-1017");
+  assert.equal(value.source, "model-policy");
+  assert.equal(value.status, "supported");
+  assert.deepEqual(efforts(value), ["none", "low", "high", "xhigh", "max"]);
+  assert.equal(value.defaultEffort, "high");
+});
+
 test("内置型号不跨协议套用，别名、未维护变体和未知 DSH 第三方型号仍是三档", () => {
   const index = compileModelReasoningPolicy(getBuiltinModelReasoningPolicy());
   for (const [protocol, model] of [

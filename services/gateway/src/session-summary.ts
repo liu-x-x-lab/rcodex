@@ -52,6 +52,7 @@ function compactText(value: string, maxLength = 120): string {
 
 function statusLabel(status: SessionStatus): string {
   switch (status) {
+    case "idle": return "待发送";
     case "starting":
       return "启动中";
     case "running":

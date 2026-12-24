@@ -10,9 +10,10 @@ import { createOptimisticSessionInputEntry, reconcileOptimisticSessionInput,
   mergeSessionSnapshotWithOptimisticInputs } from "./console-assets/console-session-optimistic-input.js";
 import { sessionMessageView } from "./console-assets/console-utils.js";
 import { parseStartSessionBody } from "./session-create-request.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 const prompt = "\n    第一行\n\t第二行\n\n列A    列B  \n";
-const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+const source = readConsoleCoreJs();
 
 test("Console 新建会话需求框默认没有模板空白，表单重置后仍为空", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
@@ -26,7 +27,7 @@ function originalFunction(from: string, to: string, name: string, context: Recor
   const start = source.indexOf(from);
   const end = source.indexOf(to, start + from.length);
   assert.ok(start >= 0 && end > start, "真实函数边界必须存在");
-  return runInNewContext(`${source.slice(start, end)}\n${name}`, context);
+  return runInNewContext(`${source.slice(start, end)}\n${name}`, { ...context, ctx: context });
 }
 
 function sender(status: string, text: string) {

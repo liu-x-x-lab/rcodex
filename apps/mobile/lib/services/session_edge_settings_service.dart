@@ -7,8 +7,6 @@ class SessionEdgeSettingsService extends ChangeNotifier {
   }) : _preferencesProvider =
            preferencesProvider ?? SharedPreferences.getInstance;
 
-  static final SessionEdgeSettingsService instance =
-      SessionEdgeSettingsService();
   static const String _enabledKey = 'session_edge_switcher_enabled_v1';
 
   final Future<SharedPreferences> Function() _preferencesProvider;

@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../features/auth/state/connection_access.dart';
 import '../l10n/app_text.dart';
-import '../services/auth_service.dart';
 import '../theme/app_settings_style.dart';
 import '../theme/app_theme_tokens.dart';
 
@@ -71,7 +71,7 @@ class CaptchaChallengePanel extends StatelessWidget {
             ),
             SizedBox(width: compact ? 8 : 10),
             SizedBox(
-              width: compact ? 108 : 120,
+              width: compact ? 108 : 112,
               child: _CaptchaImageBox(challenge, loading),
             ),
             SizedBox(width: compact ? 4 : 6),
@@ -140,7 +140,7 @@ class _CaptchaImageBox extends StatelessWidget {
     final captcha = challenge;
     return SizedBox(
       key: const Key('captcha-image-box'),
-      height: 48,
+      height: 52,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: context.appThemeTokens.surfaceSoft,

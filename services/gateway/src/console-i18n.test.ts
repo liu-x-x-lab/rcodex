@@ -12,6 +12,7 @@ import {
 } from "./console-assets/console-session-event-i18n.js";
 import { localizeDefaultSessionQuickPrompt } from "./console-assets/console-quick-prompts.js";
 import { createConsoleBranchTranslator } from "./console-assets/console-session-branch-view.js";
+import { CONSOLE_CORE_JS_FILES, readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 class FakeStorage {
   readonly values = new Map<string, string>();
@@ -219,10 +220,7 @@ test("Console 顶部和登录页提供直接语言切换入口", () => {
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const actions = html.match(/<div class="topbar-actions">[\s\S]*?<\/div>/)?.[0] ?? "";
   const soundIndex = actions.indexOf('id="soundToggleButton"');
   const localeIndex = actions.indexOf('id="localeToggleButton"');
@@ -404,7 +402,7 @@ test("Console 显式动态翻译调用都有英文词条", () => {
     "console-agent-content-view.js",
     "console-agent-tool-detail.js",
     "console-agent-timeline.js",
-    "console.js",
+    ...CONSOLE_CORE_JS_FILES,
   ];
   const i18n = createConsoleI18n({
     location: { origin: "https://gateway.example" },
@@ -441,5 +439,24 @@ test("Console 会话驾驶舱固定产品文案都有英文词条", () => {
   const missing = [...new Set([...literalKeys, ...templateKeys])]
     .filter((key) => i18n.t(key) === key);
 
+  assert.deepEqual(missing, []);
+});
+
+test("Console 执行过程动作汇总文案都有英文词条", () => {
+  const i18n = createConsoleI18n({
+    location: { origin: "https://gateway.example" },
+    localStorage: { getItem: () => "en", setItem() {} },
+  });
+  const keys = [
+    "执行命令",
+    "处理文件",
+    "搜索内容",
+    "获取信息",
+    "协作 Agent",
+    "分析任务",
+    "授权申请",
+    "处理任务",
+  ];
+  const missing = keys.filter((key) => i18n.t(key) === key);
   assert.deepEqual(missing, []);
 });

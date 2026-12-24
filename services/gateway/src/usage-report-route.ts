@@ -1,12 +1,16 @@
 import { AppUsageInputError } from "./app-usage-registry.js";
-import type { UsageReportStatus } from "./usage-report-scheduler.js";
+import {
+  validReportInterval,
+  type TokenReportIntervalMinutes,
+  type UsageReportStatus,
+} from "./usage-report-scheduler.js";
 
 interface UsageReportRouteDeps {
   recordApp: (value: unknown) => Promise<void>;
   /** App 设置关闭时也不应再记录；Gateway 自身关闭上报时直接忽略 App 数据。 */
   isEnabled: () => boolean;
   getStatus: () => UsageReportStatus;
-  setEnabled: (enabled: boolean) => Promise<UsageReportStatus>;
+  setEnabled: (enabled?: boolean, interval?: TokenReportIntervalMinutes) => Promise<UsageReportStatus>;
 }
 
 export async function handleUsageReportRoute(input: {
@@ -39,17 +43,28 @@ export async function handleUsageReportRoute(input: {
     if (input.method !== "POST") {
       return { statusCode: 405, body: { error: "method_not_allowed" } };
     }
-    const body = await input.readBody();
-    const enabled = body && typeof body === "object" && !Array.isArray(body)
-      ? (body as Record<string, unknown>).enabled
-      : undefined;
-    if (typeof enabled !== "boolean") {
-      return { statusCode: 400, body: { error: "usage_report_enabled_required", message: "需要选择开启或关闭。" } };
-    }
     if (input.deps.getStatus().lockedByEnv) {
       return { statusCode: 409, body: { error: "usage_report_locked", message: "已由环境变量关闭。" } };
     }
-    return { statusCode: 200, body: await input.deps.setEnabled(enabled) };
+    const body = await input.readBody();
+    const { enabled, tokenReportIntervalMinutes: interval } =
+      body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    if (interval !== undefined && !validReportInterval(interval)) {
+      return {
+        statusCode: 400,
+        body: { error: "invalid_report_interval", message: "请选择有效的上报频率。" },
+      };
+    }
+    if (
+      (enabled === undefined && interval === undefined) ||
+      (enabled !== undefined && typeof enabled !== "boolean")
+    ) {
+      return {
+        statusCode: 400,
+        body: { error: "usage_report_enabled_required", message: "需要选择开启或关闭。" },
+      };
+    }
+    return { statusCode: 200, body: await input.deps.setEnabled(enabled, interval) };
   }
   return undefined;
 }

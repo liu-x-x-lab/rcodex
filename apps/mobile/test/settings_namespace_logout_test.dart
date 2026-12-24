@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/models/auth_config.dart';
 import 'package:remote_vibecoding_mobile/models/gateway_namespace.dart';
 import 'package:remote_vibecoding_mobile/screens/settings_screen.dart';
-import 'package:remote_vibecoding_mobile/services/gateway_connection_path_tracker.dart';
 import 'package:remote_vibecoding_mobile/services/gateway_namespace_repository.dart';
 import 'package:remote_vibecoding_mobile/services/local_storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,12 +19,12 @@ void main() {
   });
 
   tearDown(() {
-    GatewayConnectionPathTracker.instance.reset();
+    ServiceRegistry.connectionPathTracker.reset();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(widgetChannel, null);
   });
 
-  testWidgets('移除当前空间后自动切换到剩余空间', (tester) async {
+  testWidgets('退出当前空间后自动切换到剩余空间', (tester) async {
     SharedPreferences.setMockInitialValues({});
     var nextId = 0;
     final repository = GatewayNamespaceRepository(
@@ -55,15 +55,19 @@ void main() {
     );
     await tester.pump();
 
-    await tester.drag(find.byType(Scrollable), const Offset(0, -900));
+    final removeAction = find.text('退出当前空间');
+    await tester.scrollUntilVisible(
+      removeAction,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pump();
-    final removeAction = find.text('移除当前空间');
     expect(removeAction, findsOneWidget);
     await tester.tap(removeAction);
     await tester.pump(const Duration(milliseconds: 220));
 
-    expect(find.text('将清除这个空间保存在手机上的登录信息。'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '移除'));
+    expect(find.text('仅清除本机登录信息，不影响服务端数据。'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '退出'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
 
@@ -101,9 +105,17 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('网关连接'));
+    final gatewayRow = find.byKey(const ValueKey('settings-space-row'));
+    await tester.scrollUntilVisible(
+      gatewayRow,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设备 A').first);
+    await tester.tap(gatewayRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.edit_outlined).first);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.ensureVisible(find.text('删除空间'));
     await tester.pump();
@@ -132,7 +144,7 @@ void main() {
       name: '远程 Gateway',
       config: config,
     );
-    GatewayConnectionPathTracker.instance.reportSuccess(
+    ServiceRegistry.connectionPathTracker.reportSuccess(
       original: config,
       effective: config,
     );
@@ -151,8 +163,10 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.textContaining('已连接 · 中继连接'), findsOneWidget);
-    expect(find.textContaining('自动优先局域网 · 已配置局域网 · 中继连接'), findsWidgets);
+    expect(find.text('远程中继'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings-space-row')));
+    await tester.pumpAndSettle();
+    expect(find.text('连接诊断'), findsOneWidget);
   });
 }
 

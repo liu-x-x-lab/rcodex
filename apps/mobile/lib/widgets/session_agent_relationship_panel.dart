@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../features/session_detail/state/conversation_access.dart';
 import '../l10n/app_text.dart';
 import '../models/session_subagent_snapshot.dart';
-import '../services/session_subagent_display_order.dart';
 import '../theme/app_theme_tokens.dart';
 import 'session_floating_panel_chrome.dart';
 import 'session_agent_action_icon.dart';

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>工作区脉搏</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: rgba(148, 163, 184, 0.24);
+      --accent: #38bdf8;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --text: #0f172a;
+        --muted: #64748b;
+        --border: rgba(15, 23, 42, 0.12);
+        --accent: #0284c7;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .title {
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .muted {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    ul {
+      list-style: none;
+      margin: 8px 0 0;
+      padding: 0;
+      max-height: 220px;
+      overflow: auto;
+    }
+    li {
+      display: flex;
+      gap: 8px;
+      padding: 4px 0;
+      border-bottom: 1px dashed var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      min-height: 92px;
+      margin-top: 8px;
+      padding: 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      resize: vertical;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="title" id="ws-name">工作区状态</div>
+        <div class="muted" id="git-branch">读取中…</div>
+      </div>
+      <button id="refresh-btn">刷新</button>
+    </div>
+    <ul id="changed-list"></ul>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="title">工程便签</div>
+      <button class="primary" id="save-note-btn">保存便签</button>
+    </div>
+    <textarea id="note-input" placeholder="记录当前仓库待排查事项或命令笔记…"></textarea>
+  </div>
+
+  <script>
+    (function () {
+      var wsNameEl = document.getElementById("ws-name");
+      var branchEl = document.getElementById("git-branch");
+      var listEl = document.getElementById("changed-list");
+      var noteEl = document.getElementById("note-input");
+      var refreshBtn = document.getElementById("refresh-btn");
+      var saveBtn = document.getElementById("save-note-btn");
+
+      async function loadWorkspace() {
+        try {
+          var active = await window.rcodex.workspace.getActive();
+          wsNameEl.textContent = active ? active.rootName : "未打开工作区";
+          var status = await window.rcodex.workspace.gitStatus();
+          branchEl.textContent = (status.branch || "detached") + (status.dirty ? " · 有未提交变更" : " · 干净");
+          listEl.innerHTML = "";
+          if (!status.changed || status.changed.length === 0) {
+            var empty = document.createElement("li");
+            empty.className = "muted";
+            empty.textContent = "工作区暂无变更文件";
+            listEl.appendChild(empty);
+          } else {
+            status.changed.slice(0, 50).forEach(function (item) {
+              var li = document.createElement("li");
+              li.textContent = "[" + item.status + "] " + item.path;
+              listEl.appendChild(li);
+            });
+          }
+        } catch (err) {
+          branchEl.textContent = err && err.message ? err.message : "读取失败";
+        }
+      }
+
+      async function loadNote() {
+        try {
+          var saved = await window.rcodex.storage.get("quick_note");
+          if (typeof saved === "string") {
+            noteEl.value = saved;
+          }
+        } catch (_err) {}
+      }
+
+      refreshBtn.addEventListener("click", loadWorkspace);
+      saveBtn.addEventListener("click", async function () {
+        try {
+          await window.rcodex.storage.set("quick_note", noteEl.value);
+          await window.rcodex.ui.notify({ level: "success", message: "便签已保存" });
+        } catch (err) {
+          await window.rcodex.ui.notify({
+            level: "error",
+            message: err && err.message ? err.message : "保存失败",
+          });
+        }
+      });
+
+      window.rcodex.ui.getContext().then(function () {
+        loadWorkspace();
+        loadNote();
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -37,9 +37,8 @@ class ReplyTableBuilder extends MarkdownElementBuilder {
       padding: sheet.tablePadding ?? EdgeInsets.zero,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final font = MediaQuery.textScalerOf(
-            context,
-          ).scale(sheet.tableBody?.fontSize ?? 14);
+          final font = (sheet.textScaler ?? MediaQuery.textScalerOf(context))
+              .scale(sheet.tableBody?.fontSize ?? 14);
           final minColumn =
               (sheet.tableCellsPadding?.horizontal ?? 0) + font * 5;
           final overflow = count * minColumn > constraints.maxWidth;

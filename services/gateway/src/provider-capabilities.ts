@@ -114,7 +114,7 @@ const CODEX_CAPABILITIES: ProviderCapabilityTemplate = {
 };
 
 const CLAUDE_CODE_CAPABILITIES: ProviderCapabilityTemplate = {
-  sessionTypes: ["development"],
+  sessionTypes: ["development", "assistant"],
   actions: {
     continue: true,
     interrupt: true,
@@ -143,7 +143,7 @@ const CLAUDE_CODE_CAPABILITIES: ProviderCapabilityTemplate = {
 };
 
 const PI_AGENT_CAPABILITIES: ProviderCapabilityTemplate = {
-  sessionTypes: ["development"],
+  sessionTypes: ["development", "assistant"],
   actions: {
     continue: true,
     interrupt: true,
@@ -171,7 +171,7 @@ const PI_AGENT_CAPABILITIES: ProviderCapabilityTemplate = {
 };
 
 const DEEPSEEK_HARNESS_CAPABILITIES: ProviderCapabilityTemplate = {
-  sessionTypes: ["development"],
+  sessionTypes: ["development", "assistant"],
   actions: {
     continue: true,
     interrupt: true,
@@ -232,6 +232,7 @@ export function providerCapabilitiesForType(
     case "antigravity":
       return cloneCapabilities({
         ...SAFE_DEFAULT,
+        sessionTypes: ["development", "assistant"],
         runtimeConfig: {
           ...SAFE_DEFAULT.runtimeConfig,
           model: true,
@@ -245,6 +246,7 @@ export function providerCapabilitiesForType(
       // DevEco Code（ACP）无原生权限模式，ask/auto/full 由网关在 request_permission 审批流内代答实现。
       return cloneCapabilities({
         ...SAFE_DEFAULT,
+        sessionTypes: ["development", "assistant"],
         runtimeConfig: {
           ...SAFE_DEFAULT.runtimeConfig,
           model: true,

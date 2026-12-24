@@ -1,7 +1,8 @@
+import '../di/app_scope.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
-import '../theme/app_floating_style.dart';
-import '../theme/app_layout_tokens.dart';
 import '../theme/app_modal_style.dart';
 import '../theme/app_system_ui.dart';
 import '../theme/app_theme_tokens.dart';
@@ -22,6 +23,7 @@ class AppBottomSheetChrome extends StatelessWidget {
     if (!showHandle) {
       return child;
     }
+    final tokens = context.appThemeTokens;
     return Stack(
       fit: StackFit.passthrough,
       children: [
@@ -39,12 +41,10 @@ class AppBottomSheetChrome extends StatelessWidget {
               label: MaterialLocalizations.of(context).bottomSheetLabel,
               child: Container(
                 key: const ValueKey('app-bottom-sheet-handle'),
-                width: 32,
+                width: AppModalStyle.sheetHandleWidth,
                 height: AppModalStyle.sheetHandleHeight,
                 decoration: BoxDecoration(
-                  color:
-                      Theme.of(context).bottomSheetTheme.dragHandleColor ??
-                      Theme.of(context).colorScheme.outline,
+                  color: AppModalStyle.handleColor(tokens),
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -56,6 +56,7 @@ class AppBottomSheetChrome extends StatelessWidget {
   }
 }
 
+/// 统一底部弹层入口：默认采用四周真悬浮 26dp 圆角容器，仅在显式传 fullWidth: true 时全宽贴边。
 Future<T?> showAppModalBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -72,7 +73,10 @@ Future<T?> showAppModalBottomSheet<T>({
   bool isDismissible = true,
   bool enableDrag = true,
   bool? showDragHandle,
-  bool fullWidth = true,
+  bool fullWidth = false,
+  double horizontalInset = AppModalStyle.sheetHorizontalInset,
+  double maxWidth = AppModalStyle.sheetMaxWidth,
+  double? maxHeightRatio,
   bool useSafeArea = true,
   RouteSettings? routeSettings,
   AnimationController? transitionAnimationController,
@@ -80,44 +84,102 @@ Future<T?> showAppModalBottomSheet<T>({
   AnimationStyle? sheetAnimationStyle,
   bool? requestFocus,
 }) {
+  final effectiveHorizontalInset = fullWidth ? 0.0 : horizontalInset;
   return showModalBottomSheet<T>(
     context: context,
     builder: (sheetContext) {
       final media = MediaQuery.of(sheetContext);
       final tokens = sheetContext.appThemeTokens;
+      final inset =
+          media.size.width < 360 &&
+              effectiveHorizontalInset == AppModalStyle.sheetHorizontalInset
+          ? 8.0
+          : effectiveHorizontalInset;
       final bottomSafeArea = AppSystemUi.bottomSafeInset(sheetContext);
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          fullWidth ? 0 : AppFloatingStyle.navigationInset,
-          0,
-          fullWidth ? 0 : AppFloatingStyle.navigationInset,
-          AppFloatingStyle.navigationInset +
-              bottomSafeArea +
-              media.viewInsets.bottom,
-        ),
-        // 已在表面外消耗键盘与底部安全区，正文的既有 Padding/SafeArea 不再重复补偿。
-        child: MediaQuery(
-          data: media.copyWith(
-            padding: media.padding.copyWith(bottom: 0),
-            viewPadding: media.viewPadding.copyWith(bottom: 0),
-            viewInsets: media.viewInsets.copyWith(bottom: 0),
-          ),
-          child: Theme(
-            data: AppModalStyle.contentTheme(Theme.of(sheetContext), tokens),
-            child: Material(
-              key: const ValueKey('app-modal-sheet-surface'),
-              color: backgroundColor ?? AppModalStyle.surface(tokens),
-              surfaceTintColor: Colors.transparent,
-              shadowColor: AppModalStyle.shadowColor(tokens),
-              elevation: elevation ?? AppModalStyle.elevation,
-              shape: shape ?? AppModalStyle.shape(tokens),
-              clipBehavior: clipBehavior ?? Clip.antiAlias,
-              child: SizedBox(
-                // 弹窗默认左右贴边，短内容也撑满表面；正文仍保留各自的内边距。
-                width: fullWidth ? double.infinity : null,
-                child: AppBottomSheetChrome(
-                  showHandle: showDragHandle ?? true,
-                  child: Builder(builder: builder),
+      final bottomOuterPadding =
+          (inset == 8 ? 8 : AppModalStyle.sheetHorizontalInset) +
+          bottomSafeArea +
+          media.viewInsets.bottom;
+      final availableHeight = math.max(
+        0.0,
+        media.size.height - media.padding.top - bottomOuterPadding,
+      );
+      final cappedMaxHeight = maxHeightRatio == null
+          ? null
+          : math.min(media.size.height * maxHeightRatio, availableHeight);
+      return Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints:
+              constraints ??
+              BoxConstraints(
+                maxWidth: fullWidth ? double.infinity : maxWidth + 2 * inset,
+              ),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(inset, 0, inset, bottomOuterPadding),
+            // 已在表面外消耗键盘与底部安全区，正文的既有 Padding/SafeArea 不再重复补偿。
+            child: MediaQuery(
+              data: media.copyWith(
+                padding: media.padding.copyWith(bottom: 0),
+                viewPadding: media.viewPadding.copyWith(bottom: 0),
+                viewInsets: media.viewInsets.copyWith(bottom: 0),
+              ),
+              child: Theme(
+                data: AppModalStyle.contentTheme(
+                  Theme.of(sheetContext),
+                  tokens,
+                ),
+                child: ListenableBuilder(
+                  listenable: AppScope.of(sheetContext).chatBackgroundSettings,
+                  builder: (surfaceCtx, child) {
+                    final Widget surface;
+                    if (shape != null) {
+                      surface = Material(
+                        key: const ValueKey('app-modal-sheet-surface'),
+                        color: backgroundColor ?? AppModalStyle.surface(tokens),
+                        surfaceTintColor: Colors.transparent,
+                        shadowColor: AppModalStyle.shadowColor(tokens),
+                        elevation: elevation ?? AppModalStyle.elevation,
+                        shape: shape,
+                        clipBehavior: clipBehavior ?? Clip.antiAlias,
+                        child: child,
+                      );
+                    } else {
+                      surface = DecoratedBox(
+                        key: const ValueKey('app-modal-sheet-surface'),
+                        decoration: AppModalStyle.sheetDecoration(
+                          tokens,
+                          backgroundColor: backgroundColor,
+                        ),
+                        child: ClipRRect(
+                          clipBehavior: clipBehavior ?? Clip.antiAlias,
+                          borderRadius: BorderRadius.circular(
+                            AppModalStyle.sheetOuterRadius,
+                          ),
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: child,
+                          ),
+                        ),
+                      );
+                    }
+                    if (cappedMaxHeight == null) {
+                      return surface;
+                    }
+                    return ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: cappedMaxHeight),
+                      child: surface,
+                    );
+                  },
+                  child: SizedBox(
+                    // 短内容也撑满当前悬浮容器宽度，宽屏仍受 constraints.maxWidth 居中约束。
+                    width: double.infinity,
+                    child: AppBottomSheetChrome(
+                      showHandle: enableDrag && (showDragHandle ?? true),
+                      child: Builder(builder: builder),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -130,15 +192,7 @@ Future<T?> showAppModalBottomSheet<T>({
     elevation: 0,
     shape: const RoundedRectangleBorder(),
     clipBehavior: Clip.none,
-    constraints:
-        constraints ??
-        (fullWidth
-            ? const BoxConstraints(maxWidth: double.infinity)
-            : const BoxConstraints(
-                maxWidth:
-                    AppLayoutTokens.contentMaxWidth +
-                    2 * AppFloatingStyle.navigationInset,
-              )),
+    constraints: const BoxConstraints(maxWidth: double.infinity),
     barrierColor: barrierColor ?? AppModalStyle.barrier(context.appThemeTokens),
     isScrollControlled: isScrollControlled,
     scrollControlDisabledMaxHeightRatio: scrollControlDisabledMaxHeightRatio,
@@ -151,7 +205,8 @@ Future<T?> showAppModalBottomSheet<T>({
     routeSettings: routeSettings,
     transitionAnimationController: transitionAnimationController,
     anchorPoint: anchorPoint,
-    sheetAnimationStyle: sheetAnimationStyle,
+    sheetAnimationStyle:
+        sheetAnimationStyle ?? AppModalStyle.sheetAnimationStyle(context),
     requestFocus: requestFocus,
   );
 }

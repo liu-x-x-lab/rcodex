@@ -12,7 +12,7 @@ export type SessionImportJobStatus =
 export interface PublicSessionImportJob {
   id: string;
   threadId: string;
-  provider: "codex" | "claude-code" | "pi-agent" | "deepseek-harness";
+  provider: "codex" | "claude-code" | "pi-agent" | "deepseek-harness" | "antigravity";
   title?: string;
   status: SessionImportJobStatus;
   archivePath?: string;
@@ -29,7 +29,7 @@ export interface PublicSessionImportJob {
 
 export interface CreateSessionImportJobInput {
   threadId: string;
-  provider: "codex" | "claude-code" | "pi-agent" | "deepseek-harness";
+  provider: "codex" | "claude-code" | "pi-agent" | "deepseek-harness" | "antigravity";
   title?: string;
 }
 
@@ -264,7 +264,7 @@ export class SessionImportJobService {
   }
 
   private jobKey(
-    provider: "codex" | "claude-code" | "pi-agent" | "deepseek-harness",
+    provider: CreateSessionImportJobInput["provider"],
     threadId: string,
   ): string {
     return `${provider}\u0000${threadId}`;

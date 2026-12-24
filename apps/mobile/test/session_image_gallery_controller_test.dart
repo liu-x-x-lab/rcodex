@@ -93,6 +93,7 @@ class _Api extends GatewayApi {
     String sessionId, {
     int limit = 200,
     String? cursor,
+    int? afterSequence,
   }) async {
     expect(limit, 200);
     timelines.add(cursor);
@@ -141,7 +142,7 @@ void main() {
     );
   }
 
-  test('独立逐页补齐Events与Timeline图片并去重，不修改流水消息', () async {
+  test('开屏不自动全历史扫页，显式打开画廊才逐页补齐并持久化完成态', () async {
     final api = _Api();
     final gallery = create(api);
     final messages = [_message('live', '![当前](live.png) ![共享](shared.png)')];
@@ -154,6 +155,11 @@ void main() {
       timelineCursor: 'timeline-1',
     );
     expect(gallery.images.length, 2);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(api.events, isEmpty);
+    expect(api.timelines, isEmpty);
+
+    gallery.requestHistoryScan();
     await _until(() => gallery.images.length == 5, reason: '全部历史图片应进入目录');
     expect(api.events, ['page-1', 'page-2']);
     expect(api.timelines, ['timeline-1']);
@@ -169,9 +175,22 @@ void main() {
       ]),
     );
     gallery.dispose();
-    // 立即重开，验证读取会等待上一个页面正在写入的目录，而非靠延时碰运气。
-    final offline = create(_Api()..fail = true);
+    // 立即重开，验证恢复图片目录与扫描完成态后不再重复扫历史。
+    final reopenApi = _Api();
+    final offline = create(reopenApi);
     await _until(() => offline.images.length == 5, reason: '离线应恢复完整本地目录');
+    offline.observe(
+      session: _session,
+      revision: 1,
+      messages: messages,
+      ready: true,
+      before: 'page-1',
+      timelineCursor: 'timeline-1',
+    );
+    offline.requestHistoryScan();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(reopenApi.events, isEmpty);
+    expect(reopenApi.timelines, isEmpty);
     offline.dispose();
     final other = create(_Api(), config: _config.copyWith(token: 'other'));
     await Future<void>.delayed(const Duration(milliseconds: 60));
@@ -190,6 +209,7 @@ void main() {
       before: 'page-1',
       timelineCursor: 'timeline-1',
     );
+    gallery.requestHistoryScan();
     await _until(() => gallery.images.length == 4);
     expect(gallery.hasHistoryError, isFalse);
     expect(api.events, ['page-1', 'page-2']);
@@ -228,6 +248,7 @@ void main() {
       ready: true,
       before: 'page-1',
     );
+    gallery.requestHistoryScan();
     await _until(() => gallery.hasHistoryError);
     var notifications = 0;
     gallery.addListener(() => notifications++);
@@ -254,6 +275,7 @@ void main() {
       ready: true,
       before: 'page-1',
     );
+    gallery.requestHistoryScan();
     await _until(() => api.events.isNotEmpty);
     gallery.setActive(false);
     api.gate!.complete();
@@ -287,6 +309,7 @@ void main() {
       ready: true,
       before: 'page-2',
     );
+    gallery.requestHistoryScan();
     await _until(() => gallery.images.length == 2);
     expect(gallery.hasHistoryError, isFalse);
     gallery.dispose();

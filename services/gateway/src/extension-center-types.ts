@@ -79,6 +79,9 @@ export interface GatewayRuntimeExtensionItem {
   isDefault?: boolean;
   authorable?: boolean;
   modelInvocable?: boolean;
+  /** Gateway 统一技能中心去重来源标注。 */
+  managedBy?: "gateway" | "provider-native" | "workspace";
+  gatewaySkillId?: string;
 }
 
 export interface GatewayExtensionCategoryList<T = unknown> {

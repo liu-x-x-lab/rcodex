@@ -226,11 +226,25 @@ export function createMarkdownController({
         : label;
   }
 
+  const COPY_CODE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg>';
+  const COPIED_CODE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"></path></svg>';
+
+  function codeLanguageTone(langId) {
+    if (!langId || langId === "plain-text") return "plain";
+    if (["bash", "sh", "shell", "zsh", "powershell", "cmd"].includes(langId)) return "shell";
+    if (["json", "yaml", "yml", "toml", "ini", "sql"].includes(langId)) return "data";
+    if (["html", "xml", "css", "scss", "markdown", "md"].includes(langId)) return "markup";
+    if (langId === "diff") return "diff";
+    return "code";
+  }
+
   function appendCodeBlock(root, language, text, position, preview = false) {
     const descriptor = languageDescriptorForFence(language);
     const wrapper = el("div", "markdown-code-block");
     const header = el("div", "markdown-code-header");
-    header.append(el("span", "markdown-code-language", descriptor.label));
+    const langLabel = el("span", "markdown-code-language", descriptor.label);
+    langLabel.dataset.langTone = codeLanguageTone(descriptor.id);
+    header.append(langLabel);
     if (preview) {
       const open = el("button", "markdown-code-copy reply-preview-button");
       open.type = "button";
@@ -244,12 +258,23 @@ export function createMarkdownController({
     copy.type = "button";
     copy.title = t("复制代码");
     copy.setAttribute("aria-label", t("复制代码"));
-    copy.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg>';
+    copy.innerHTML = COPY_CODE_SVG;
+    let copiedTimer = null;
     copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(text);
         copy.title = t("已复制");
         copy.setAttribute("aria-label", t("已复制"));
+        copy.innerHTML = COPIED_CODE_SVG;
+        copy.classList.add("is-copied");
+        if (copiedTimer !== null) clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => {
+          copiedTimer = null;
+          copy.classList.remove("is-copied");
+          copy.innerHTML = COPY_CODE_SVG;
+          copy.title = t("复制代码");
+          copy.setAttribute("aria-label", t("复制代码"));
+        }, 1600);
       } catch {
         copy.title = t("复制失败，请手动选择文本。");
         copy.setAttribute("aria-label", t("复制失败，请手动选择文本。"));

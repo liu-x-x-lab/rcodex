@@ -1,11 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/models/approval_request.dart';
-import 'package:remote_vibecoding_mobile/services/foreground_approval_alert_service.dart';
 
 void main() {
   group('ForegroundApprovalAlertService', () {
     test('同一个待授权事件只提醒一次，resolve 后可清理', () {
-      final service = ForegroundApprovalAlertService.instance;
+      final service = ServiceRegistry.foregroundApprovalAlert;
       const approval = ApprovalRequestModel(
         id: 'approval-1',
         sessionId: 'session-1',
@@ -26,7 +26,7 @@ void main() {
     });
 
     test('服务端待授权列表为空时清理旧提醒去重状态', () {
-      final service = ForegroundApprovalAlertService.instance;
+      final service = ServiceRegistry.foregroundApprovalAlert;
       const approval = ApprovalRequestModel(
         id: 'approval-reconcile-1',
         sessionId: 'session-reconcile-1',
@@ -48,7 +48,7 @@ void main() {
     });
 
     test('单个会话对账不会清理其他会话的提醒状态', () {
-      final service = ForegroundApprovalAlertService.instance;
+      final service = ServiceRegistry.foregroundApprovalAlert;
       const first = ApprovalRequestModel(
         id: 'approval-space-a',
         sessionId: 'session-a',

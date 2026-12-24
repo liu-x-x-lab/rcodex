@@ -126,3 +126,94 @@ test("增量页保留同毫秒组和原始水位，积压时提示回退快照",
     assert.equal(actual.hasMore, eligible.length > limit);
   }
 });
+
+test("复合 after 游标跨同毫秒事件边界连续增量拉取不漏读、不重复", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "same-ms-after-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const active = path.join(root, "active");
+  const backup = path.join(root, "backup");
+  fs.mkdirSync(active);
+  fs.mkdirSync(backup);
+
+  const sameMs = "2026-06-01T00:05:00.123Z";
+  const nextMs = "2026-06-01T00:05:00.124Z";
+  const makeOutput = (ts: string, chunk: string): SessionTimelineEntry => ({
+    message: {
+      type: "session-output",
+      sessionId: "s",
+      timestamp: ts,
+      payload: { sessionId: "s", stream: "stdout", chunk },
+    },
+  });
+
+  const e0 = entry(0);
+  const e1 = makeOutput(sameMs, "same-ms-1");
+  const e2 = makeOutput(sameMs, "same-ms-2");
+  const e3 = makeOutput(sameMs, "same-ms-3");
+  const e4 = makeOutput(nextMs, "next-ms-4");
+
+  const activeFile = path.join(active, "000000000001.jsonl");
+  fs.writeFileSync(activeFile, [e0, e1].map((item) => JSON.stringify(item)).join("\n") + "\n");
+
+  const store = new SessionHistoryStore({
+    maxCachedEntries: 2,
+    loadSessionHistorySnapshot: (sessionId, maxEntries, cursor) => {
+      assert.equal(sessionId, "s");
+      return readHistoryBackward(active, backup, maxEntries, cursor);
+    },
+  });
+  store.append("s", e0.message);
+  store.append("s", e1.message);
+
+  // 首屏快照停在 sameMs 第 1 条事件
+  const initialPage = await buildClientSessionEventPageAsync({
+    includeRaw: true,
+    limit: 50,
+    direction: "latest",
+    loadSnapshot: (maxEntries) => store.listSnapshot("s", maxEntries, {}),
+  });
+  assert.equal(initialPage.nextAfter, sameMs);
+  assert.equal(initialPage.nextAfterCursor, `${sameMs}|1`);
+  assert.deepEqual(initialPage.events, [e0, e1]);
+
+  // 同一毫秒内新到达 e2、e3（其中 e2 落盘且 e1 被内存缓存淘汰，e3 仍在内存未落盘）
+  fs.appendFileSync(activeFile, JSON.stringify(e2) + "\n");
+  store.append("s", e2.message);
+  store.append("s", e3.message);
+
+  const delta1 = await buildClientSessionEventPageAsync({
+    includeRaw: true,
+    limit: 50,
+    direction: "after",
+    cursor: initialPage.nextAfterCursor,
+    loadSnapshot: (maxEntries) => store.listSnapshot("s", maxEntries, { after: initialPage.nextAfterCursor }),
+  });
+  assert.deepEqual(delta1.events, [e2, e3]);
+  assert.equal(delta1.nextAfter, sameMs);
+  assert.equal(delta1.nextAfterCursor, `${sameMs}|3`);
+
+  // 无新事件时再次按复合游标轮询，返回空且游标保持稳定
+  const emptyDelta = await buildClientSessionEventPageAsync({
+    includeRaw: true,
+    limit: 50,
+    direction: "after",
+    cursor: delta1.nextAfterCursor,
+    loadSnapshot: (maxEntries) => store.listSnapshot("s", maxEntries, { after: delta1.nextAfterCursor }),
+  });
+  assert.deepEqual(emptyDelta.events, []);
+  assert.equal(emptyDelta.nextAfter, sameMs);
+  assert.equal(emptyDelta.nextAfterCursor, `${sameMs}|3`);
+
+  // 下一毫秒到达 e4 后游标正常推进到 nextMs|1
+  store.append("s", e4.message);
+  const delta2 = await buildClientSessionEventPageAsync({
+    includeRaw: true,
+    limit: 50,
+    direction: "after",
+    cursor: emptyDelta.nextAfterCursor,
+    loadSnapshot: (maxEntries) => store.listSnapshot("s", maxEntries, { after: emptyDelta.nextAfterCursor }),
+  });
+  assert.deepEqual(delta2.events, [e4]);
+  assert.equal(delta2.nextAfter, nextMs);
+  assert.equal(delta2.nextAfterCursor, `${nextMs}|1`);
+});

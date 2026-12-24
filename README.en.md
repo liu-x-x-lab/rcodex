@@ -1,243 +1,247 @@
-<p align="center">
-  <img src="docs/assets/rcodex-logo-mark.svg" width="80" alt="rCodex logo" />
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-hero-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-hero-banner-light.svg" />
+  <img src="docs/assets/readme-hero-banner-light.svg" width="100%" alt="rCodex — Self-Hosted Multi-Agent Workspace" />
+</picture>
+
+<h3>Command your AI team, anywhere.</h3>
+
+<p>
+  <a href="README.md">简体中文</a> &nbsp;·&nbsp; <strong>English</strong>
 </p>
 
-# rCodex
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-141413?style=for-the-badge" alt="License: AGPL-3.0" /></a>
+  <a href="https://www.npmjs.com/package/@rcodex-lab/gateway"><img src="https://img.shields.io/npm/v/@rcodex-lab/gateway?style=for-the-badge&color=D94E2A&label=gateway" alt="npm version" /></a>
+  <a href="https://github.com/liu-x-x-lab/rcodex/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/liu-x-x-lab/rcodex/ci.yml?style=for-the-badge&label=CI" alt="CI Status" /></a>
+  <img src="https://img.shields.io/badge/Node.js-22%2B-339933?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js 22+" />
+</p>
 
-**Continue the same AI coding task from your phone, desktop, or browser.**
+<p>
+  <a href="https://rcodex.org/"><strong>Website</strong></a> &nbsp;•&nbsp;
+  <a href="#supported-ai-agent-runtimes"><strong>7 Runtimes</strong></a> &nbsp;•&nbsp;
+  <a href="#local-first-architecture-and-anti-risk-controls"><strong>Architecture</strong></a> &nbsp;•&nbsp;
+  <a href="#at-a-glance"><strong>Capabilities</strong></a> &nbsp;•&nbsp;
+  <a href="#quick-start"><strong>Quick Start</strong></a> &nbsp;•&nbsp;
+  <a href="#downloads"><strong>Downloads</strong></a>
+</p>
 
-[简体中文](README.md) · **English**
+<br/>
 
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
-[![CI](https://github.com/liu-x-x-lab/rcodex/actions/workflows/ci.yml/badge.svg)](https://github.com/liu-x-x-lab/rcodex/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/@rcodex-lab/gateway?label=%40rcodex-lab%2Fgateway)](https://www.npmjs.com/package/@rcodex-lab/gateway)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/v2-hero-multi-device-dark.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/v2-hero-multi-device-light.webp" />
+  <img src="docs/assets/v2-hero-multi-device-dark.webp" width="100%" alt="rCodex multi-device workspace: Web Console V2 multi-agent BotGroup alongside mobile live approvals and steering" />
+</picture>
 
-[Website](https://rcodex.org/) · [Quick start](#quick-start) · [Downloads](#downloads) · [Release notes](https://dl.rcodex.org/rcodex/releases/latest.html)
+<sub>Open-source, self-hosted multi-agent workspace · Browser Console ready out of the box, steer &amp; approve from mobile</sub>
 
-rCodex is a self-hosted console for AI development. Install the Gateway on your computer or server, then start tasks, follow execution, respond to approvals, and resume conversations from your other devices.
+</div>
 
-By default, tasks run on the Gateway host using its project directories and toolchain. Remote runtimes use their own execution environments. Clients provide the interface; model requests go to the provider you configure.
+<br/>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-divider-light.svg" />
+  <img src="docs/assets/readme-divider-light.svg" width="100%" alt="" />
+</picture>
+
+## Supported AI Agent Runtimes
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-runtimes-matrix-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-runtimes-matrix-light.svg" />
+  <img src="docs/assets/readme-runtimes-matrix-light.svg" width="100%" alt="rCodex supported AI Agent runtimes matrix with Official CLI & ACP direct integration: Codex, Claude Code, Antigravity, DevEco Code, PI Agent, DeepSeek Harness, and OpenAI-Compatible APIs" />
+</picture>
+
+<p align="center"><sub>Switch accounts in one place with live 5-hour &amp; weekly quotas · <a href="services/gateway/README.md">Provider &amp; runtime docs</a></sub></p>
+
+<br/>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-divider-light.svg" />
+  <img src="docs/assets/readme-divider-light.svg" width="100%" alt="" />
+</picture>
+
+## Local-First Architecture and Anti-Risk Controls
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-architecture-flow-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-architecture-flow-light.svg" />
+  <img src="docs/assets/readme-architecture-flow-light.svg" width="100%" alt="rCodex local-first E2EE architecture: multi-device clients connect via rcodex-e2ee-v1 to local Gateway with official CLI direct auth, isolated account slots, and smart anti-risk cooldowns" />
+</picture>
+
+<br/>
 
 <table>
   <tr>
-    <th>Browser / desktop Console</th>
-    <th>Mobile app</th>
-  </tr>
-  <tr>
-    <td valign="top"><img src="docs/assets/desktop-console-hero-small.webp" width="640" alt="Console showing sessions, execution progress, and file changes" /></td>
-    <td valign="top"><img src="docs/assets/mobile-session-current-small.webp" width="220" alt="Task progress, conversation, and model controls on a phone" /></td>
+    <td width="33.3%" valign="top">
+      <strong>Official CLI Direct · No Proxy</strong><br/>
+      <sub>Authenticates and executes locally via official CLIs and native ACP — no cloud reverse proxies, no header spoofing, and no shared account pools.</sub>
+    </td>
+    <td width="33.3%" valign="top">
+      <strong>Isolated Account Slots</strong><br/>
+      <sub>Each account runs in its own profile directory and env sandbox (isolated <code>HOME</code> / <code>XDG_RUNTIME_DIR</code>, shielding host keyrings &amp; D-Bus) to prevent credential bleed.</sub>
+    </td>
+    <td width="33.3%" valign="top">
+      <strong>Smart Cooldown &amp; Failover</strong><br/>
+      <sub>Distinguishes 5-hour vs. weekly quota windows; uses on-demand 0-token single-flight <code>/quota</code> checks (120s cache, no polling spam); cools down until upstream reset and fails over smoothly.</sub>
+    </td>
   </tr>
 </table>
 
-## Features
+- **Local disk &amp; end-to-end encryption**: Sessions and memory stay on your Gateway host (`GATEWAY_ALLOWED_PATHS` locks workspace roots; model inference calls your configured providers). Optional Relay is disabled by default; when enabled, all Relay traffic uses **`rcodex-e2ee-v1`** (ECDH P-256 + ECDSA + AES-256-GCM with Safety Number pinning), unreadable by relay servers.
+- **Zero-code anonymous telemetry**: Reports minimal version/platform metadata at most once daily — **never source code, prompts, chats, paths, or credentials**. Disable anytime via `GATEWAY_USAGE_REPORT=off` or settings.
 
-- **Continue across devices.** Connect to the same Gateway from Android, iOS, Windows, macOS, or a browser to view, create, and resume sessions.
-- **Follow execution.** Stream responses, command output, file changes, and sub-agent activity. Provide additional input or interrupt a task when needed.
-- **Choose your models and runtimes.** Manage multiple providers and select available models, reasoning levels, Fast mode, and access permissions.
-- **Keep your context.** Manage Gateway connections and project workspaces, import existing Codex sessions, or use an everyday assistant without a project directory.
-- **Handle approvals and extensions.** Respond to permission requests and interactive prompts, manage MCP servers and skills, and complete supported authorization flows.
-- **Schedule tasks and notifications.** Create scheduled tasks, configure WeChat iLink notifications, or install the optional Feishu channel plugin.
+<br/>
 
-Session actions, extensions, reasoning levels, and speed options depend on the selected provider and model. The interface exposes the capabilities available for that configuration.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-divider-light.svg" />
+  <img src="docs/assets/readme-divider-light.svg" width="100%" alt="" />
+</picture>
 
-## Quick start
+## At a Glance
 
-### 1. Install the Gateway
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/v2-botgroup-git-diff.webp" width="100%" alt="Read-only Git changes and branch diff drawer inside a BotGroup" />
+      <br/>
+      <strong>Multi-Agent Groups &amp; Read-Only Git Diff</strong><br/>
+      <sub>PM, engineering, QA, and ops roles relay work via <code>@mention</code> across isolated Git Worktrees while a live side drawer shows read-only code diffs.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/v2-taskbots.webp" width="100%" alt="Agent roster, work digests, and scheduled inspection toggles" />
+      <br/>
+      <strong>Persistent Agents &amp; Schedules</strong><br/>
+      <sub>Dedicated agents with custom personas, skills, and models run Cron jobs and periodic Heartbeat checks on autopilot, delivering daily digests.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/v2-memory-center.webp" width="100%" alt="OpenViking Memory Center showing recall metrics, promotion queue, and four memory scopes" />
+      <br/>
+      <strong>OpenViking 4-Tier Memory &amp; RepoMap</strong><br/>
+      <sub>Isolates project rules, group context, agent memory, and user preferences with on-demand L0/L1 recall, auto-staleness checks, review promotions, and RepoMap indexing.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/v2-providers-quota.webp" width="100%" alt="7 AI runtimes and live quota monitoring popover" />
+      <br/>
+      <strong>Unified Runtime Control &amp; Live Quotas</strong><br/>
+      <sub>Manage all 7 runtimes and custom OpenAI-compatible endpoints in one view, monitor 5-hour and weekly quota windows, and switch accounts effortlessly.</sub>
+    </td>
+  </tr>
+</table>
 
-On a Windows, macOS, or Linux computer with **Node.js 22 or later** and npm, run these commands as your regular system user:
+<br/>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-divider-light.svg" />
+  <img src="docs/assets/readme-divider-light.svg" width="100%" alt="" />
+</picture>
+
+## Quick Start
+
+Start **Gateway** on your computer or server first and open Console in your browser. Mobile and Desktop clients are optional add-ons.
+
+**Option 1: Paste into Claude Code / Codex / Cursor (Recommended)**
+
+```text
+Install and start rCodex on this machine (install required Gateway first, then ask before installing optional Desktop):
+1. Check OS and Node.js 22+. On macOS/Linux run curl -fsSL https://dl.rcodex.org/rcodex/install.sh | sh; on Windows run npm install -g @rcodex-lab/gateway, then rcodex-gateway setup, service install, and service start.
+2. Verify http://localhost:8787/console is reachable and share the login URL and initial setup notes.
+3. Only after Gateway works, ask if I want the optional Desktop client from dl.rcodex.org/rcodex/desktop/.
+```
+
+**Option 2: Manual Setup (Node.js 22+)**
 
 ```bash
 npm install -g @rcodex-lab/gateway
 rcodex-gateway setup
-rcodex-gateway service install
-rcodex-gateway service start
-rcodex-gateway service status
+rcodex-gateway service install && rcodex-gateway service start
 ```
 
-The Gateway package installs the Codex runtime. A separate global Codex CLI installation is unnecessary, but model requests still require a valid account login or provider credentials. Using the distributed clients does not require Flutter, the Android SDK, or a source build environment.
+Open **`http://localhost:8787/console`** and sign in with the credentials printed by `setup`.
 
-Linux and macOS users can also use the installation script in the [deployment guide](docs/deploy/npm-gateway-deployment.md). Background services use a current-user scheduled task on Windows, a LaunchAgent on macOS, and user-level systemd on Linux.
+<details>
+<summary><strong>Config paths, shell installer, OpenHarmony PC &amp; remote access</strong></summary>
 
-### 2. Open the Console
+<br/>
 
-In a browser on the Gateway host, open:
+- **Linux / macOS one-line installer**: `curl -fsSL https://dl.rcodex.org/rcodex/install.sh | sh` ([Deployment guide](docs/deploy/npm-gateway-deployment.md))
+- **Default config paths**: `%LOCALAPPDATA%\rCodex\Gateway\gateway.env` (Windows) · `~/.rcodex/gateway/gateway.env` (macOS / Linux). Run `rcodex-gateway config` to confirm; sign in with `GATEWAY_AUTH_USERNAME` / `GATEWAY_AUTH_PASSWORD`.
+- **CLI &amp; background services**: Reuses existing local Codex CLI (macOS LaunchAgent checks the same Node bin directory). Uses Scheduled Task on Windows, LaunchAgent on macOS, and user systemd on Linux. Prebuilt clients need no Flutter or Android SDK.
+- **OpenHarmony PC**: Install Node.js 22+ and the community Codex CLI ([OpenHarmony guide](docs/deploy/harmonyos-pc.md)). **Keep Terminal open** (minimizing is fine); closing the last window stops Gateway. Reopen and run `rcodex-gateway service start` to resume.
+- **Remote devices**: Connect using a reachable Gateway IP or domain instead of `localhost`.
 
-```text
-http://localhost:8787/console
-```
+</details>
 
-`setup` generates a random administrator username, password, and access token, then prints the configuration file path. Sign in with the values of `GATEWAY_AUTH_USERNAME` and `GATEWAY_AUTH_PASSWORD` in that file.
-
-Default configuration paths for new installations:
-
-| System | Configuration file |
-| --- | --- |
-| Windows | `%LOCALAPPDATA%\rCodex\Gateway\gateway.env` |
-| macOS / Linux | `~/.rcodex/gateway/gateway.env` |
-
-Existing installations may retain an earlier location. Use the path shown by `setup` or `rcodex-gateway config`.
-
-### 3. Configure a provider and start a session
-
-1. Open **Provider** in the Console, choose a runtime, and sign in or enter the service URL, models, and credentials.
-2. Create a development session, select a project directory on the Gateway host and a model, then send your task.
-3. Add the same Gateway address in a client on another device and sign in to continue working.
-
-When connecting from a phone or another computer, use a reachable Gateway IP address or domain, such as `https://gateway.example.com`. `localhost` refers to the device you are currently using. Install any project dependencies and build tools on the Gateway host.
+---
 
 ## Downloads
 
-| Platform | Download | Details |
+| Platform | Download | Notes |
 | --- | --- | --- |
-| Android | [APK](https://dl.rcodex.org/rcodex/rCodex-latest.apk) | `arm64-v8a` devices only |
-| iOS | [IPA](https://dl.rcodex.org/rcodex/rCodex-latest.ipa) | App Store / TestFlight distribution signature; cannot be installed directly by scanning a code or dragging it onto a phone |
-| Windows | [Installer](https://dl.rcodex.org/rcodex/desktop/rCodex-windows-x64-setup.exe) | Windows 10 / 11, x64 |
-| macOS | [DMG](https://dl.rcodex.org/rcodex/desktop/rCodex-macos-arm64.dmg) | Apple Silicon, arm64 |
-| Web | Open `/console` on your Gateway | No client installation required |
+| **Web Console** | `http://<Gateway>/console` | Ready as soon as Gateway starts |
+| **Android** | [Latest APK](https://dl.rcodex.org/rcodex/rCodex-latest.apk) | `arm64-v8a` devices only |
+| **iOS** | [TestFlight](https://testflight.apple.com/join/K5SMwqa4) | [IPA archive](https://dl.rcodex.org/rcodex/rCodex-latest.ipa) also available |
+| **Windows** | [Installer (.exe)](https://dl.rcodex.org/rcodex/desktop/rCodex-windows-x64-setup.exe) | Win 10/11 x64 · [Guide](docs/deploy/windows-desktop-client.md) |
+| **macOS** | [DMG (.dmg)](https://dl.rcodex.org/rcodex/desktop/rCodex-macos-arm64.dmg) | Apple Silicon · [Guide](docs/deploy/macos-desktop-client.md) |
 
-The Electron desktop client connects to an existing Gateway. See the [Windows guide](docs/deploy/windows-desktop-client.md) and [macOS guide](docs/deploy/macos-desktop-client.md) for installation, signing, and platform verification status.
+> Mobile and Desktop apps connect to an existing Gateway (no bundled backend). See latest updates in [Release Notes](https://dl.rcodex.org/rcodex/releases/latest.html).
 
-## Models and runtimes
+---
 
-| Provider | Purpose |
+<details>
+<summary><strong>CLI management, build from source &amp; full docs</strong></summary>
+
+<br/>
+
+**Updates &amp; CLI**
+
+```bash
+rcodex-gateway service update    # Update Gateway and restart (preserves config & history)
+rcodex-gateway service status    # Check service status
+rcodex-gateway config            # Inspect active config (secrets hidden)
+rcodex-gateway service restart   # Restart service
+rcodex-gateway service stop      # Stop service
+```
+
+**Build from source (from repo root)**
+
+- **Gateway**: `cd services/gateway && npm ci && npm run build && npm test` (run from source: `node dist/cli.js setup` / `start`)
+- **Mobile (Flutter · Dart 3.12+)**: `cd apps/mobile && flutter pub get && flutter analyze && flutter test`
+- **Desktop (Electron)**: `cd apps/desktop && npm ci && npm run check && npm start` ([Docs](apps/desktop/README.md))
+
+**Repository &amp; Documentation** (detailed guides are maintained in Chinese)
+
+| Path / Guide | Description |
 | --- | --- |
-| Codex | Run tasks using a Codex account and runtime |
-| OpenAI-compatible service | Connect the Codex runtime to a compatible API with your own endpoint, models, and credentials |
-| Claude Code | Use Claude Code sessions and tool execution |
-| Antigravity (`agy`) | Connect Antigravity CLI over ACP with account authorization/switching, live quota, and interactive choice prompts |
-| DevEco Code | Connect DevEco Code over ACP with mid-turn steering, approval policies, and tool archiving |
-| PI Agent | Use an optional, separate agent runtime, installed on demand when its first session starts |
-| DeepSeek Harness | Connect a local command or a remote Harness service |
+| `apps/console` · `apps/mobile` · `apps/desktop` | Web Console V2, Flutter Mobile, Electron Desktop |
+| `services/gateway` · `plugins/feishu` · `clients/esp32-board` | Gateway core, Feishu plugin, ESP32-P4 display |
+| [Gateway deployment](docs/deploy/npm-gateway-deployment.md) · [Capabilities](services/gateway/README.md) | Installation, services, upgrades &amp; runtimes |
+| [Dev guidelines](agents-dev.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | Engineering rules, PR guide &amp; private disclosure |
+| [Feishu plugin](plugins/feishu/README.md) · [ESP32 display](clients/esp32-board/README.md) · [Upgrade guide](https://dl.rcodex.org/rcodex/deploy.html) | Optional channels, hardware display &amp; changelog |
 
-Manage providers in the Console. Model availability, reasoning levels, and Fast mode depend on the runtime, capability configuration, and upstream service. See the [Gateway documentation](services/gateway/README.md) for details.
+</details>
 
-## How it works
+---
 
-```mermaid
-flowchart LR
-  Mobile["Android / iOS App"] --> Gateway["rCodex Gateway"]
-  Desktop["Windows / macOS Desktop"] --> Gateway
-  Web["Browser Console"] --> Gateway
-  Gateway --> Runtime["Agent runtime"]
-  Runtime --> Workspace["Project files and local toolchain"]
-  Runtime --> Models["Configured model service"]
-```
+## License &amp; Enterprise
 
-The Gateway manages authentication, session state, history, approvals, and real-time messages. Clients connect over HTTP and WebSocket, while the selected agent runtime executes tasks.
+- **Open Source**: Licensed under **GNU AGPL-3.0 (`AGPL-3.0-only`)** ([LICENSE](LICENSE)) — free for personal and AGPL-compliant use. Network deployments of modified versions must disclose source per AGPL-3.0. Third-party and bundled font notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Commercial &amp; Enterprise**: Need a commercial license without AGPL-3.0 obligations, enterprise governance (RBAC, SSO/directory sync, audit logs, shared quota pools), or managed high-availability Relay (community edition keeps protocol compatibility only)? Contact us via the [website](https://rcodex.org/) or **`business@rcodex.org`**.
+- **Community**: PRs &amp; issues welcome ([Code of Conduct](CODE_OF_CONDUCT.md); report vulnerabilities privately via [SECURITY.md](SECURITY.md)) · Community link: [LINUX DO](https://linux.do/)
 
-### Data and access
+<br/>
 
-- Your Gateway host stores session history and provider configuration. Model requests go to your configured services; hosting the Gateway yourself does not make inference fully offline.
-- The Gateway and the selected runtime control directory access and task permissions. `GATEWAY_ALLOWED_PATHS` defines workspace roots, and the selected permission mode determines approval behavior.
-- Use HTTPS or a controlled private network for remote connections, and protect your login credentials.
-- Optional Relay access is disabled by default. When enabled, all business HTTP and WebSocket traffic traversing Relay uses **`rcodex-e2ee-v1` end-to-end encryption** by default (ECDH P-256 + ECDSA P-256 identity signatures + AES-256-GCM with Safety Number pinning and key-change blocking; Relay cannot read business payloads). Read the [Relay guide](docs/deploy/relay-internal-beta.md) before enabling it.
-- **Anonymous usage statistics**: Gateway and mobile clients report minimal version and platform metadata up to once per day by default (random anonymous installation ID, Gateway/app version, OS/platform/device model, Relay toggle state, and whether sessions were active in the past 24 hours). **No source code, prompts, conversations, file paths, token payloads, or credentials are ever sent.** Disable it anytime via `GATEWAY_USAGE_REPORT=off` or the toggle in Console and mobile settings.
-
-## Updates and management
-
-If you installed the background service, wait for active tasks to finish, then run:
-
-```bash
-rcodex-gateway service update
-rcodex-gateway service status
-```
-
-The update command updates the Gateway, refreshes its service definition, and restarts the service while preserving configuration and session data.
-
-| Command | Purpose |
-| --- | --- |
-| `rcodex-gateway config` | Inspect effective configuration and its source, with credentials hidden |
-| `rcodex-gateway service restart` | Restart after configuration changes |
-| `rcodex-gateway service stop` | Stop the background service |
-| `rcodex-gateway --version` | Show the installed Gateway version |
-| `rcodex-gateway start` | Run in the foreground; closing the terminal stops it |
-
-App downloads use the stable URLs above. [App release notes](https://dl.rcodex.org/rcodex/releases/latest.html) and the [Gateway upgrade guide](https://dl.rcodex.org/rcodex/deploy.html) are updated with each release.
-
-## Development
-
-These commands are for developers with a source checkout. Start each command group at the repository root. To use rCodex, follow the quick start instead.
-
-### Gateway · Node.js / TypeScript
-
-```bash
-cd services/gateway
-npm ci
-npm run build
-npm test
-```
-
-To run from source, use `node dist/cli.js setup` followed by `node dist/cli.js start`, then follow the configuration and login steps above. Make sure another Gateway instance is not already using the same port.
-
-### Mobile · Flutter
-
-Use a Flutter SDK that supports Dart 3.12 and the development tools for your target platform.
-
-```bash
-cd apps/mobile
-flutter pub get
-flutter analyze
-flutter test
-```
-
-For Android development, run `flutter run --flavor dev`. iOS development requires macOS, Xcode, and appropriate device signing configuration.
-
-### Desktop · Electron
-
-```bash
-cd apps/desktop
-npm ci
-npm run check
-npm start
-```
-
-See the [desktop documentation](apps/desktop/README.md) for development and build instructions.
-
-### Repository layout
-
-```text
-apps/
-  mobile/          Flutter Android / iOS app
-  desktop/         Electron Windows / macOS client
-services/
-  gateway/         Gateway, Console, and agent integrations
-  relay/           Optional remote access service (internal beta)
-plugins/feishu/    Optional Feishu channel plugin
-clients/esp32-board/  ESP32-P4 status display
-deploy/version/   Version manifest and release notes
-scripts/          Build, verification, and release tools
-docs/deploy/      Deployment, client, and operations manuals
-```
-
-## Documentation
-
-Detailed guides are currently maintained in Chinese.
-
-| Guide | Topics |
-| --- | --- |
-| [Development guidelines](agents-dev.md) | Cross-platform engineering rules, performance bounds, and checks |
-| [Gateway deployment](docs/deploy/npm-gateway-deployment.md) | npm installation, configuration, background services, and updates |
-| [Gateway capabilities and configuration](services/gateway/README.md) | Model capabilities, extensions, and optional runtimes |
-| [Windows client](docs/deploy/windows-desktop-client.md) | Installation, connections, and troubleshooting |
-| [macOS client](docs/deploy/macos-desktop-client.md) | Installation, connections, and signing status |
-| [Relay access](docs/deploy/relay-internal-beta.md) | Beta scope and access boundaries |
-| [Feishu plugin](plugins/feishu/README.md) | Optional notification and assistant channel |
-| [ESP32 display](clients/esp32-board/README.md) | Hardware pairing, task status, and alerts |
-
-## Feedback and contributions
-
-Issues, documentation improvements, and pull requests are welcome! Please read the [Development Guidelines](agents-dev.md), [Contributing Guide](CONTRIBUTING.md), and [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
-
-- For usage questions and bug reports, open an issue or use the contact menu on the [website](https://rcodex.org/). Include your client platform, Gateway version, reproduction steps, and logs with credentials removed.
-- **Do not report security vulnerabilities publicly.** Follow [SECURITY.md](SECURITY.md) for private disclosure.
-- Keep changes focused on one issue and explain their purpose and validation. Update both READMEs when changing installation instructions, features, or platform support.
-
-## License
-
-This project is licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [LICENSE](LICENSE) for the full text. If you modify this software and make it accessible to users over a network, you must make the corresponding source code of your modified version available under AGPL-3.0.
-
-Third-party open-source components, bundled fonts (including the separate non-AGPL font license notice for Alibaba PuHuiTi 2.0 on mobile), and helper binaries are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Community Links
-
-- [LINUX DO Community](https://linux.do/) — Sincere, friendly, united, and professional community.
+<div align="center">
+  <a href="https://github.com/liu-x-x-lab/rcodex">
+    <img src="https://api.star-history.com/svg?repos=liu-x-x-lab/rcodex&type=Date" width="560" alt="Star History Chart" />
+  </a>
+</div>

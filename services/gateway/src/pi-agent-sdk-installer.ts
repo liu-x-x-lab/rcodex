@@ -1,7 +1,8 @@
 import type { PiImageContent } from './pi-agent-input-context.js';
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { spawn as defaultSpawn, type ChildProcess, type spawn } from "node:child_process";
+import { type ChildProcess, type spawn } from "node:child_process";
+import { spawnPlatformCommand, type PlatformSpawn } from "./platform-command.js";
 import {
   access,
   mkdir,
@@ -296,12 +297,11 @@ export class PiAgentSdkInstaller {
 
   private async runNpm(args: string[], cwd: string, capture = false): Promise<string> {
     await mkdir(cwd, { recursive: true });
-    const spawnCommand = this.options.spawnCommand ?? defaultSpawn;
     const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
     let child: ChildProcess;
 
     try {
-      child = spawnCommand(
+      child = spawnPlatformCommand(
         npmCommand,
         args,
         {
@@ -312,6 +312,7 @@ export class PiAgentSdkInstaller {
           },
           stdio: ["ignore", "pipe", "pipe"],
         },
+        this.options.spawnCommand as PlatformSpawn | undefined,
       );
     } catch (error) {
       throw new Error("pi_agent_install_failed", { cause: error });

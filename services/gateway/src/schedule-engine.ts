@@ -21,6 +21,7 @@ export interface ScheduleEngineOptions {
   now?: () => Date;
   setTimer?: (callback: () => void, delayMs: number) => NodeJS.Timeout;
   clearTimer?: (timer: NodeJS.Timeout) => void;
+  onRunCompleted?: (run: ScheduleRun, schedule: ScheduleDefinition) => void;
 }
 
 function isTerminalFailure(status: ScheduleRunStatus): boolean {
@@ -33,6 +34,7 @@ export class ScheduleEngine {
   private readonly now: () => Date;
   private readonly setTimer: ScheduleEngineOptions["setTimer"];
   private readonly clearTimer: ScheduleEngineOptions["clearTimer"];
+  private readonly onRunCompleted?: ScheduleEngineOptions["onRunCompleted"];
   private readonly inFlight = new Set<Promise<void>>();
   private readonly activeRunIds = new Set<string>();
   private timer?: NodeJS.Timeout;
@@ -50,6 +52,7 @@ export class ScheduleEngine {
     this.setTimer = options.setTimer
       ?? ((callback, delayMs) => setTimeout(callback, delayMs));
     this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer));
+    this.onRunCompleted = options.onRunCompleted;
   }
 
   start(): void {
@@ -321,6 +324,11 @@ export class ScheduleEngine {
       lastRunAt: run.finishedAt ?? run.updatedAt,
       lastRunStatus: run.status,
     }));
+    try {
+      this.onRunCompleted?.(run, schedule);
+    } catch {
+      // 不影响调度状态收敛
+    }
   }
 
   private expireConfiguredSchedules(now: Date): void {

@@ -9,6 +9,32 @@ import 'package:remote_vibecoding_mobile/services/gateway_api.dart';
 import 'package:remote_vibecoding_mobile/services/gateway_api_exception.dart';
 
 void main() {
+  testWidgets('Antigravity 账号与模型超时合并，重试同时刷新', (tester) async {
+    final api = _TimeoutApi();
+    await _pumpList(tester, api);
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('agent-provider-card-provider-a')),
+    );
+    await tester.pumpAndSettle();
+    final action = find.byKey(const ValueKey('test-agent-provider-button'));
+    expect(find.textContaining('网关请求超时'), findsOneWidget);
+    expect(tester.getBottomRight(action).dy, lessThanOrEqualTo(800));
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(api.testCalls, 1);
+    expect(find.textContaining('超时'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('重试')).dy,
+      lessThan(tester.getTopLeft(find.text('基本信息')).dy),
+    );
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(api.accountReads, 3);
+    expect(api.refreshCalls, 1);
+    expect(find.textContaining('超时'), findsNothing);
+  });
   for (final type in [
     AgentProviderType.codex,
     AgentProviderType.openAiCompatible,
@@ -126,7 +152,7 @@ void main() {
     );
   });
 
-  testWidgets('Antigravity 只保存名称和启停，测试连接不更新模型', (tester) async {
+  testWidgets('Antigravity 隐藏密钥地址并开放模型配置，测试连接同步发现模型且保存正确', (tester) async {
     final api = _FakeAgentProviderGatewayApi(
       providerType: AgentProviderType.antigravity,
       initialModels: const [],
@@ -136,25 +162,35 @@ void main() {
       find.byKey(const ValueKey('agent-provider-card-provider-a')),
     );
     await tester.pumpAndSettle();
-    for (final suffix in [
-      'api-key-field',
-      'base-url-field',
-      'models-field',
-      'command-field',
-    ]) {
+    for (final suffix in ['api-key-field', 'base-url-field', 'command-field']) {
       expect(find.byKey(ValueKey('agent-provider-$suffix')), findsNothing);
     }
+    // Antigravity 开放模型列表配置（supportsModels == true），保留模型字段与刷新图标，隐藏密钥/地址。
+    expect(
+      find.byKey(const ValueKey('agent-provider-models-field')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey('refresh-agent-provider-models-button')),
-      findsNothing,
+      findsOneWidget,
     );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('test-agent-provider-button')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('test-agent-provider-button')));
     await tester.pumpAndSettle();
     expect(api.testCalls, 1);
     expect(find.text('替换模型列表'), findsNothing);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('agent-provider-display-name-field')),
+    );
     await tester.enterText(
       find.byKey(const ValueKey('agent-provider-display-name-field')),
       'Local agy',
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('save-agent-provider-button')),
     );
     await tester.tap(find.byKey(const ValueKey('save-agent-provider-button')));
     await tester.pumpAndSettle();
@@ -162,6 +198,9 @@ void main() {
       'type': 'antigravity',
       'displayName': 'Local agy',
       'enabled': true,
+      'models': ['model-tested'],
+      'defaultModel': 'model-a',
+      'modelsSource': 'remote',
     });
   });
 
@@ -198,11 +237,19 @@ void main() {
       240,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('test-agent-provider-button')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('test-agent-provider-button')));
     await tester.pumpAndSettle();
     expect(api.testCalls, 1);
     expect(find.text('连接可用。'), findsOneWidget);
 
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('refresh-agent-provider-models-button')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey('refresh-agent-provider-models-button')),
     );
@@ -217,7 +264,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('save-agent-provider-button')));
     await tester.pumpAndSettle();
     expect(api.updateCalls, 1);
-    expect(find.text('Provider 已保存。'), findsOneWidget);
+    expect(find.text('模型服务已保存。'), findsOneWidget);
   });
 
   testWidgets('DeepSeek Harness 编辑页不显示密钥配置', (tester) async {
@@ -247,9 +294,9 @@ void main() {
     final api = _LegacyGatewayApi();
     await _pumpList(tester, api);
 
-    expect(find.text('无法加载 Provider'), findsOneWidget);
+    expect(find.text('无法加载模型服务'), findsOneWidget);
     expect(find.text('not found'), findsOneWidget);
-    expect(find.text('重新加载'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
     expect(find.byKey(const ValueKey('codex-panel-tab')), findsNothing);
   });
 
@@ -261,9 +308,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(
-      find.byKey(const ValueKey('delete-agent-provider-button')),
+    final delete = find.byKey(const ValueKey('delete-agent-provider-button'));
+    await tester.scrollUntilVisible(
+      delete,
+      240,
+      scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '删除'));
     await tester.pumpAndSettle();
@@ -294,12 +346,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('官方 Codex 未启用，请先开启“启用 Provider”并点击保存。'), findsOneWidget);
+    expect(find.text('官方 Codex 未启用，请先开启“启用模型服务”并点击保存。'), findsOneWidget);
     expect(api.officialAccountCalls, 0);
 
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
-    expect(find.text('启用设置尚未保存，请先点击下方“保存”后再登录。'), findsOneWidget);
+    expect(find.text('启用设置尚未保存，请先点击“保存”后再登录。'), findsOneWidget);
 
     final save = find.byKey(const ValueKey('save-agent-provider-button'));
     await tester.ensureVisible(save);
@@ -307,7 +359,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.officialAccountCalls, 1);
-    expect(find.text('官方 Codex 未启用，请先开启“启用 Provider”并点击保存。'), findsNothing);
+    expect(find.text('官方 Codex 未启用，请先开启“启用模型服务”并点击保存。'), findsNothing);
 
     await tester.tap(find.text('登录官方账号'));
     await tester.pumpAndSettle();
@@ -498,5 +550,35 @@ class _LegacyGatewayApi extends GatewayApi {
       statusCode: 404,
       code: 'not_found',
     );
+  }
+}
+
+class _TimeoutApi extends _FakeAgentProviderGatewayApi {
+  _TimeoutApi()
+    : super(
+        providerType: AgentProviderType.antigravity,
+        initialModels: const [],
+      );
+  int accountReads = 0;
+  @override
+  Future<Map<String, dynamic>> fetchAntigravityAccount(
+    AuthConfig config,
+    String providerId, {
+    bool forceRefresh = false,
+  }) async {
+    if (++accountReads <= 2) {
+      throw const GatewayApiException(message: '网关请求超时。');
+    }
+    return {'loggedIn': false};
+  }
+
+  @override
+  Future<ProviderTestResultModel> testProvider(
+    AuthConfig config,
+    String providerId,
+    AgentProviderConfigDraft draft,
+  ) async {
+    testCalls++;
+    throw const GatewayApiException(message: '连接超时');
   }
 }

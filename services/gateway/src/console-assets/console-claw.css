@@ -47,7 +47,7 @@
   --surface-section: #fbfbfb; --surface-subtle: #f4f4f4; --surface-active: #e6e6e6;
   --text: #353535; --text-secondary: #575757; --text-muted: #686868;
   --border: rgb(0 0 0 / 10%); --border-strong: rgb(0 0 0 / 20%); --input: #fbfbfb;
-  --primary: #bc4331; --primary-foreground: #fff;
+  --primary: #2563eb; --primary-foreground: #fff;
   --console-chrome: #f4f4f4; --console-rail: #f0f0f0; --console-content: #f8f8f8;
   --console-canvas: var(--canvas);
   --claw-edge: rgb(0 0 0 / 6%);
@@ -58,7 +58,7 @@
   --surface-section: #292929; --surface-subtle: #242424; --surface-active: #363636;
   --text: #e6e6e6; --text-secondary: #ccc; --text-muted: #a7a7a7;
   --border: rgb(255 255 255 / 12%); --border-strong: rgb(255 255 255 / 24%); --input: #292929;
-  --primary: #ee8a76; --primary-foreground: #291811;
+  --primary: #60a5fa; --primary-foreground: #0f172a;
   --console-chrome: #202020; --console-rail: #242424; --console-content: #1b1b1b;
   --claw-edge: rgb(255 255 255 / 9%);
 }
@@ -67,7 +67,7 @@
 .topbar .tab-button { border-radius: var(--claw-inset-radius); }
 /* 主导航属于 Console 外壳，切换业务页不改变位置；用侧向柔和阴影替代硬边线，左右留出 6px 安全边距。 */
 body:not(.login-active):not(.auth-pending) .app-shell {
-  --nav-rail-width: 56px;
+  --nav-rail-width: 52px;
   grid-template: minmax(0, 1fr) / var(--nav-rail-width) minmax(0, 1fr);
 }
 .app-shell > main { min-width: 0; }
@@ -99,7 +99,7 @@ body:not(.login-active):not(.auth-pending) .app-shell > .topbar {
   align-self: center;
   gap: 4px;
   width: 100%;
-  max-width: 44px;
+  max-width: calc(var(--nav-rail-width) - 8px);
   margin-top: 4px;
   overflow: visible;
 }
@@ -132,19 +132,14 @@ body:not(.login-active):not(.auth-pending) .app-shell > .topbar {
   width: min(420px, calc(100% - var(--nav-rail-width) - 20px));
 }
 .topbar-quota-strip {
-  display: none;
   z-index: 30;
-  flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
   border: 0;
   border-radius: 12px;
   background: var(--card);
   box-shadow: var(--claw-menu-shadow);
-  max-height: min(70vh, 520px);
-  overflow-y: auto;
 }
-.topbar-quota-strip.is-open { display: flex; }
 .topbar-quota-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .topbar-quota-head strong { font-size: var(--font-size-content); color: var(--text); }
 .topbar-quota-refresh { min-height: 26px; padding: 2px 8px; font-size: var(--font-size-meta); }
@@ -181,7 +176,7 @@ body:not(.login-active):not(.auth-pending) .app-shell > .topbar {
 .topbar-quota-empty { margin: 0; font-size: var(--font-size-meta); line-height: 1.45; color: var(--text-muted); }
 .topbar-quota-note.is-error { color: var(--red-text, var(--red)); }
 @media (max-width: 760px) {
-  body:not(.login-active):not(.auth-pending) .app-shell { --nav-rail-width: 46px; }
+  body:not(.login-active):not(.auth-pending) .app-shell { --nav-rail-width: 48px; }
   body:not(.login-active):not(.auth-pending) .app-shell > .topbar { padding-inline: 0; gap: 4px; }
   .app-shell > .topbar :is(.console-rail, .topbar-actions) { gap: 1px; }
   .app-shell > .topbar .console-rail .tab-button, .app-shell > .topbar .topbar-actions .icon-button {

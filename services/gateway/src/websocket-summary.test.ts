@@ -10,7 +10,7 @@ import { attachGatewayWebSocketServer } from "./websocket-server.js";
 test("摘要订阅不收正文与时间线，详情/旧客户端保留正文和所有通知", { timeout: 5000 }, async (t) => {
   const server = http.createServer(); const config = loadGatewayConfig({});
   let emit!: (message: ServerMessage) => void;
-  const manager = { onSessionEvent: (fn: typeof emit) => { emit = fn; }, subscribeExternalSessionSync: () => () => {} };
+  const manager = { onSessionEvent: (fn: typeof emit) => { emit = fn; return () => {}; }, getSessionById: () => undefined, subscribeExternalSessionSync: () => () => {} };
   const wss = attachGatewayWebSocketServer(server, config, manager as never);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const address = server.address(); assert.ok(address && typeof address === "object");

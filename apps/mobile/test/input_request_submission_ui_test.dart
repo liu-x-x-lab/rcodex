@@ -19,6 +19,7 @@ InputRequestModel request({String status = 'pending'}) =>
       'questions': [
         {
           'id': 'q1',
+          'isOther': true,
           'question': '你希望先完成哪一项？',
           'options': [
             {'label': '先完成主要功能'},
@@ -131,6 +132,48 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('切换到自由输入只提交最终答案', (tester) async {
+    final controller = InputRequestInteractionController();
+    addTearDown(controller.dispose);
+    final calls = <InputAnswerSubmission>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showAppModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => InputRequestBottomSheet(
+                  request: request(),
+                  controller: controller,
+                  onSubmit: (r, data) async {
+                    calls.add(data);
+                    return request(status: 'submitted');
+                  },
+                ),
+              ),
+              child: const Text('打开问题'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开问题'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('先完成主要功能'));
+    await tester.pump();
+    await tester.tap(find.text('自己填写'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '先核对需求');
+    await tester.pump();
+    await tester.tap(find.text('提交回答'));
+    await tester.pumpAndSettle();
+    expect(calls.single.answers, {
+      'q1': ['先核对需求'],
+    });
+  });
+
   for (final width in [320.0, 390.0]) {
     testWidgets('紧凑问题卡${width.toInt()}dp保留点击区与可读状态', (tester) async {
       tester.view.physicalSize = Size(width, 720);
@@ -176,7 +219,7 @@ void main() {
       );
       expect(cardBox.size.width, closeTo(width - 32, 0.1));
       expect(
-        tester.getSize(find.byType(TextButton)).height,
+        tester.getSize(find.byType(FilledButton)).height,
         greaterThanOrEqualTo(48),
       );
       if (width == 390) {
@@ -191,11 +234,17 @@ void main() {
         reviewKey,
         'compact-card-${width.toInt()}',
       );
+      await tester.tap(find.text('你希望先完成哪一项？'));
+      expect(opened?.id, 'single');
+      opened = null;
       await tester.tap(find.text('回答问题'));
       expect(opened?.id, 'single');
       controller.updateRequests([request(status: 'submitted')]);
       await tester.pumpAndSettle();
       expect(find.text('已回答'), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+      await tester.tap(find.text('你希望先完成哪一项？'));
+      expect(opened?.status, 'pending');
       await tester.tap(find.text('查看回答'));
       expect(opened?.status, 'submitted');
       expect(tester.takeException(), isNull);

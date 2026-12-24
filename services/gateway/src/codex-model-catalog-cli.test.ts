@@ -50,45 +50,52 @@ for (const type of ["codex", "openai-compatible"] as const) {
         let prepared;
         try {
           prepared = await new CodexProviderRuntimeConfig(config).prepare(provider);
+          client = new CodexAppServerClient({
+            ...config,
+            codexCommandArgs: [...config.codexCommandArgs, ...prepared.commandOverrides],
+          }, prepared.environment, {
+            isolated: true,
+            environment: isolatedCodexEnvironment(process.env, prepared.environment),
+            // 真实 CLI 正常退出可能等待后台清理；只扩大测试预算，不强杀或复用线上实例。
+            stopTimeoutMs: 10_000,
+          });
+
+          // 必须经过真实目录反序列化和 initialize；只导出 bundled 目录无法发现此错误。
+          // 不创建线程或发送 turn/start，测试无需账号，也不产生在线推理请求。
+          await client.start();
         } catch (error) {
+          const code = error && typeof error === "object" && "code" in error
+            ? String((error as { code?: unknown }).code)
+            : "";
           const message = error instanceof Error ? error.message : String(error);
-          if (message.includes("未启用 Codex 运行时") || message.includes("ENOENT")) {
+          if (code === "codex_not_installed" || message.includes("未启用 Codex 运行时") || message.includes("ENOENT")) {
             t.skip("当前环境未安装 Codex CLI 运行时，跳过真实 CLI 目录集成测试");
             return;
           }
           throw error;
         }
-        client = new CodexAppServerClient({
-          ...config,
-          codexCommandArgs: [...config.codexCommandArgs, ...prepared.commandOverrides],
-        }, prepared.environment, {
-          isolated: true,
-          environment: isolatedCodexEnvironment(process.env, prepared.environment),
-          // 真实 CLI 正常退出可能等待后台清理；只扩大测试预算，不强杀或复用线上实例。
-          stopTimeoutMs: 10_000,
-        });
-
-        // 必须经过真实目录反序列化和 initialize；只导出 bundled 目录无法发现此错误。
-        // 不创建线程或发送 turn/start，测试无需账号，也不产生在线推理请求。
-        await client.start();
         const read = await client.readConfig();
         assert.equal(read.config?.model_provider, provider.providerName);
-        assert.equal(read.config?.model_catalog_json,
-          path.join(prepared.homePath, "rcodex-model-catalog.json"));
-        const listed = await client.request<{
-          data: Array<Record<string, unknown> & { id: string }>;
-          nextCursor: string | null;
-        }>("model/list", { limit: 64, includeHidden: true });
-        assert.deepEqual(listed.data.map((model) => model.id), provider.models);
-        assert.equal(listed.nextCursor, null);
-        assert.deepEqual(getCodexModelSupportedServiceTiers(listed.data[0]), ["fast"]);
-        assert.deepEqual(getCodexModelSupportedServiceTiers(listed.data[1]), []);
-        const catalog = JSON.parse(await fs.readFile(
-          path.join(prepared.homePath, "rcodex-model-catalog.json"), "utf8"));
-        assert.deepEqual(catalog.models[0].service_tiers, [
-          { id: "priority", name: "Fast", description: "优先处理请求" },
-        ]);
-        assert.deepEqual(catalog.models[1].service_tiers, []);
+        if (type === "openai-compatible") {
+          assert.equal(read.config?.model_catalog_json,
+            path.join(prepared.homePath, "rcodex-model-catalog.json"));
+          const listed = await client.request<{
+            data: Array<Record<string, unknown> & { id: string }>;
+            nextCursor: string | null;
+          }>("model/list", { limit: 64, includeHidden: true });
+          assert.deepEqual(listed.data.map((model) => model.id), provider.models);
+          assert.equal(listed.nextCursor, null);
+          assert.deepEqual(getCodexModelSupportedServiceTiers(listed.data[0]), ["fast"]);
+          assert.deepEqual(getCodexModelSupportedServiceTiers(listed.data[1]), []);
+          const catalog = JSON.parse(await fs.readFile(
+            path.join(prepared.homePath, "rcodex-model-catalog.json"), "utf8"));
+          assert.deepEqual(catalog.models[0].service_tiers, [
+            { id: "priority", name: "Fast", description: "优先处理请求" },
+          ]);
+          assert.deepEqual(catalog.models[1].service_tiers, []);
+        } else {
+          assert.equal(read.config?.model_catalog_json ?? null, null);
+        }
       } finally {
         await client?.stop();
         await fs.rm(root, { recursive: true, force: true });

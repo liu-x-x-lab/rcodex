@@ -67,6 +67,177 @@ test("buildProviderQuotaSummary 聚合 Codex 官方额度、兼容余额与 Anti
   assert.equal(summary.items[1]!.antigravity?.groups?.[0]?.buckets[0]?.remainingPercent, 99);
 });
 
+test("buildProviderQuotaSummary 对多张 Antigravity 卡片去重，过滤未登录槽位并严格绑定 accountId/accountLabel/isActive", async () => {
+  const providers: StoredProviderConfig[] = [
+    { id: "agy-1", type: "antigravity", displayName: "Antigravity CLI", enabled: true } as StoredProviderConfig,
+    { id: "agy-2", type: "antigravity", displayName: "Antigravity CLI 3", enabled: true } as StoredProviderConfig,
+  ];
+  const usageService = {} as unknown as ProviderUsageService;
+  const agyInstaller = {} as unknown as AntigravityRuntimeInstaller;
+
+  let ensureCalls: boolean[] = [];
+  let mode: "one-valid" | "two-valid" | "none-valid" = "one-valid";
+  const accountService = {
+    async getStatus() {
+      return this.ensureQuotasFresh(false);
+    },
+    async refreshQuotas() {
+      return this.ensureQuotasFresh(true);
+    },
+    async ensureQuotasFresh(forceRefresh = false) {
+      ensureCalls.push(forceRefresh);
+      if (mode === "none-valid") {
+        return {
+          installed: true,
+          loggedIn: false,
+          version: "1.5.24",
+          activeAccountId: "default",
+          accounts: [
+            { id: "default", isDefault: true, isActive: true, hasCredentials: false, loggedIn: false },
+          ],
+        };
+      }
+      if (mode === "one-valid") {
+        return {
+          installed: true,
+          loggedIn: true,
+          version: "1.5.24",
+          activeAccountId: "default",
+          accounts: [
+            {
+              id: "default",
+              label: "小白Ultra",
+              tierName: "Google AI Ultra",
+              isDefault: true,
+              isActive: true,
+              hasCredentials: true,
+              loggedIn: true,
+              quota: {
+                fetchedAt: "2026-12-05T02:30:00.000Z",
+                groups: [{ name: "Gemini Models", buckets: [{ id: "u-5h", name: "5h", window: "5h", remainingPercent: 95, usedPercent: 5 }] }],
+              },
+            },
+            {
+              id: "acct-unauthed",
+              label: "水牛黑五pro",
+              isDefault: false,
+              isActive: false,
+              hasCredentials: false,
+              loggedIn: false,
+            },
+          ],
+        };
+      }
+      return {
+        installed: true,
+        loggedIn: true,
+        version: "1.5.24",
+        activeAccountId: "acct-2",
+        accounts: [
+          {
+            id: "default",
+            label: "小白Ultra",
+            tierName: "Google AI Ultra",
+            isDefault: true,
+            isActive: false,
+            hasCredentials: true,
+            loggedIn: true,
+            quota: {
+              fetchedAt: "2026-12-05T02:30:00.000Z",
+              groups: [{ name: "Gemini Models", buckets: [{ id: "u-5h", name: "5h", remainingPercent: 95, usedPercent: 5 }] }],
+            },
+          },
+          {
+            id: "acct-2",
+            label: "水牛黑五pro",
+            tierName: "Google AI Pro",
+            isDefault: false,
+            isActive: true,
+            hasCredentials: true,
+            loggedIn: true,
+            quota: {
+              fetchedAt: "2026-12-05T02:30:00.000Z",
+              groups: [{ name: "Gemini Models", buckets: [{ id: "p-5h", name: "5h", remainingPercent: 60, usedPercent: 40 }] }],
+            },
+          },
+          // 模拟重复 accountId 异常脏数据也会被去重
+          {
+            id: "acct-2",
+            label: "重复项",
+            isDefault: false,
+            isActive: false,
+            hasCredentials: true,
+            loggedIn: true,
+          },
+        ],
+      };
+    },
+  };
+
+  // 1) 仅 1 个已登录号 + 2 张重复 antigravity 卡片：仅返回 1 条
+  const oneValid = await buildProviderQuotaSummary({
+    getProviders: () => providers,
+    usageService,
+    antigravityInstaller: agyInstaller,
+    antigravityAccountService: accountService,
+  }, false);
+  assert.equal(oneValid.items.length, 1);
+  assert.equal(oneValid.items[0]!.providerId, "agy-1");
+  assert.equal(oneValid.items[0]!.antigravity?.accountId, "default");
+  assert.equal(oneValid.items[0]!.antigravity?.accountLabel, "小白Ultra");
+  assert.equal(oneValid.items[0]!.antigravity?.isActive, true);
+  assert.equal(oneValid.items[0]!.antigravity?.groups?.[0]?.buckets[0]?.remainingPercent, 95);
+
+  // 2) 2 个有效已登录槽位：严格一一对应返回 2 条，不再被 2 张 Provider 卡片放大为 4 条
+  mode = "two-valid";
+  const twoValid = await buildProviderQuotaSummary({
+    getProviders: () => providers,
+    usageService,
+    antigravityInstaller: agyInstaller,
+    antigravityAccountService: accountService,
+  }, true);
+  assert.equal(twoValid.items.length, 2);
+  assert.deepEqual(
+    twoValid.items.map((item) => ({
+      providerId: item.providerId,
+      accountId: item.antigravity?.accountId,
+      accountLabel: item.antigravity?.accountLabel,
+      tierName: item.antigravity?.tierName,
+      isActive: item.antigravity?.isActive,
+      remainingPercent: item.antigravity?.groups?.[0]?.buckets[0]?.remainingPercent,
+    })),
+    [
+      {
+        providerId: "agy-1",
+        accountId: "default",
+        accountLabel: "小白Ultra",
+        tierName: "Google AI Ultra",
+        isActive: false,
+        remainingPercent: 95,
+      },
+      {
+        providerId: "agy-1",
+        accountId: "acct-2",
+        accountLabel: "水牛黑五pro",
+        tierName: "Google AI Pro",
+        isActive: true,
+        remainingPercent: 60,
+      },
+    ],
+  );
+
+  // 3) 0 个已登录槽位：全部过滤
+  mode = "none-valid";
+  const noneValid = await buildProviderQuotaSummary({
+    getProviders: () => providers,
+    usageService,
+    antigravityInstaller: agyInstaller,
+    antigravityAccountService: accountService,
+  }, false);
+  assert.equal(noneValid.items.length, 0);
+  assert.deepEqual(ensureCalls, [false, true, false]);
+});
+
 test("parseAntigravityQuotaOutput 正确解析 agy -p /quota JSON 并过滤 1970 初始重置时间", () => {
   const raw = JSON.stringify({
     conversation_id: "",
@@ -174,4 +345,136 @@ test("computeMemoryGalaxyLinks 基于项目与关键词生成有界星座连线"
   assert.equal(links.length, 1);
   assert.equal(links[0].from.id, "1");
   assert.equal(links[0].to.id, "2");
+});
+
+test("buildProviderQuotaSummary 透传各来源 SWR 标记并展开 Codex 多账号去重列表", async () => {
+  const providers: StoredProviderConfig[] = [
+    { id: "codex-official", type: "codex", displayName: "Codex 官方", enabled: true } as StoredProviderConfig,
+    { id: "agy-1", type: "antigravity", displayName: "Antigravity CLI", enabled: true } as StoredProviderConfig,
+    { id: "newapi", type: "openai-compatible", displayName: "NewAPI", enabled: true } as StoredProviderConfig,
+  ];
+  const usageService = {
+    async getSnapshot(id: string) {
+      return {
+        kind: "balance",
+        providerId: id,
+        providerName: "NewAPI",
+        source: "newapi",
+        scope: "provider_key",
+        fetchedAt: "2026-12-06T11:59:00.000Z",
+        stale: true,
+        refreshing: true,
+      };
+    },
+    async getCodexAccountSnapshots(id: string) {
+      return [
+        {
+          kind: "rate-limits" as const,
+          providerId: id,
+          providerName: "Codex 官方",
+          source: "codex-account" as const,
+          accountId: "acct-work",
+          accountLabel: "主力工作号",
+          isActive: true,
+          email: "work@example.com",
+          planType: "pro",
+          windows: [{ id: "codex", period: "primary" as const, usedPercent: 25, windowDurationMins: 300 }],
+          fetchedAt: "2026-12-06T12:00:00.000Z",
+          stale: true,
+          refreshing: true,
+        },
+        {
+          kind: "rate-limits" as const,
+          providerId: id,
+          providerName: "Codex 官方",
+          source: "codex-account" as const,
+          accountId: "default",
+          accountLabel: "备用 Plus",
+          isActive: false,
+          email: "plus@example.com",
+          planType: "plus",
+          windows: [{ id: "codex", period: "primary" as const, usedPercent: 60, windowDurationMins: 300 }],
+          fetchedAt: "2026-12-06T12:00:00.000Z",
+        },
+        // 重复 accountId 应被去重过滤
+        {
+          kind: "rate-limits" as const,
+          providerId: id,
+          providerName: "Codex 官方",
+          source: "codex-account" as const,
+          accountId: "acct-work",
+          accountLabel: "重复项",
+          isActive: false,
+          email: "dup@example.com",
+          windows: [],
+          fetchedAt: "2026-12-06T12:00:00.000Z",
+        },
+      ];
+    },
+  } as unknown as ProviderUsageService;
+
+  const accountService = {
+    async getStatus() {
+      return this.ensureQuotasFresh(false);
+    },
+    async refreshQuotas() {
+      return this.ensureQuotasFresh(true);
+    },
+    async ensureQuotasFresh() {
+      return {
+        installed: true,
+        loggedIn: true,
+        version: "1.5.25",
+        activeAccountId: "default",
+        checkedAt: "2026-12-06T11:55:00.000Z",
+        stale: true,
+        refreshing: true,
+        accounts: [
+          {
+            id: "default",
+            label: "Ultra 主号",
+            tierName: "Google AI Ultra",
+            isDefault: true,
+            isActive: true,
+            hasCredentials: true,
+            loggedIn: true,
+            quotaCheckedAt: "2026-12-06T11:55:00.000Z",
+            stale: true,
+            refreshing: true,
+            quota: {
+              fetchedAt: "2026-12-06T11:55:00.000Z",
+              groups: [{ name: "Gemini Models", buckets: [{ id: "g-5h", name: "5h", window: "5h", remainingPercent: 91, usedPercent: 9 }] }],
+            },
+          },
+        ],
+      };
+    },
+  };
+
+  const summary = await buildProviderQuotaSummary({
+    getProviders: () => providers,
+    usageService,
+    antigravityInstaller: {} as AntigravityRuntimeInstaller,
+    antigravityAccountService: accountService,
+  }, false);
+
+  assert.equal(summary.items.length, 4);
+  assert.equal(summary.items[0]!.accountId, "acct-work");
+  assert.equal(summary.items[0]!.accountLabel, "主力工作号");
+  assert.equal(summary.items[0]!.isActive, true);
+  assert.equal(summary.items[0]!.loggedIn, true);
+  assert.equal(summary.items[0]!.stale, true);
+  assert.equal(summary.items[0]!.refreshing, true);
+  assert.equal(summary.items[1]!.accountId, "default");
+  assert.equal(summary.items[1]!.isActive, false);
+  assert.equal(summary.items[2]!.kind, "antigravity");
+  assert.equal(summary.items[2]!.checkedAt, "2026-12-06T11:55:00.000Z");
+  assert.equal(summary.items[2]!.stale, true);
+  assert.equal(summary.items[2]!.refreshing, true);
+  assert.equal(summary.items[2]!.antigravity?.stale, true);
+  assert.equal(summary.items[2]!.antigravity?.refreshing, true);
+  assert.equal(summary.items[3]!.kind, "balance");
+  assert.equal(summary.items[3]!.checkedAt, "2026-12-06T11:59:00.000Z");
+  assert.equal(summary.items[3]!.stale, true);
+  assert.equal(summary.items[3]!.refreshing, true);
 });

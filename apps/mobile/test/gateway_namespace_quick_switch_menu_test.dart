@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_vibecoding_mobile/models/auth_config.dart';
 import 'package:remote_vibecoding_mobile/models/gateway_namespace.dart';
+import 'package:remote_vibecoding_mobile/widgets/app_anchored_menu.dart';
 import 'package:remote_vibecoding_mobile/widgets/gateway_namespace_quick_switch.dart';
 
 final _spaces = List.generate(
@@ -28,7 +29,7 @@ void main() {
     final menu = tester.getRect(_menu);
     expect(menu.top, closeTo(anchor.bottom + 6, 0.1));
     expect(menu.left, closeTo(anchor.left, 0.1));
-    expect(menu.width, closeTo(anchor.width, 0.1));
+    expect(menu.width, closeTo(236, 0.1));
     expect(menu.height, lessThanOrEqualTo(360));
     await tester.scrollUntilVisible(
       find.text('空间 19 的完整名称'),
@@ -49,7 +50,7 @@ void main() {
     final anchor = tester.getRect(_anchor);
     final menu = tester.getRect(_menu);
     expect(menu.bottom, closeTo(anchor.top - 6, 0.1));
-    expect(menu.width, closeTo(anchor.width, 0.1));
+    expect(menu.width, closeTo(236, 0.1));
     expect(menu.left, greaterThanOrEqualTo(12));
     expect(menu.right, lessThanOrEqualTo(308));
     expect(menu.top, greaterThanOrEqualTo(36));
@@ -84,6 +85,50 @@ void main() {
     expect(harness.failures, 0);
     expect(find.text('空间页面'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('极窄屏空间浮层自动钳制在安全区且无 minWidth 保持等宽兼容', (tester) async {
+    await _open(tester, size: const Size(240, 640));
+    final menu = tester.getRect(_menu);
+    expect(menu.width, closeTo(216, 0.1));
+    expect(menu.left, greaterThanOrEqualTo(12));
+    expect(menu.right, lessThanOrEqualTo(228));
+    expect(tester.takeException(), isNull);
+
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    // 未传 minWidth 时 showAppAnchoredMenu 保持与锚点等宽的向后兼容行为
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 140,
+              height: 40,
+              child: Builder(
+                builder: (context) => TextButton(
+                  key: const ValueKey('plain-anchor'),
+                  onPressed: () => showAppAnchoredMenu<void>(
+                    context: context,
+                    menuKey: const ValueKey('plain-menu'),
+                    builder: (_) => const SizedBox(height: 60),
+                  ),
+                  child: const Text('触发'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('plain-anchor')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byKey(const ValueKey('plain-menu'))).width,
+      closeTo(140, 0.1),
+    );
   });
 }
 

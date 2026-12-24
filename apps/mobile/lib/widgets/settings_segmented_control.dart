@@ -10,20 +10,32 @@ class SettingsSegmentedControl<T> extends StatelessWidget {
     required this.segments,
     required this.selected,
     required this.onSelectionChanged,
+    this.compact = false,
   });
 
   final List<ButtonSegment<T>> segments;
   final Set<T> selected;
   final ValueChanged<Set<T>>? onSelectionChanged;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appThemeTokens;
+    final outerRadius = compact
+        ? BorderRadius.circular(14)
+        : AppSettingsStyle.panelRadius;
+    final innerShape = compact
+        ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(11))
+        : const StadiumBorder();
+    final minItemSize = compact ? const Size(44, 44) : const Size(48, 48);
+    final itemPadding = compact
+        ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
+        : const EdgeInsets.symmetric(horizontal: 12, vertical: 12);
     return Material(
       color: tokens.surfaceSoft,
-      borderRadius: AppSettingsStyle.panelRadius,
+      borderRadius: outerRadius,
       child: Padding(
-        padding: const EdgeInsets.all(4),
+        padding: EdgeInsets.all(compact ? 3 : 4),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final scale = MediaQuery.textScalerOf(context).scale(1);
@@ -51,13 +63,16 @@ class SettingsSegmentedControl<T> extends StatelessWidget {
                           foregroundColor: selected.contains(segment.value)
                               ? tokens.textPrimary
                               : tokens.textSecondary,
-                          shape: const StadiumBorder(),
-                          minimumSize: const Size(48, 48),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
+                          shape: innerShape,
+                          minimumSize: minItemSize,
+                          padding: itemPadding,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: compact
+                              ? Theme.of(context).textTheme.labelMedium?.copyWith(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                )
+                              : null,
                         ),
                         child: DefaultTextStyle.merge(
                           textAlign: TextAlign.center,

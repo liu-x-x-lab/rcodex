@@ -1,3 +1,4 @@
+import type { FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
@@ -80,8 +81,8 @@ export class ConsoleAssetEtagCache {
 
   constructor(private readonly maxEntries = 1_024) {}
 
-  async get(assetPath: string, stats: Stats): Promise<string> {
-    const fingerprint = `${stats.size}:${stats.mtimeMs}`;
+  async get(assetPath: string, stats: Stats, file?: FileHandle): Promise<string> {
+    const fingerprint = `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
     const cached = this.entries.get(assetPath);
     if (cached?.fingerprint === fingerprint) {
       return cached.value;
@@ -95,7 +96,7 @@ export class ConsoleAssetEtagCache {
     }
 
     // 真实内容哈希用于强 ETag；stat 指纹只负责让进程内缓存失效。
-    const value = fs.readFile(assetPath)
+    const value = (file ? file.readFile() : fs.readFile(assetPath))
       .then((content) => `"sha256-${createHash("sha256").update(content).digest("base64url")}"`)
       .catch((error) => {
         const current = this.entries.get(assetPath);

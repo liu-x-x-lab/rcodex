@@ -118,7 +118,7 @@ test("Console 连接接口生成当前地址、本机地址和局域网地址", 
   );
   assert.ok(snapshot.qr.gatewayConnectUri.length <= 130);
   const loginQr = QRCode.create(snapshot.qr.gatewayConnectUri, {
-    errorCorrectionLevel: "M",
+    errorCorrectionLevel: "L",
   });
   assert.ok(loginQr.modules.size <= 45);
   const svgSize = Number(
@@ -129,6 +129,13 @@ test("Console 连接接口生成当前地址、本机地址和局域网地址", 
   );
   assert.equal(svgSize, loginQr.modules.size + 8);
   assert.equal(svgWidth, svgSize * 6);
+  const androidQrM = QRCode.create(snapshot.downloads.androidApkUrl, {
+    errorCorrectionLevel: "M",
+  });
+  const androidSvgSize = Number(
+    snapshot.qr.androidApkSvg.match(/viewBox="0 0 (\d+) \d+"/)?.[1],
+  );
+  assert.equal(androidSvgSize, androidQrM.modules.size + 2);
   assert.match(snapshot.qr.gatewayConnectSvg, /<svg/);
   assert.match(snapshot.qr.androidApkSvg, /<svg/);
   assert.match(snapshot.qr.iosIpaSvg, /<svg/);
@@ -325,4 +332,51 @@ test("Console 连接接口不返回密码、token 或 API key", async () => {
   assert.doesNotMatch(serialized, /do-not-leak-password/);
   assert.doesNotMatch(serialized, /do-not-leak-token/);
   assert.doesNotMatch(serialized, /authPassword|authToken|apiKey/i);
+});
+
+test("Console 连接二维码采用 L 级容错降密且 Relay 长链接模块数严格对齐 1:1 比例", async () => {
+  const pairingToken = "R".repeat(43);
+  const e2eePk = "B".repeat(43);
+  const snapshot = await buildConsoleConnectionSnapshot({
+    config: testConfig(),
+    relayPublicBaseUrl: "https://relay.rcodex.org/gw-1234567890abcdef",
+    relayE2ee: {
+      enabled: true,
+      gatewayId: "gw-1234567890abcdef",
+      publicKey: e2eePk,
+      safetyNumber: "12345-67890",
+    },
+    currentOrigin: "http://127.0.0.1:8787/console",
+    appReleaseDirectoryPath: "/release",
+    versionDirectoryPath: "/version",
+    updateManifestService: { readLocalManifest: async () => null },
+    networkInterfaces: () => ({}),
+    statFile: async () => {
+      throw new Error("missing");
+    },
+    createQrLoginTicket: () => ({
+      token: pairingToken,
+      expiresInSeconds: 120,
+    }),
+  });
+
+  const uri = new URL(snapshot.qr.gatewayConnectUri);
+  assert.equal(uri.protocol, "rcodex-gateway:");
+  assert.equal(uri.hostname, "login");
+  assert.equal(uri.searchParams.get("baseUrl"), "https://relay.rcodex.org/gw-1234567890abcdef");
+  assert.equal(uri.searchParams.get("pairingToken"), pairingToken);
+  assert.equal(uri.searchParams.get("e2eePk"), e2eePk);
+
+  const qrL = QRCode.create(snapshot.qr.gatewayConnectUri, { errorCorrectionLevel: "L" });
+  const qrM = QRCode.create(snapshot.qr.gatewayConnectUri, { errorCorrectionLevel: "M" });
+  assert.ok(qrL.modules.size < qrM.modules.size);
+
+  const viewBoxSize = Number(
+    snapshot.qr.gatewayConnectSvg.match(/viewBox="0 0 (\d+) \d+"/)?.[1],
+  );
+  const widthAttr = Number(
+    snapshot.qr.gatewayConnectSvg.match(/width="(\d+)"/)?.[1],
+  );
+  assert.equal(viewBoxSize, qrL.modules.size + 8);
+  assert.equal(widthAttr, viewBoxSize * 6);
 });

@@ -29,12 +29,9 @@ class GeneratedImageCacheService {
            rootDirectoryProvider ?? _defaultRootDirectoryProvider,
        _clock = clock ?? DateTime.now;
 
-  static final GeneratedImageCacheService instance =
-      GeneratedImageCacheService();
-
-  static const int defaultMaxBytes = 256 * 1024 * 1024;
-  static const int defaultMaxFiles = 512;
-  static const Duration defaultMaxAge = Duration(days: 30);
+  static const int defaultMaxBytes = 512 * 1024 * 1024;
+  static const int defaultMaxFiles = 2048;
+  static const Duration defaultMaxAge = Duration(days: 60);
   static const String _cacheVersionDirectory = 'generated-images-v1';
 
   final CacheRootDirectoryProvider _rootDirectoryProvider;

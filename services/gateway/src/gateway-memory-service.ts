@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { LegacyMemoryMode } from "./memory-bridge/memory-governance-types.js";
 import { GatewayMemoryCurator, availableMemoryModels, buildMemoryCuratorInput, canCurateMemory, type MemoryProviderAccess } from "./gateway-memory-curator.js";
 import type { GatewayMemoryRuntime, MemoryEntry, MemorySettings, MemoryStoreApi, MemoryTurnContext, PreparedMemory } from "./gateway-memory-types.js";
 import { MemoryValidationError, estimateMemoryTokens, hasProjectSpecificMemory, limitMemoryText, manualMemorySource, memoryInteger, memoryRecord,
@@ -20,17 +21,29 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
   readonly curator: GatewayMemoryCurator;
   readonly distiller: GatewayMemoryDistiller;
   readonly projectCapture?: ProjectMemoryRuntime;
+  private readonly legacyMode: LegacyMemoryMode;
   private unavailable: string | null = null;
   private readonly deliveryQueues = new Map<string, Promise<void>>();
   private readonly turnBudgets = new Map<string, MemoryTurnBudget>();
   constructor(readonly store: MemoryStoreApi, private readonly providers: MemoryProviderAccess,
-    private readonly runtimeOptions: { fetch?: typeof fetch; delayMs?: number; captureQuietMs?: number; distillIntervalMs?: number; projectEvidence?: EvidenceAccess } = {}) {
+    private readonly runtimeOptions: { fetch?: typeof fetch; delayMs?: number; captureQuietMs?: number; distillIntervalMs?: number; projectEvidence?: EvidenceAccess; legacyMode?: LegacyMemoryMode } = {}) {
+    this.legacyMode = runtimeOptions.legacyMode ?? "legacy";
     this.curator = new GatewayMemoryCurator(store, providers, { ...runtimeOptions, evidenceAllowed: job => evidenceAllowed(job,store,runtimeOptions.projectEvidence) });
     this.distiller = new GatewayMemoryDistiller(store, { intervalMs: runtimeOptions.distillIntervalMs });
-    if (runtimeOptions.projectEvidence) this.projectCapture = projectCapture(store,runtimeOptions.projectEvidence,() => this.curator.wake());
+    if (runtimeOptions.projectEvidence && this.legacyMode === "legacy") {
+      this.projectCapture = projectCapture(store,runtimeOptions.projectEvidence,() => this.curator.wake());
+    }
   }
   async initialize(): Promise<void> {
-    try { await this.store.ready(); await this.store.recoverJobs(); this.curator.start(); this.distiller.start(); }
+    if (this.legacyMode === "disabled") return;
+    try {
+      await this.store.ready();
+      if (this.legacyMode === "legacy") {
+        await this.store.recoverJobs();
+        this.curator.start();
+        this.distiller.start();
+      }
+    }
     catch { this.unavailable = "记忆存储不可用，请确认 Node.js 22.13 或以上版本及数据目录权限"; }
   }
   async close(): Promise<void> { this.distiller.stop(); await this.projectCapture?.idle(); await this.curator.stop(); await this.store.close(); }
@@ -52,7 +65,13 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
       projects: await this.store.listProjects(),
     };
   }
+  private assertLegacyWritable(): void {
+    if (this.legacyMode !== "legacy") {
+      throw new MemoryValidationError("旧版记忆写入已下线，请前往记忆共治中心操作", "legacy_memory_retired", 410);
+    }
+  }
   async configure(value: unknown) {
+    this.assertLegacyWritable();
     const body = memoryRecord(value), current = await this.store.getSettings();
     const revision = memoryInteger(body.revision, 1, Number.MAX_SAFE_INTEGER);
     const patch: Partial<Omit<MemorySettings, "revision">> = {};
@@ -99,7 +118,7 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
     return settings;
   }
   async isEnabled(): Promise<boolean> {
-    if (this.unavailable) return false;
+    if (this.unavailable || this.legacyMode !== "legacy") return false;
     const settings = await this.store.getSettings();
     return settings.mode !== "off";
   }
@@ -139,9 +158,11 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
   }
 
   async prepare(context: MemoryTurnContext): Promise<PreparedMemory> {
+    if (this.legacyMode !== "legacy") return this.empty();
     return this.reference(context, context.prompt, true);
   }
   async search(context: MemoryTurnContext, query: string): Promise<PreparedMemory> {
+    if (this.legacyMode !== "legacy") return this.empty();
     return this.reference(context, memoryString(query, 1000), false);
   }
   private async reference(context: MemoryTurnContext, query: string, includePreferences: boolean): Promise<PreparedMemory> {
@@ -206,6 +227,7 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
     return output;
   }
   async delivered(context: MemoryTurnContext, prepared: PreparedMemory): Promise<void> {
+    if (this.legacyMode !== "legacy") return;
     await this.withinSession(context.sessionId, () => this.recordDelivered(context, prepared));
   }
   private async recordDelivered(context: MemoryTurnContext, prepared: PreparedMemory): Promise<void> {
@@ -275,12 +297,14 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
     this.curator.wake(); return job;
   }
   async importText(value: unknown) {
+    this.assertLegacyWritable();
     const input = memoryRecord(value), text = redactMemorySecrets(memoryString(input.text, 30000));
     const projectId = input.projectId ? memoryString(input.projectId, 128) : null;
     if (projectId && !(await this.store.listProjects()).some(p => p.id === projectId)) throw new MemoryValidationError("项目不存在");
     return { job: await this.enqueue(text, projectId, "import", manualMemorySource("document", text)) };
   }
   async remember(context: MemoryTurnContext, text: string): Promise<MemoryEntry> {
+    this.assertLegacyWritable();
     const settings = await this.permitted(context);
     if (!settings || context.learningDisabled) throw new MemoryValidationError("当前会话未启用 Gateway 记忆写入");
     // 自动学习不能变成模型随意写权限；工具入口必须有当前用户明确意图。
@@ -299,6 +323,7 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
     }), undefined, undefined, settings.revision);
   }
   async forget(context: MemoryTurnContext, id: string, expectedVersion: number): Promise<void> {
+    this.assertLegacyWritable();
     const settings = await this.permitted(context);
     if (!settings || context.learningDisabled || !/(忘掉|忘记|删除.*记忆|forget)/iu.test(context.prompt)
       || /(?:不要|别|不用|无需|不必|不需要).{0,8}(?:忘|删除|移除)|(?:do\s+not|don['’]t|never).{0,12}\bforget\b/iu.test(context.prompt)) {
@@ -309,6 +334,7 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
     await this.store.forgetEntry(id, expectedVersion, settings.revision); this.curator.cancelCurrent();
   }
   async save(value: unknown, id?: string): Promise<MemoryEntry> {
+    this.assertLegacyWritable();
     const body = memoryRecord(value), entry = validateMemoryEntry(body);
     if (entry.projectId && !(await this.store.listProjects()).some(p => p.id === entry.projectId)) throw new MemoryValidationError("项目不存在");
     const result = await this.store.saveEntry(entry, id, id ? memoryInteger(body.version, 1, Number.MAX_SAFE_INTEGER) : undefined);
@@ -316,6 +342,7 @@ export class GatewayMemoryService implements GatewayMemoryRuntime {
     return result;
   }
   async remove(id: string, version: number): Promise<void> {
+    this.assertLegacyWritable();
     await this.store.forgetEntry(id, version); this.curator.cancelCurrent();
   }
 }

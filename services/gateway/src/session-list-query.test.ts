@@ -8,7 +8,12 @@ import {
   parseSessionListRequest,
   SessionListQueryError,
 } from "./session-list-query.js";
-import type { RemoteSession } from "./session.js";
+import {
+  isInternalManagedSession,
+  isUserArchivedSession,
+  isVisibleUserSession,
+  type RemoteSession,
+} from "./session.js";
 
 const BASE_TIME = "2026-08-26T08:00:00.000Z";
 
@@ -251,4 +256,61 @@ test("会话列表没有 200 条总量限制，游标遍历全部 501 条", () =
     cursor = page.nextCursor;
   } while (cursor);
   assert.equal(ids.size, 501);
+});
+
+test("内部托管会话（含显式标记与存量遗留特征）从活动、已归档与全部侧栏彻底过滤且不误伤普通归档", () => {
+  const sessions = [
+    session("user-active", { title: "修复登录竞态" }),
+    session("user-archived", { title: "[智能体教程] 普通归档会话", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("origin-botgroup", { title: "群成员执行", internalOrigin: "botgroup" }),
+    session("origin-taskbot", { title: "小助手对话", internalOrigin: "taskbot" }),
+    session("origin-heartbeat", { title: "巡检执行", internalOrigin: "heartbeat" }),
+    session("origin-schedule", { title: "定时任务", internalOrigin: "schedule" }),
+    session("legacy-schedule", { title: "每日汇报", scheduleId: "sched-1", scheduleRunId: "run-1", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-delegated", { title: "托管任务", approvalDelegationPolicy: "bot-delegated", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-group", { title: "[群协作] 研发群 · 架构师", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-bot", { title: "[小助手] 研发助手", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-patrol", { title: "[主动巡检] 运维值班", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-inspect", { title: "[巡检] 安全检查", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-workflow-w1", { title: "[#W1] 盲评 · 架构师 Lead", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-workflow-w2", { title: "[#W2] 开发实现 · 主力研发", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-chat-group", { title: "[群聊] 全栈研发主力群 · 架构师", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-action-gen", { title: "[动作集生成] 三上 · warming", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-named-bot", { title: "[fulcrum研发小助手] 你好", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("legacy-prefix-bot-stage", { title: "[研发助手] 分析 · 需求梳理", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    session("renamed-prefix-agent", { title: "[智能体] 开发", hiddenAt: "2026-08-26T09:00:00.000Z" }),
+    // 未隐藏的普通会话即便标题含类似前缀也不误伤
+    session("user-unhidden-agent-title", { title: "[智能体] 我手动新建的普通对话" }),
+    session("user-unhidden-similar-title", { title: "[小助手] 我手动新建的普通对话" }),
+    session("user-unhidden-workflow-title", { title: "[#W1] 用户主动新建的讨论" }),
+  ];
+
+  assert.deepEqual(
+    buildSessionListPage(sessions, { limit: 50, visibility: "active" }).items.map((item) => item.id),
+    ["user-active", "user-unhidden-agent-title", "user-unhidden-similar-title", "user-unhidden-workflow-title"],
+  );
+  assert.deepEqual(
+    buildSessionListPage(sessions, { limit: 50, visibility: "hidden" }).items.map((item) => item.id),
+    ["user-archived"],
+  );
+  assert.deepEqual(
+    buildSessionListPage(sessions, { limit: 50, visibility: "all" }).items.map((item) => item.id),
+    ["user-active", "user-archived", "user-unhidden-agent-title", "user-unhidden-similar-title", "user-unhidden-workflow-title"],
+  );
+
+  assert.equal(isVisibleUserSession(sessions[0]!), true);
+  assert.equal(isUserArchivedSession(sessions[1]!), true);
+  assert.equal(isInternalManagedSession(sessions[1]!), false);
+  assert.equal(isInternalManagedSession(sessions[2]!), true);
+  assert.equal(isUserArchivedSession(sessions[8]!), false);
+  assert.equal(isInternalManagedSession(sessions[12]!), true);
+  assert.equal(isInternalManagedSession(sessions[13]!), true);
+  assert.equal(isInternalManagedSession(sessions[14]!), true);
+  assert.equal(isInternalManagedSession(sessions[15]!), true);
+  assert.equal(isInternalManagedSession(sessions[16]!), true);
+  assert.equal(isInternalManagedSession(sessions[17]!), true);
+  assert.equal(isInternalManagedSession(sessions[18]!), true);
+  assert.equal(isVisibleUserSession(sessions[19]!), true);
+  assert.equal(isVisibleUserSession(sessions[20]!), true);
+  assert.equal(isVisibleUserSession(sessions[21]!), true);
 });

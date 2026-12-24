@@ -1,9 +1,8 @@
+import '../features/schedules/state/schedule_editor_controller.dart';
+import '../widgets/target_controller_state.dart';
 import '../l10n/app_text.dart';
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import '../models/schedule_configuration.dart';
 import '../models/scheduled_task.dart';
-import '../services/schedule_repository.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/settings_scaffold.dart';
 import '../widgets/settings_ui.dart';
@@ -23,142 +22,35 @@ class ScheduleEditorScreen extends StatefulWidget {
   State<ScheduleEditorScreen> createState() => _ScheduleEditorScreenState();
 }
 
-class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
-  final _form = GlobalKey<FormState>();
-  late Map<String, dynamic> _input;
-  late final String _original;
-  ScheduleConfigurationOptionsModel? _options;
-  bool _saving = false;
-  bool _loading = true;
-  bool _allowPop = false;
-  bool _paused = false;
-  String? _error;
-  bool _askingDiscard = false;
+class _ScheduleEditorScreenState extends State<ScheduleEditorScreen>
+    with TargetControllerState<ScheduleEditorScreen, ScheduleEditorController> {
   @override
-  void initState() {
-    super.initState();
-    _input =
-        widget.task?.editableInput() ??
-        {
-          'name': '',
-          'description': '',
-          'prompt': '',
-          'executionMode': 'assistant',
-          'deliveryMode': 'isolated',
-          'trigger': {
-            'type': 'once',
-            'runAt': DateTime.now()
-                .add(const Duration(hours: 1))
-                .toUtc()
-                .toIso8601String(),
-            'timezone': 'Asia/Shanghai',
-          },
-          'notificationMode': 'none',
-          'notificationChannelIds': <String>[],
-          'notifyOnFailure': true,
-          'maxRuntimeSeconds': 900,
-          'maxHeartbeatWaitSeconds': 600,
-          'maxConsecutiveFailures': 3,
-          'notificationSummaryMaxChars': 800,
-        };
-    _original = jsonEncode(_input);
-    _loadOptions();
+  Object identityOf(ScheduleEditorScreen page) =>
+      (page.repository, page.task?.id);
+  @override
+  ScheduleEditorController createController() => ScheduleEditorController(
+    repository: widget.repository,
+    task: widget.task,
+  );
+  var _form = GlobalKey<FormState>();
+  @override
+  void didUpdateWidget(ScheduleEditorScreen oldWidget) {
+    if (identityOf(oldWidget) != identityOf(widget)) {
+      _form = GlobalKey<FormState>();
+    }
+    super.didUpdateWidget(oldWidget);
   }
 
-  bool get _dirty => jsonEncode(_input) != _original || _paused;
-  Future<void> _loadOptions() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final options = await widget.repository.options();
-      if (mounted) setState(() => _options = options);
-    } catch (error) {
-      if (mounted) setState(() => _error = scheduleError(error));
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  void _changeMode(String mode) {
-    setState(() {
-      _input['executionMode'] = mode;
-      for (final key in [
-        'workspacePath',
-        'targetSessionId',
-        'skillName',
-        'permissionMode',
-        'deliveryMode',
-      ]) {
-        _input.remove(key);
-      }
-      if (mode == 'development') _input['permissionMode'] = 'auto';
-      if (mode == 'assistant') _input['deliveryMode'] = 'isolated';
-      if (mode == 'heartbeat') {
-        for (final key in [
-          'providerConfigId',
-          'model',
-          'reasoningEffort',
-          'serviceTier',
-        ]) {
-          _input.remove(key);
-        }
-      }
-    });
-  }
-
-  Future<void> _save() async {
-    if (_saving ||
-        _loading ||
-        _options == null ||
-        !_form.currentState!.validate()) {
-      return;
-    }
-    final mode = _input['executionMode'];
-    if (mode != 'heartbeat' &&
-        ((_input['providerConfigId'] as String? ?? '').isEmpty ||
-            (_input['model'] as String? ?? '').isEmpty)) {
-      setState(() => _error = AppText.current('请选择 Provider 和模型。'));
-      return;
-    }
-    final channels = List<String>.from(
-      _input['notificationChannelIds'] as List? ?? [],
-    );
-    if (channels.any(
-      (id) => !_options!.channels.any((c) => c.id == id && c.ready),
-    )) {
-      setState(() => _error = AppText.current('部分通知渠道暂不可用，请重新选择。'));
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final task = await widget.repository.save(
-        _input,
-        existing: widget.task,
-        paused: _paused,
-      );
-      if (!mounted) return;
-      setState(() {
-        _allowPop = true;
-        _saving = false;
-      });
-      Navigator.pop(context, task);
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = scheduleError(error, writing: true);
-          _saving = false;
-        });
-      }
+  bool _askingDiscard = false;
+  void _save() {
+    if (_form.currentState?.validate() == true) {
+      controller.save((task) => Navigator.pop(context, task));
     }
   }
 
   Future<void> _discard() async {
-    if (_saving || _askingDiscard) return;
+    final controller = this.controller;
+    if (controller.saving || _askingDiscard) return;
     _askingDiscard = true;
     final discard = await confirmSchedule(
       context,
@@ -166,8 +58,8 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
       AppText.current('返回后本次输入不会保存。'),
     );
     _askingDiscard = false;
-    if (!mounted || !discard) return;
-    setState(() => _allowPop = true);
+    if (!mounted || !controller.active || !discard) return;
+    controller.change(() => controller.allowPop = true);
     Navigator.pop(context);
   }
 
@@ -181,18 +73,21 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
     int? min,
     int? max,
   }) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
+    padding: const EdgeInsets.only(bottom: 12),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(label, style: ScheduleType.secondary(context)),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Semantics(
           label: label,
           child: TextFormField(
             style: ScheduleType.body(context),
-            key: ValueKey('schedule-field-$key-${_input['executionMode']}'),
-            initialValue: _input[key]?.toString() ?? '',
+            scrollPadding: const EdgeInsets.only(bottom: 72),
+            key: ValueKey(
+              'schedule-field-$key-${controller.input['executionMode']}',
+            ),
+            initialValue: controller.input[key]?.toString() ?? '',
             decoration: const InputDecoration(),
             buildCounter:
                 (_, {required currentLength, required isFocused, maxLength}) =>
@@ -225,13 +120,13 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
               }
               return null;
             },
-            onChanged: (value) => setState(() {
+            onChanged: (value) => controller.change(() {
               if (number) {
-                _input[key] = int.tryParse(value);
+                controller.input[key] = int.tryParse(value);
               } else if (value.isEmpty && !required) {
-                _input.remove(key);
+                controller.input.remove(key);
               } else {
-                _input[key] = value;
+                controller.input[key] = value;
               }
             }),
           ),
@@ -240,20 +135,21 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
     ),
   );
   @override
-  Widget build(BuildContext context) {
-    final options = _options;
-    final mode = _input['executionMode'];
+  Widget buildPage(BuildContext context, ScheduleEditorController controller) {
+    final options = controller.options;
+    final mode = controller.input['executionMode'];
     final channels = List<String>.from(
-      _input['notificationChannelIds'] as List? ?? [],
+      controller.input['notificationChannelIds'] as List? ?? [],
     );
     final modes = {
       'assistant': AppText.current('助手任务'),
       'development': AppText.current('开发任务'),
       'heartbeat': AppText.current('会话巡检'),
     };
-    final canSave = !_saving && !_loading && options != null;
+    final canSave =
+        !controller.saving && !controller.loading && options != null;
     return PopScope(
-      canPop: _allowPop || (!_dirty && !_saving),
+      canPop: controller.allowPop || (!controller.dirty && !controller.saving),
       onPopInvokedWithResult: (popped, result) {
         if (!popped) _discard();
       },
@@ -271,23 +167,26 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
             child: FilledButton(
               onPressed: canSave ? _save : null,
               child: Text(
-                _saving ? AppText.current('保存中…') : AppText.current('保存任务'),
+                controller.saving
+                    ? AppText.current('保存中…')
+                    : AppText.current('保存任务'),
               ),
             ),
           ),
         ),
         body: AbsorbPointer(
-          absorbing: _saving,
+          absorbing: controller.saving,
           child: Form(
             key: _form,
             child: SettingsPageBody(
               children: [
-                if (_loading) const LinearProgressIndicator(minHeight: 2),
-                if (_error != null)
+                if (controller.loading)
+                  const LinearProgressIndicator(minHeight: 2),
+                if (controller.error != null)
                   ScheduleHint(
-                    _error!,
+                    controller.error!,
                     error: true,
-                    onRetry: options == null ? _loadOptions : null,
+                    onRetry: options == null ? controller.loadOptions : null,
                   ),
                 ScheduleSection(
                   title: AppText.current('做什么'),
@@ -311,9 +210,10 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                   title: AppText.current('什么时候'),
                   children: [
                     ScheduleTriggerEditor(
-                      value: scheduleMap(_input['trigger']),
-                      onChanged: (value) =>
-                          setState(() => _input['trigger'] = value),
+                      value: scheduleMap(controller.input['trigger']),
+                      onChanged: (value) => controller.change(
+                        () => controller.input['trigger'] = value,
+                      ),
                     ),
                   ],
                 ),
@@ -333,13 +233,14 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                                 selected: mode.toString(),
                               );
                               if (mounted &&
+                                  controller.active &&
                                   selected != null &&
                                   selected != mode) {
-                                _changeMode(selected);
+                                controller.changeMode(selected);
                               }
                             },
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     if (mode == 'development') ...[
                       _field(
                         'workspacePath',
@@ -357,18 +258,21 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                     if (mode == 'heartbeat')
                       ScheduleSessionPicker(
                         repository: widget.repository,
-                        sessionId: _input['targetSessionId'] as String?,
-                        onSelected: (session) => setState(() {
-                          _input['targetSessionId'] = session.id;
-                          _input['providerConfigId'] = session.providerConfigId;
-                          _input['model'] = session.modelLabel;
+                        sessionId:
+                            controller.input['targetSessionId'] as String?,
+                        onSelected: (session) => controller.change(() {
+                          controller.input['targetSessionId'] = session.id;
+                          controller.input['providerConfigId'] =
+                              session.providerConfigId;
+                          controller.input['model'] = session.modelLabel;
                         }),
                       ),
                     if (options != null)
                       ScheduleRuntimeEditor(
-                        input: _input,
+                        input: controller.input,
                         options: options,
-                        onChanged: (input) => setState(() => _input = input),
+                        onChanged: (input) =>
+                            controller.change(() => controller.input = input),
                       ),
                   ],
                 ),
@@ -399,12 +303,11 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                                 channels.toSet(),
                               );
                               if (!mounted || selected == null) return;
-                              setState(() {
-                                _input['notificationChannelIds'] = selected
-                                    .toList();
-                                _input['notificationMode'] = selected.isEmpty
-                                    ? 'none'
-                                    : 'channels';
+                              controller.change(() {
+                                controller.input['notificationChannelIds'] =
+                                    selected.toList();
+                                controller.input['notificationMode'] =
+                                    selected.isEmpty ? 'none' : 'channels';
                               });
                             },
                     ),
@@ -416,9 +319,10 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                           AppText.current('失败时通知'),
                           style: ScheduleType.body(context),
                         ),
-                        value: _input['notifyOnFailure'] != false,
-                        onChanged: (value) =>
-                            setState(() => _input['notifyOnFailure'] = value),
+                        value: controller.input['notifyOnFailure'] != false,
+                        onChanged: (value) => controller.change(
+                          () => controller.input['notifyOnFailure'] = value,
+                        ),
                       ),
                     ],
                   ],
@@ -471,8 +375,9 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                           AppText.current('创建后先暂停'),
                           style: ScheduleType.body(context),
                         ),
-                        value: _paused,
-                        onChanged: (value) => setState(() => _paused = value),
+                        value: controller.paused,
+                        onChanged: (value) =>
+                            controller.change(() => controller.paused = value),
                       ),
                   ],
                 ),

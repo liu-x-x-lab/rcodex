@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_text.dart';
+import '../../l10n/domains/session_text.dart';
 import '../../models/session_change.dart';
 import '../../theme/app_theme_tokens.dart';
 
@@ -60,7 +61,7 @@ class SessionTurnFileList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _TurnFileHeader(
-          title: AppText.turnFileListTitle(normalizedTotal),
+          title: SessionText.turnFileListTitle(normalizedTotal),
           showChevron: !hasDetailedFiles,
           onUndo: onUndo,
           undoEnabled: undoEnabled,
@@ -78,8 +79,8 @@ class SessionTurnFileList extends StatelessWidget {
             _TurnFileAction(
               key: const ValueKey('turn-file-toggle'),
               label: expanded
-                  ? AppText.turnFileListCollapseLabel
-                  : AppText.turnFileListExpandLabel(hiddenLoadedCount),
+                  ? SessionText.turnFileListCollapseLabel
+                  : SessionText.turnFileListExpandLabel(hiddenLoadedCount),
               icon: expanded
                   ? Icons.keyboard_arrow_up_rounded
                   : Icons.keyboard_arrow_down_rounded,
@@ -88,15 +89,15 @@ class SessionTurnFileList extends StatelessWidget {
           if (unavailableCount > 0)
             _TurnFileAction(
               key: const ValueKey('turn-file-review-all'),
-              label: AppText.turnFileListRemainingLabel(unavailableCount),
-              trailingLabel: AppText.turnFileListReviewAllLabel,
+              label: SessionText.turnFileListRemainingLabel(unavailableCount),
+              trailingLabel: SessionText.turnFileListReviewAllLabel,
               icon: Icons.chevron_right_rounded,
               onTap: onReviewAll,
             ),
         ] else
           _TurnFileAction(
             key: const ValueKey('turn-file-review-all'),
-            label: AppText.turnFileListReviewAllLabel,
+            label: SessionText.turnFileListReviewAllLabel,
             icon: Icons.chevron_right_rounded,
             onTap: onReviewAll,
           ),

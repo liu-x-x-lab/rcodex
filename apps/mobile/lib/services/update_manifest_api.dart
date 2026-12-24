@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:pub_semver/pub_semver.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../l10n/app_text.dart';
+import '../l10n/domains/usage_text.dart';
 import '../models/update_manifest.dart';
 
 class UpdateManifestApi {
@@ -22,35 +24,24 @@ class UpdateManifestApi {
     }
   }
 
-  int _compareVersions(String left, String right) {
-    List<int> toParts(String value) {
-      final normalized = value.trim().replaceFirst(RegExp(r'^[vV]'), '');
-      return normalized
-          .split('-')
-          .first
-          .split('.')
-          .map((item) => int.tryParse(item) ?? 0)
-          .toList();
+  // 构建元数据不参与升级排序。非法版本不能误触发强制升级。
+  static int? compareAppVersions(String left, String right) {
+    Version? parse(String raw) {
+      final value = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+      final parsed = Version.parse(value);
+      final core = value.split('+').first;
+      // 校验完整版本后去掉构建元数据，并拒绝版本号与预发布数字的前导零。
+      if (parsed.canonicalizedVersion.split('+').first != core) return null;
+      return Version.parse(core);
     }
 
-    final leftParts = toParts(left);
-    final rightParts = toParts(right);
-    final maxLength = leftParts.length > rightParts.length
-        ? leftParts.length
-        : rightParts.length;
-
-    for (var index = 0; index < maxLength; index += 1) {
-      final leftValue = index < leftParts.length ? leftParts[index] : 0;
-      final rightValue = index < rightParts.length ? rightParts[index] : 0;
-      if (leftValue > rightValue) {
-        return 1;
-      }
-      if (leftValue < rightValue) {
-        return -1;
-      }
+    try {
+      final a = parse(left);
+      final b = parse(right);
+      return a == null || b == null ? null : a.compareTo(b);
+    } on FormatException {
+      return null;
     }
-
-    return 0;
   }
 
   Future<UpdateManifestModel> fetchManifest(String url) async {
@@ -58,7 +49,7 @@ class UpdateManifestApi {
         .get(Uri.parse(url), headers: const {'Accept': 'application/json'})
         .timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) {
-      throw Exception(AppText.versionManifestHttp(response.statusCode));
+      throw Exception(UsageText.versionManifestHttp(response.statusCode));
     }
 
     final json = _tryDecodeJsonObject(response.body);
@@ -83,10 +74,10 @@ class UpdateManifestApi {
       minSupportedVersion: minSupportedVersion,
       hasUpdate:
           latestVersion.isNotEmpty &&
-          _compareVersions(latestVersion, currentVersion) > 0,
+          (compareAppVersions(latestVersion, currentVersion) ?? 0) > 0,
       forceUpgrade:
           minSupportedVersion.isNotEmpty &&
-          _compareVersions(currentVersion, minSupportedVersion) < 0,
+          (compareAppVersions(currentVersion, minSupportedVersion) ?? 0) < 0,
       apkUrl: manifest.app.apkUrl,
       ipaUrl: manifest.app.ipaUrl,
       releaseNotesUrl: manifest.app.releaseNotesUrl,

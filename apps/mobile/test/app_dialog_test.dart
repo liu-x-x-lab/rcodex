@@ -11,7 +11,7 @@ void main() {
         MaterialApp(
           theme: dark
               ? AppThemeFactory.developerDark()
-              : AppThemeFactory.paseoLight(),
+              : AppThemeFactory.warmPaper(),
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
@@ -61,7 +61,7 @@ void main() {
     bool? result;
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppThemeFactory.paseoLight(),
+        theme: AppThemeFactory.warmPaper(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
             context,

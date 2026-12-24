@@ -17,7 +17,9 @@ Future<GatewayNamespace?> showGatewayNamespaceQuickSwitchMenu({
   required VoidCallback onActivationFailed,
 }) => showAppAnchoredMenu<GatewayNamespace>(
   context: context,
+  gap: 6,
   menuKey: const ValueKey('gateway-namespace-quick-switch-menu'),
+  minWidth: 236,
   builder: (_) => _GatewayNamespaceQuickSwitchPanel(
     currentNamespace: currentNamespace,
     namespaces: namespaces,
@@ -79,6 +81,8 @@ class _GatewayNamespaceQuickSwitchPanelState
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: Text(
               context.tr('切换空间'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: Theme.of(
                 context,
               ).textTheme.labelMedium?.copyWith(color: tokens.textMuted),

@@ -279,7 +279,8 @@ test("无来源会话的日常助手 Schedule 创建新会话并记录结果、T
   );
   assert.equal((starts[0] as { scheduleId?: string }).scheduleId, definition.id);
   assert.equal((starts[0] as { scheduleRunId?: string }).scheduleRunId, run.id);
-  assert.equal((starts[0] as { hiddenAt?: string }).hiddenAt, NOW.toISOString());
+  assert.equal((starts[0] as { internalOrigin?: string }).internalOrigin, "schedule");
+  assert.equal((starts[0] as { hiddenAt?: string }).hiddenAt, undefined);
   assert.equal(result.status, "succeeded");
   assert.equal(result.resultSummary, "最终摘要");
   assert.equal(result.totalTokens, 120);
@@ -417,7 +418,8 @@ test("显式隔离的日常助手 Schedule 仍创建独立会话", async () => {
   assert.equal(continueCalls, 0);
   assert.equal(result.sessionId, "isolated-session");
   assert.equal((starts[0] as { scheduleRunId?: string }).scheduleRunId, run.id);
-  assert.equal((starts[0] as { hiddenAt?: string }).hiddenAt, NOW.toISOString());
+  assert.equal((starts[0] as { internalOrigin?: string }).internalOrigin, "schedule");
+  assert.equal((starts[0] as { hiddenAt?: string }).hiddenAt, undefined);
 });
 
 test("隔离执行把有界完整结果回写发起会话并让通知指向发起会话", async () => {
@@ -562,6 +564,7 @@ test("研发 Schedule 固定工作区、auto 权限和一个 Skill", async () =>
   assert.deepEqual(starts[0], {
     sessionType: "development",
     scheduleToolsEnabled: false,
+    approvalDelegationPolicy: "bot-delegated",
     workspacePath: "/data/project",
     prompt: "执行任务",
     title: "定时任务",
@@ -575,7 +578,7 @@ test("研发 Schedule 固定工作区、auto 权限和一个 Skill", async () =>
     skillName: "systematic-debugging",
     scheduleId: "schedule-development",
     scheduleRunId: run.id,
-    hiddenAt: NOW.toISOString(),
+    internalOrigin: "schedule",
   });
 });
 

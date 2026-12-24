@@ -71,16 +71,16 @@ function decodeSessionFileHrefPath(value: string): string {
   }
 }
 
-function parseFileLocationSuffix(value: string): {
+export function parseFileLocationSuffix(value: string): {
   path: string;
   line: number;
   column?: number;
 } | undefined {
-  const fragmentMatch = value.match(/^(.*)#L([1-9]\d*)(?:C([1-9]\d*))?$/i);
+  const fragmentMatch = value.match(/^(.*)#L([1-9]\d*)(?:C([1-9]\d*))?(?:-L[1-9]\d*(?:C[1-9]\d*)?)?$/i);
   const suffixMatch = fragmentMatch
     ? undefined
     : value.match(/^(.*):([1-9]\d*):([1-9]\d*)$/)
-      ?? value.match(/^(.*):([1-9]\d*)$/);
+      ?? value.match(/^(.*):([1-9]\d*)(?:-[1-9]\d*)?$/);
   const match = fragmentMatch ?? suffixMatch;
   if (!match || match[1].length === 0) {
     return undefined;
@@ -164,18 +164,20 @@ export function parseSessionFileLinkHref(input: {
     if (pathStyle === "win32" && /^\/[A-Za-z]:\//.test(filePath)) {
       filePath = filePath.slice(1);
     }
-    const fragmentMatch = fileUrl.hash.match(/^#L([1-9]\d*)(?:C([1-9]\d*))?$/i);
-    const fragmentLocation = fragmentMatch
-      ? {
-          line: Number(fragmentMatch[1]),
-          column: fragmentMatch[2] ? Number(fragmentMatch[2]) : undefined,
-        }
-      : undefined;
+    const fragmentLocation = /^#L/i.test(fileUrl.hash) ? parseFileLocationSuffix("file" + fileUrl.hash) : undefined;
+    const suffix = !fileUrl.hash && /:[1-9]\d*-[1-9]\d*$/.test(filePath)
+      ? parseFileLocationSuffix(filePath) : undefined;
     const relativePath = toWorkspaceRelativeFilePath({
       workspacePath: input.workspacePath,
       filePath,
       pathStyle,
     });
+    if (suffix) {
+      return [{ relativePath }, {
+        relativePath: toWorkspaceRelativeFilePath({ workspacePath: input.workspacePath, filePath: suffix.path, pathStyle }),
+        line: suffix.line, column: suffix.column,
+      }];
+    }
     return fragmentLocation
       ? [{
           relativePath,

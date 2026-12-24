@@ -400,6 +400,10 @@ export function isPlaintextAllowedOverRelay(pathname: string): boolean {
     || pathname === "/"
     || pathname === "/console"
     || pathname.startsWith("/console/")
+    || pathname === "/console-v2"
+    || pathname.startsWith("/console-v2/")
+    || pathname === "/console-v1"
+    || pathname.startsWith("/console-v1/")
   ) {
     return true;
   }

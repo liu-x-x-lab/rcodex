@@ -29,10 +29,8 @@ class AndroidSessionOverlayStatus {
 }
 
 class AndroidSessionOverlayService {
-  AndroidSessionOverlayService._();
+  AndroidSessionOverlayService();
 
-  static final AndroidSessionOverlayService instance =
-      AndroidSessionOverlayService._();
   static const MethodChannel _channel = MethodChannel('rcodex/session_overlay');
 
   Future<AndroidSessionOverlayStatus> getStatus() {

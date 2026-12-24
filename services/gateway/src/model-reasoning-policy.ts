@@ -56,3 +56,18 @@ export function resolveModelReasoning(
   }
   return policy.resolve(providerTypeToSessionProvider(provider.type), model, provider.id);
 }
+
+/** 按会话协议与模型查询推理能力与默认档位（仅在存在可选档位时透出 defaultEffort）。 */
+export function resolveSessionModelReasoning(
+  provider: SessionProvider | undefined,
+  model: string | undefined,
+  providerConfigId?: string,
+): ModelReasoningCapabilities | undefined {
+  const trimmedModel = model?.trim();
+  if (!provider || !trimmedModel) return undefined;
+  const capability = policy.resolve(provider, trimmedModel, providerConfigId);
+  if (capability.efforts.length === 0) {
+    return { ...capability, defaultEffort: undefined };
+  }
+  return capability;
+}

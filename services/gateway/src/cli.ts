@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 
+import { parseArgs } from "node:util";
+import { createInterface } from "node:readline/promises";
+import { gatewayProxyService } from "./network-proxy-service.js";
+import { ProxyInputError } from "./network-proxy-types.js";
+import { StorageGovernanceService } from "./storage-governance-service.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,11 +22,18 @@ import {
   readGatewayEnvFileValues,
 } from "./gateway-env.js";
 import { resolveWindowsServiceStartupTimeoutMs } from "./gateway-startup-context.js";
+import { macServicePath } from "./macos-service-path.js";
 import {
   resolveGatewayNpmPrefix,
   updateGatewayService,
 } from "./gateway-self-update.js";
 import { UpdateManifestService } from "./update-manifest.js";
+import {
+  startOpenHarmonyService,
+  statusOpenHarmonyService,
+  stopOpenHarmonyService,
+  type OpenHarmonyServiceContext,
+} from "./openharmony-service.js";
 import {
   pathApiForPlatform,
   resolveGatewayUserDirectories,
@@ -53,8 +65,10 @@ import {
 } from "./windows-service.js";
 
 import {
+  CODEX_PLATFORM_UNSUPPORTED_MESSAGE,
   CODEX_RECOMMENDED_VERSION,
   CodexRuntimeInstaller,
+  isCodexInstallUnsupportedPlatform,
   probeCodexCliVersion,
 } from "./codex-runtime-installer.js";
 import { resolveCurrentCodexRuntime } from "./codex-runtime-route.js";
@@ -66,7 +80,7 @@ import { AntigravityRuntimeInstaller } from "./antigravity-runtime-installer.js"
 import { DevecoCodeRuntimeInstaller } from "./deveco-code-runtime-installer.js";
 import { PiAgentSdkInstaller } from "./pi-agent-sdk-installer.js";
 
-type Command = "start" | "setup" | "service" | "config" | "runtime" | "help" | "version";
+type Command = "start" | "setup" | "token" | "service" | "config" | "runtime" | "help" | "version";
 type RuntimeAction = "status" | "install" | "update" | "remove";
 type ServiceAction = "install" | "start" | "stop" | "restart" | "status" | "update" | "uninstall" | "run" | "restart-handoff";
 
@@ -262,6 +276,37 @@ function formatEffectiveConfig(
   ].join("\n");
 }
 
+async function proxyCommand(args:string[]) {
+  await loadGatewayEnvFile(defaultEnvPath());
+  const service = gatewayProxyService(loadGatewayConfig(process.env));
+  const [action,...rest] = args;
+  try {
+    let result:unknown;
+    if (!action) result = service.snapshot();
+    else if (action === "test" && rest.length <= 1) result = await service.test({targetUrl:rest[0]});
+    else if ((action === "off" || action === "env") && !rest.length) result = service.save({mode:action});
+    else if (action === "set") {
+      const str = {type:"string"} as const;
+      const flag = {type:"boolean"} as const;
+      const {values:v} = parseArgs({args:rest,options:{
+        url:str,http:str,https:str,all:str,username:str,password:str,"no-proxy":str,"clear-auth":flag,
+        "proxy-relay-ws":flag,"no-proxy-relay-ws":flag,"bypass-private":flag,"no-bypass-private":flag,
+      }});
+      result = service.save({
+        mode:"manual", httpProxy:v.http ?? (v.url ? "" : undefined), httpsProxy:v.https ?? (v.url ? "" : undefined),
+        allProxy:v.all ?? v.url, username:v.username,password:v.password,clearAuth:v["clear-auth"],
+        noProxy:v["no-proxy"]?.split(",").map(item=>item.trim()).filter(Boolean),
+        proxyRelayWs:v["no-proxy-relay-ws"] ? false : v["proxy-relay-ws"],
+        bypassPrivateNetworks:v["no-bypass-private"] ? false : v["bypass-private"],
+      });
+    } else throw new Error();
+    console.log(JSON.stringify(result,null,2));
+  } catch(error) {
+    // 参数解析错误可能带出用户粘贴的凭据。
+    throw new Error(error instanceof ProxyInputError ? error.message : "代理配置失败，请检查参数和目录权限");
+  }
+}
+
 async function showConfig(): Promise<void> {
   const envPath = defaultEnvPath();
   const exists = fs.existsSync(envPath);
@@ -299,7 +344,7 @@ async function setup(): Promise<void> {
       "CODEX_APP_SERVER_PORT=8899",
       "CODEX_APP_SERVER_STARTUP_TIMEOUT_MS=60000",
       "",
-      "GATEWAY_ENABLE_CLAUDE_CODE=false",
+      "GATEWAY_ENABLE_CLAUDE_CODE=true",
       "CLAUDE_COMMAND=claude",
       `CLAUDE_HOME=${claudeHome}`,
       "CLAUDE_DEFAULT_MODEL=",
@@ -339,11 +384,92 @@ async function setup(): Promise<void> {
   console.log(`Release directory: ${releaseDir}`);
   console.log("Start in foreground: rcodex-gateway start");
   console.log("Install background service: rcodex-gateway service install");
+  console.log("Get login token: rcodex-gateway token");
 }
 
-async function start(): Promise<void> {
+function resolveGatewayPortFromEnvValues(values: Record<string, string>): number {
+  const raw = values.GATEWAY_PORT?.trim();
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 65535) {
+      return parsed;
+    }
+  }
+  return 8787;
+}
+
+function findPrimaryLanIpv4(): string | undefined {
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      const isIpv4 = entry.family === "IPv4" || (entry.family as unknown) === 4;
+      if (isIpv4 && !entry.internal && entry.address) {
+        return entry.address;
+      }
+    }
+  }
+  return undefined;
+}
+
+async function showToken(args: string[]): Promise<void> {
+  let rawMode = false;
+  let urlMode = false;
+  for (const arg of args) {
+    if (arg === "--raw") {
+      rawMode = true;
+    } else if (arg === "--url") {
+      urlMode = true;
+    } else if (arg.trim()) {
+      throw new Error(`Unsupported token flag: ${arg}. Supported flags: --raw, --url`);
+    }
+  }
+  if (rawMode && urlMode) {
+    throw new Error("The --raw and --url flags cannot be used together.");
+  }
+
+  const envPath = defaultEnvPath();
+  const envExists = fs.existsSync(envPath);
+  const values = envExists ? await readGatewayEnvFileValues(envPath) : {};
+  const token = values.GATEWAY_AUTH_TOKEN?.trim() ?? "";
+  if (!envExists || !token) {
+    console.error("未找到 Gateway 配置，请先执行: rcodex-gateway setup");
+    process.exitCode = 1;
+    return;
+  }
+
+  if (rawMode) {
+    console.log(token);
+    return;
+  }
+
+  const port = resolveGatewayPortFromEnvValues(values);
+  const encodedToken = encodeURIComponent(token);
+  const localUrl = `http://127.0.0.1:${port}/console/#token=${encodedToken}`;
+  const relayBase = values.GATEWAY_RELAY_PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") ?? "";
+  const publicUrl = relayBase ? `${relayBase}/console/#token=${encodedToken}` : "";
+
+  if (urlMode) {
+    console.log(publicUrl || localUrl);
+    return;
+  }
+
+  const lanIp = findPrimaryLanIpv4();
+  const lines = [
+    `Access Token: ${token}`,
+    `Local Console: ${localUrl}`,
+  ];
+  if (lanIp) {
+    lines.push(`LAN Console: http://${lanIp}:${port}/console/#token=${encodedToken}`);
+  }
+  if (publicUrl) {
+    lines.push(`Public Console: ${publicUrl}`);
+  }
+  console.log(lines.join("\n"));
+}
+
+async function start(macService = false): Promise<void> {
   assertNonRootUser("start");
   await loadGatewayEnvFile(defaultEnvPath());
+  if (macService) process.env.PATH = macServicePath(process.env.PATH, process.execPath);
   await import("./index.js");
 }
 
@@ -793,6 +919,37 @@ async function uninstallLinuxService(): Promise<void> {
   console.log(`Linux user systemd service removed: ${systemdUnitName}`);
 }
 
+// OpenHarmony 应用沙箱没有 systemd/launchd，后台服务用「PID 文件 + 分离进程」管理；
+// 设备重启后无法自动拉起，需要用户手动执行 service start。
+function openHarmonyServicePidPath(): string {
+  return path.join(defaultDataDirectory(), "service.pid");
+}
+
+// 统一构造 OpenHarmony 服务上下文：先加载 gateway.env，保证 PID/日志路径与端口
+// 和运行中的服务进程（启动时同样加载 gateway.env）一致。
+async function openHarmonyServiceContext(): Promise<OpenHarmonyServiceContext> {
+  await loadGatewayEnvFile(defaultEnvPath());
+  const config = loadGatewayConfig(process.env);
+  return {
+    nodePath: process.execPath,
+    cliPath,
+    pidPath: openHarmonyServicePidPath(),
+    logPath: path.join(defaultLogDirectory(), "service.log"),
+    port: config.port,
+    homeDirectory: os.homedir(),
+  };
+}
+
+async function installOpenHarmonyService(): Promise<void> {
+  await setup();
+  console.log("OpenHarmony 后台服务已就绪（无开机自启，设备重启后请手动执行 rcodex-gateway service start）。");
+}
+
+async function uninstallOpenHarmonyService(): Promise<void> {
+  await stopOpenHarmonyService(await openHarmonyServiceContext());
+  console.log("OpenHarmony 后台服务已移除。");
+}
+
 async function service(action: ServiceAction): Promise<void> {
   if (["install", "start", "restart", "update", "run", "restart-handoff"].includes(action)) {
     assertNonRootUser(`service ${action}`);
@@ -802,7 +959,7 @@ async function service(action: ServiceAction): Promise<void> {
     if (process.platform === "win32") {
       await runWindowsService();
     } else {
-      await start();
+      await start(process.platform === "darwin");
     }
     return;
   }
@@ -818,6 +975,7 @@ async function service(action: ServiceAction): Promise<void> {
     resolveGatewayNpmPrefix(packageRoot, process.platform);
     await loadGatewayEnvFile(defaultEnvPath());
     const config = loadGatewayConfig(process.env);
+    gatewayProxyService(config).start();
     const updateSnapshot = await new UpdateManifestService({
       manifestUrl: config.updateManifestUrl,
       currentGatewayVersion: packageJson.version,
@@ -881,9 +1039,27 @@ async function service(action: ServiceAction): Promise<void> {
       status: statusLinuxService,
       uninstall: uninstallLinuxService,
     },
+    openharmony: {
+      install: installOpenHarmonyService,
+      start: async () => {
+        await startOpenHarmonyService(await openHarmonyServiceContext());
+      },
+      stop: async () => {
+        await stopOpenHarmonyService(await openHarmonyServiceContext());
+      },
+      restart: async () => {
+        const context = await openHarmonyServiceContext();
+        await stopOpenHarmonyService(context);
+        await startOpenHarmonyService(context);
+      },
+      status: async () => {
+        await statusOpenHarmonyService(await openHarmonyServiceContext());
+      },
+      uninstall: uninstallOpenHarmonyService,
+    },
   } as const;
 
-  const platformHandlers = handlers[process.platform as "win32" | "darwin" | "linux"];
+  const platformHandlers = handlers[process.platform as "win32" | "darwin" | "linux" | "openharmony"];
   if (!platformHandlers) {
     throw new Error(`The service command is not supported on this platform: ${process.platform}`);
   }
@@ -895,7 +1071,10 @@ function printHelp(): void {
 
 Usage:
   rcodex-gateway setup              Create local config
+  rcodex-gateway token [--raw] [--url]
+                                    Show login token & direct Console URLs (Get login token: rcodex-gateway token)
   rcodex-gateway config             Show effective config (secrets hidden)
+  rcodex-gateway config proxy [set --url URL | off | env | test [targetUrl]]
   rcodex-gateway start              Start Gateway in the foreground
   rcodex-gateway service install    Install the background service
   rcodex-gateway service start      Start the background service
@@ -919,12 +1098,14 @@ Install:
 }
 
 async function manageRuntime(action: RuntimeAction, target?: string, extraArgs: string[] = []): Promise<void> {
-  loadGatewayEnvFile(defaultEnvPath());
+  await loadGatewayEnvFile(defaultEnvPath());
   const config = loadGatewayConfig();
+  gatewayProxyService(config).start();
   const codexDir = config.codexRuntimeDir ?? path.join(path.dirname(config.piAgentRuntimeDir), "codex");
   const claudeDir = config.claudeRuntimeDir ?? path.join(path.dirname(config.piAgentRuntimeDir), "claude-code");
   const codexInstaller = new CodexRuntimeInstaller(codexDir);
   const claudeInstaller = new ClaudeRuntimeInstaller(claudeDir);
+  new StorageGovernanceService({ dataDir: config.dataDir, runtimes: [codexInstaller, claudeInstaller] });
   const piInstaller = new PiAgentSdkInstaller(config.piAgentRuntimeDir);
   const agyInstaller = new AntigravityRuntimeInstaller();
   const devecoInstaller = new DevecoCodeRuntimeInstaller();
@@ -961,6 +1142,10 @@ async function manageRuntime(action: RuntimeAction, target?: string, extraArgs: 
 
   if (action === "install" || action === "update") {
     if (target === "codex") {
+      // 鸿蒙等平台无官方原生二进制，安装/更新必然产出不可运行版本，直接提示使用社区适配版。
+      if (isCodexInstallUnsupportedPlatform()) {
+        throw new Error(CODEX_PLATFORM_UNSUPPORTED_MESSAGE);
+      }
       const entry = action === "update"
         ? await codexInstaller.updateToLatest()
         : await codexInstaller.ensureInstalled(requestedVersion ?? CODEX_RECOMMENDED_VERSION);
@@ -1007,7 +1192,7 @@ async function manageRuntime(action: RuntimeAction, target?: string, extraArgs: 
 async function main(): Promise<void> {
   const rawCommand = process.argv[2] ?? "help";
   const command: Command =
-    rawCommand === "start" || rawCommand === "setup" || rawCommand === "service" || rawCommand === "config" || rawCommand === "runtime"
+    rawCommand === "start" || rawCommand === "setup" || rawCommand === "token" || rawCommand === "service" || rawCommand === "config" || rawCommand === "runtime"
       ? rawCommand
       : rawCommand === "--version" || rawCommand === "version"
         ? "version"
@@ -1015,6 +1200,18 @@ async function main(): Promise<void> {
 
   if (command === "setup") {
     await setup();
+    if (process.stdin.isTTY && process.stdout.isTTY) {
+      const rl = createInterface({input:process.stdin,output:process.stdout});
+      try {
+        const url = (await rl.question("全局网络代理地址（如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:7891，直接回车跳过）：")).trim();
+        if (url) await proxyCommand(["set","--url",url]);
+      } finally { rl.close(); }
+    }
+    return;
+  }
+
+  if (command === "token") {
+    await showToken(process.argv.slice(3));
     return;
   }
 
@@ -1024,6 +1221,7 @@ async function main(): Promise<void> {
   }
 
   if (command === "config") {
+    if (process.argv[3] === "proxy") return proxyCommand(process.argv.slice(4));
     await showConfig();
     return;
   }

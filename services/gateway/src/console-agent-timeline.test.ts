@@ -10,6 +10,7 @@ import { sessionMessageView, sessionMessageViews, upsertSessionView, mergeSessio
 import { interruptPiView, piEventView } from "./console-assets/console-pi-events.js";
 import { claudeToolView } from "./console-assets/console-claude-tool-detail.js";
 import { sessionConversationEntries } from "./console-assets/console-session-stages.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 test("发起完成帧更新原位置，统一与兼容事件经聚合分段后不落到流水末尾", () => {
   const later = protocolEvent("item/started", { turnId: "parent", item: { id: "read", type: "commandExecution", command: "pwd" } });
@@ -425,12 +426,9 @@ test("Console 统一时间线只替换覆盖到的轮次", () => {
 });
 
 test("Console 实时统一时间线仅在新增或裁剪条目时重排有限窗口", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const block = source.match(
-    /function applySessionSocketMessage\(tab, message\) \{[\s\S]*?(?=\r?\nfunction openSessionSocket)/,
+    /function applySessionSocketMessage\(tab, message\) \{[\s\S]*?(?=\r?\n\s*function openSessionSocket)/,
   )?.[0] ?? "";
 
   assert.match(block, /applyAgentTimelineMessage\(tab\.agentTimeline, message, \{ keepOlder: tab\.historyMode \}\)/);
@@ -438,7 +436,7 @@ test("Console 实时统一时间线仅在新增或裁剪条目时重排有限窗
   assert.match(block, /mergeAgentTimelineEntries\(/);
   assert.match(block, /scheduleSessionRealtimeRender\(tab\.id, \{ refreshMessages: true \}\)/);
   assert.doesNotMatch(
-    block.match(/if \(message\.type === "session-timeline"\)[\s\S]*?\n  \}/)?.[0] ?? "",
+    block.match(/if \(message\.type === "session-timeline"\)[\s\S]*?\n    \}/)?.[0] ?? "",
     /mergeSessionEventEntries/,
   );
 });

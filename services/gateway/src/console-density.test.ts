@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { typographyRoles } from '../scripts/check-console-typography.mjs';
-const asset = (name: string) => readFileSync(new URL('./console-assets/' + name, import.meta.url), 'utf8');
+import { readConsoleBaseCss } from './test-support/console-asset-helpers.test.js';
+const asset = (name: string) => name === 'console.css'
+  ? readConsoleBaseCss()
+  : readFileSync(new URL('./console-assets/' + name, import.meta.url), 'utf8');
 test('辅助、工具、正文和代码各自保留约定的字号与行高', () => {
   for (const role of ['content', 'control', 'name', 'code']) assert.deepEqual(typographyRoles[role], [13, 20]);
   assert.deepEqual(typographyRoles.reading, [15, 24]);

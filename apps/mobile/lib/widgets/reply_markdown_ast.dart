@@ -37,10 +37,15 @@ class ReplyFenceSyntax extends md.FencedCodeBlockSyntax {
 
 /// flutter_markdown 的块构建器仍会遍历子行内节点；源码由代码组件独占，不再交给它二次遍历。
 class ReplyCodeElement extends md.Element {
-  ReplyCodeElement(this.source, this.language, this.closed)
-    : super.empty('pre');
+  ReplyCodeElement(
+    this.source,
+    this.language,
+    this.closed, {
+    this.isMathBlock = false,
+  }) : super.empty('pre');
   final String source, language;
   final bool closed;
+  final bool isMathBlock;
 }
 
 /// 用现成的块级 section 占位；表内行内节点由 MarkdownBuilder 渲染一次。
@@ -104,6 +109,8 @@ class ReplyMarkdownAst {
         final raw = n.textContent;
         if (startsHtmlDocument(raw)) {
           p.children.add(ReplyCodeElement(raw, 'html', true));
+        } else if (completeSvgDocument(raw)) {
+          p.children.add(ReplyCodeElement(raw, 'svg', true));
         } else {
           // markdown 把块级 HTML 作为顶层文本返回，Flutter 默认会忽略它。至少保留可读源码。
           final opening = RegExp(
@@ -120,6 +127,21 @@ class ReplyMarkdownAst {
             ),
           );
         }
+        continue;
+      }
+      if (n is md.Element && n.tag == 'rc-math-block') {
+        p.children.add(
+          ReplyCodeElement(
+            n.attributes['latex'] ?? '',
+            'math',
+            true,
+            isMathBlock: true,
+          ),
+        );
+        continue;
+      }
+      if (n is md.Element && n.tag == 'rc-math-inline') {
+        p.children.add(n);
         continue;
       }
       if (n is! md.Element || n.tag == 'code') {
@@ -204,7 +226,8 @@ class ReplyMarkdownAst {
         }
       }
       final e = md.Element(
-        n.tag,
+        // 避免自定义 a builder 跳过 flutter_markdown 内部链接手势出栈。
+        n.tag == 'a' ? 'rc-link' : n.tag,
         convert(
           children,
           ink: p.fg,

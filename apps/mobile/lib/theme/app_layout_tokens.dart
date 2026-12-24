@@ -17,6 +17,8 @@ abstract final class AppLayoutTokens {
   static const double radiusPill = 999;
 
   static const double minimumTouchTarget = 44;
+  static const double splitWidth = 640;
+  static const double conversationMaxWidth = 720;
   static const double contentMaxWidth = 460;
 
   static const BorderRadius smallRadius = BorderRadius.all(

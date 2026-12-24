@@ -128,3 +128,36 @@ test("更新任务定义转义路径且不拼接 shell", () => {
   assert.doesNotMatch(mac, /sh -c|bash -c/);
   assert.doesNotMatch(windows, /powershell|cmd\.exe/i);
 });
+
+test("OpenHarmony Gateway 更新使用分离 restart-handoff 进程", async () => {
+  const spawns: Array<{ command: string; args: string[]; options: unknown }> = [];
+  let unrefCount = 0;
+  const result = await scheduleGatewayRestartHandoff(
+    {
+      packageRoot: "/home/alice/npm/lib/node_modules/@rcodex-lab/gateway",
+      nodePath: "/usr/bin/node",
+      platform: "openharmony",
+      homeDirectory: "/home/alice",
+    },
+    {
+      existsSync: () => true,
+      spawnDetached: (command, args, options) => {
+        spawns.push({ command, args, options });
+        return { unref: () => { unrefCount += 1; } };
+      },
+    },
+  );
+
+  assert.equal(result.kind, "openharmony-detached");
+  assert.equal(result.taskName, "rcodex-gateway-update");
+  assert.equal(unrefCount, 1);
+  assert.deepEqual(spawns, [{
+    command: "/usr/bin/node",
+    args: [
+      "/home/alice/npm/lib/node_modules/@rcodex-lab/gateway/dist/cli.js",
+      "service",
+      "restart-handoff",
+    ],
+    options: { cwd: "/home/alice", stdio: "ignore", detached: true },
+  }]);
+});

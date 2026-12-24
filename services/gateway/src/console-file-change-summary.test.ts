@@ -8,6 +8,7 @@ import {
   unifiedDiffFilePaths,
 } from "./console-assets/console-file-change-summary.js";
 import { sessionMessageViews } from "./console-assets/console-utils.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 const multiFileDiff = `diff --git a/src/a.ts b/src/a.ts
 --- a/src/a.ts
@@ -93,10 +94,7 @@ test("Console 空 diff 使用短回退文案且入口加载摘要模块", () => 
     text: "本轮生成了代码变更",
     details: [{ title: "Diff 详情", body: "" }],
   }]);
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
   const html = readFileSync(
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",

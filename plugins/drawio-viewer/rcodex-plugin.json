@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 2,
+  "pluginApi": 1,
+  "id": "drawio-viewer",
+  "name": "Draw.io 架构图预览与编辑",
+  "version": "2.0.0",
+  "description": "默认离线预览 .drawio / .drawio.xml / .drawio.svg 文件，支持多页签、三态纸面与 PNG/SVG 导出。可按需切换到内网自建或公网引擎进行编辑。",
+  "engines": {
+    "gateway": ">=2.0.0"
+  },
+  "profile": "sandboxed-ui",
+  "capabilities": [
+    "workspace:read",
+    "workspace:write",
+    "ui:notify"
+  ],
+  "contributes": {
+    "fileViewers": [
+      {
+        "id": "drawio",
+        "title": "Draw.io 架构图预览",
+        "extensions": [".drawio", ".drawio.xml", ".drawio.svg"],
+        "mode": "hybrid",
+        "entry": "./viewer/index.html",
+        "hybridConfig": {
+          "modeSettingKey": "engineMode",
+          "selfHostedUrlSettingKey": "selfHostedUrl",
+          "publicEmbedUrl": "https://embed.diagrams.net/?embed=1&proto=json&spin=1&ui=min&noSaveBtn=1&noExitBtn=1&saveAndExit=0"
+        },
+        "embedProtocol": "drawio-embed-json",
+        "contentFormat": "text",
+        "maxFileSizeBytes": 5242880,
+        "exports": ["png", "svg"],
+        "editable": false,
+        "capabilities": {
+          "paperThemes": true,
+          "multiPage": true
+        }
+      }
+    ]
+  },
+  "settingsSchema": [
+    {
+      "key": "engineMode",
+      "label": "渲染引擎模式",
+      "type": "enum",
+      "required": true,
+      "default": "offline",
+      "options": ["offline", "self-hosted", "public"],
+      "description": "默认使用离线内置引擎（零数据外发）；切换至内网自建或公网服务前须确认外发授权。"
+    },
+    {
+      "key": "selfHostedUrl",
+      "label": "内网自建 Draw.io 地址",
+      "type": "string",
+      "placeholder": "https://drawio.internal.corp/?embed=1&proto=json",
+      "description": "仅在渲染引擎选择 self-hosted 时生效，建议启用 ?embed=1&proto=json 参数。"
+    },
+    {
+      "key": "defaultPaper",
+      "label": "默认纸面风格",
+      "type": "enum",
+      "default": "paper",
+      "options": ["paper", "grid", "dark"],
+      "description": "paper（净白图纸）/ grid（工程网格）/ dark（暗色反相）。"
+    }
+  ]
+}

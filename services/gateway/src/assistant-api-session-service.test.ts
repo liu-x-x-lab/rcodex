@@ -471,3 +471,83 @@ test('在途遗忘或全局策略变化后，不再发送上一请求取得的�
   assert.equal(finished.status, 'failed'); assert.equal(requests, 1);
   assert.match(finished.assistantTurnResult?.error?.message ?? '', /开启新会话/);
 });
+
+test('直连对话收到上游 usage 时发出标准 tokenUsage 事件并可记入账本', async (t) => {
+  const f = await fixture(t, async () => {
+    const events = [
+      { type: 'response.output_text.delta', delta: '你好，已收到。' },
+      {
+        type: 'response.completed',
+        response: {
+          status: 'completed',
+          output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '你好，已收到。' }] }],
+          usage: {
+            input_tokens: 1_200,
+            output_tokens: 300,
+            input_tokens_details: { cached_tokens: 800 },
+          },
+        },
+      },
+    ];
+    return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''));
+  });
+  await f.service.start(session, provider, '你好');
+  const finished = await settled(f.store);
+  assert.equal(finished.status, 'completed');
+  const usageEntries = f.history
+    .listRecentEntries(session.id, 50)
+    .filter((e) => e.message.type === 'session-output' && e.message.payload.eventType === 'thread/tokenUsage/updated');
+  assert.equal(usageEntries.length, 1);
+  const tokenUsage = (usageEntries[0]!.message.payload as any).jsonPayload.tokenUsage;
+  assert.equal(tokenUsage.mode, 'delta');
+  assert.equal(tokenUsage.total.totalTokens, 1_500);
+  assert.equal(tokenUsage.total.inputTokens, 1_200);
+  assert.equal(tokenUsage.total.cachedInputTokens, 800);
+  assert.equal(tokenUsage.total.outputTokens, 300);
+});
+
+test("助手通用文件：直连读取提取文本，二进制和失效历史仅发提示", async t => {
+  let body: any;
+  const f = await fixture(t, async (_, init) => { body = JSON.parse(String(init?.body)); return reply("收到"); });
+  const dir = await f.files.ensureAttachmentDirectory(session.id);
+  const file = (name: string) => ({ id: name, originalName: name, kind: "file" as const, size: 7,
+    mimeType: "application/octet-stream", absolutePath: path.join(dir, name), relativePath: name });
+  const office = file("att_" + "a".repeat(32) + "-工作 表.xlsx");
+  const extractedTextAbsolutePath = office.absolutePath + ".extracted.txt";
+  await fs.writeFile(extractedTextAbsolutePath, "单价 123");
+  await fs.writeFile(file("data.bin").absolutePath, "secret\0");
+  await fs.writeFile(file("bad.txt").absolutePath, Buffer.from([255, 254]));
+  await f.service.start(session, provider, "", [{ ...office, extractedTextAbsolutePath },
+    file("data.bin"), file("bad.txt"), file("gone.txt")]);
+  assert.equal((await settled(f.store)).status, "completed");
+  const content = body.input[0].content;
+  assert.equal(content[1].type, "input_text");
+  assert.match(content[1].text, /工作 表.xlsx.*7 字节.*octet-stream[\s\S]*单价 123/);
+  assert.match(content[2].text, /二进制/);
+  assert.doesNotMatch(content[2].text, /secret/);
+  assert.match(content[3].text, /二进制/);
+  assert.match(content[4].text, /不可读/);
+});
+
+test("助手通用文件：64 KiB 不拆 UTF-8，单文件四万、整轮十二万，优先新消息", async t => {
+  let body: any;
+  const f = await fixture(t, async (_, init) => { body = JSON.parse(String(init?.body)); return reply("收到"); });
+  const dir = await f.files.ensureAttachmentDirectory(session.id);
+  const file = {id:"txt", originalName:"notes.txt", kind:"file" as const, mimeType:"text/plain",
+    absolutePath:path.join(dir,"notes.txt"), relativePath:"notes.txt", size:90000};
+  await fs.writeFile(file.absolutePath, "文".repeat(30000));
+  await f.service.start(session, provider, "分析", [file]);
+  const current = await settled(f.store);
+  assert.equal(current.status, "completed");
+  assert.equal(body.input[0].content[1].text.match(/文+/g).find((s: string) => s.length > 1).length, Math.floor(65536 / 3));
+  assert.doesNotMatch(body.input[0].content[1].text, /�/);
+  const next = {...file, absolutePath:path.join(dir,"code.txt")};
+  await fs.writeFile(next.absolutePath, "Z".repeat(90000));
+  await f.service.start(current, provider, "继续", [next,next,next,next]);
+  assert.equal((await settled(f.store)).status, "completed");
+  const content = body.input.at(-1).content;
+  assert.equal(content[1].text.match(/Z/g).length, 40000);
+  assert.equal(JSON.stringify(body.input).match(/Z/g).length, 120000);
+  assert.match(content[4].text, /已截断/);
+  assert.match(body.input[0].content[1].text, /已截断/);
+});

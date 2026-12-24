@@ -86,7 +86,7 @@ void main() {
   });
   for (final theme in [
     AppThemeFactory.professionalLight(),
-    AppThemeFactory.paseoLight(),
+    AppThemeFactory.warmPaper(),
     AppThemeFactory.developerDark(),
   ]) {
     testWidgets('压缩提示在主题 ${theme.brightness} 中沿用语义色、详情折叠且原位更新', (tester) async {

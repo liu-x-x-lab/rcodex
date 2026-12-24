@@ -1,4 +1,4 @@
-import { t, tf } from "./console-i18n.js?v=console-model-capabilities-20261006-provider-insights-20261007-default-model-20261007-console-workspace-git-20261008-console-file-download-20261008-console-runtime-config-20261009-extension-source-i18n-20261010-mcp-oauth-20261014-structured-questions-20261016-claude-user-extensions-20261016-dsh-token-20261016-gateway-space-update-20261019-schedule-provider-20261020-ilink-provider-20261020-schedule-recovery-20261020-ilink-onboarding-20261020-console-hierarchy-20261020-console-interactions-20261020-console-image-feedback-20261020-assistant-search-20261021-pi-direct-steer-20261028-pi-levels-20261028-create-draft-20261029-context-create-20261029-file-drawer-20261029-agent-metrics-20261102-antigravity-20261121";
+import { isConsoleEnglish, t, tf } from "./console-i18n.js?v=console-model-capabilities-20261006-provider-insights-20261007-default-model-20261007-console-workspace-git-20261008-console-file-download-20261008-console-runtime-config-20261009-extension-source-i18n-20261010-mcp-oauth-20261014-structured-questions-20261016-claude-user-extensions-20261016-dsh-token-20261016-gateway-space-update-20261019-schedule-provider-20261020-ilink-provider-20261020-schedule-recovery-20261020-ilink-onboarding-20261020-console-hierarchy-20261020-console-interactions-20261020-console-image-feedback-20261020-assistant-search-20261021-pi-direct-steer-20261028-pi-levels-20261028-create-draft-20261029-context-create-20261029-file-drawer-20261029-agent-metrics-20261102-antigravity-20261121";
 
 export function formatBytes(bytes) {
   const value = Number(bytes || 0);
@@ -27,6 +27,16 @@ export function formatDuration(seconds) {
     return tf("{hours} 小时 {minutes} 分钟", { hours, minutes });
   }
   return tf("{minutes} 分钟", { minutes });
+}
+
+function memoryRiskTone(risks) {
+  let tone = "";
+  for (const risk of Array.isArray(risks) ? risks : []) {
+    if (typeof risk?.id !== "string" || !risk.id.startsWith("memory-")) continue;
+    if (risk.tone === "risk") return "risk";
+    if (risk.tone === "attention") tone = "attention";
+  }
+  return tone;
 }
 
 export function createHealthController({
@@ -104,15 +114,16 @@ export function createHealthController({
       Number(item?.usedPercent || 0) > Number(selected?.usedPercent || 0) ? item : selected
     ), disks[0] || null);
     const cpuTone = health.status === "risk" || Number(cpu.usagePercent || 0) >= 90 ? "risk" : Number(cpu.usagePercent || 0) >= 75 ? "attention" : "";
-    const memoryTone = Number(memory.usedPercent || 0) >= 90 ? "risk" : Number(memory.usedPercent || 0) >= 75 ? "attention" : "";
+    const memoryTone = memoryRiskTone(health.risks);
     const diskTone = Number(maxDisk?.usedPercent || 0) >= 90 ? "risk" : Number(maxDisk?.usedPercent || 0) >= 80 ? "attention" : "";
 
     const runtime = health.runtime || {};
     const uptimeSeconds = Number(runtime.processUptimeSeconds || 0);
+    const memoryItem = topbarHealthItem(t("内存"), `${formatNumber(memory.usedPercent)}%`, formatBytes(memory.process?.rssBytes), memoryTone);
     elements.topbarHealthStrip.append(
       clientItem,
       topbarHealthItem("CPU", `${formatNumber(cpu.usagePercent)}%`, tf("{count} 核", { count: cpu.coreCount || 0 }), cpuTone),
-      topbarHealthItem(t("内存"), `${formatNumber(memory.usedPercent)}%`, formatBytes(memory.process?.rssBytes), memoryTone),
+      memoryItem,
       topbarHealthItem(t("磁盘"), maxDisk ? `${formatNumber(maxDisk.usedPercent)}%` : "--", maxDisk?.label || maxDisk?.path || t("未返回"), diskTone),
       topbarHealthItem(t("运行"), uptimeSeconds > 0 ? formatDuration(uptimeSeconds) : "--", `PID ${runtime.pid || "--"}`, ""),
     );
@@ -122,12 +133,15 @@ export function createHealthController({
         const alert = item.cloneNode(true);
         const detailText = alert.querySelector("small")?.textContent?.trim() || "";
         alert.querySelector("small")?.remove();
-        const labelText = alert.querySelector(".topbar-health-label")?.textContent?.trim() || "";
+        const alertLabel = alert.querySelector(".topbar-health-label");
+        const labelText = alertLabel?.textContent?.trim() || "";
         const valueText = alert.querySelector("strong")?.textContent?.trim() || "";
         const summary = [labelText && valueText ? `${labelText} ${valueText}` : (item.textContent || "").trim(), detailText]
           .filter(Boolean)
           .join(" · ");
         alert.title = `${t("风险")} · ${summary}`;
+        // 只缩短窄栏中的可见标签，悬停提示与状态浮窗继续使用完整文案。
+        if (item === memoryItem && alertLabel && isConsoleEnglish()) alertLabel.textContent = "RAM";
         elements.topbarHealthAlerts.append(alert);
       }
       elements.topbarHealthAlerts.hidden = elements.topbarHealthAlerts.childElementCount === 0;
@@ -177,7 +191,7 @@ export function createHealthController({
         load: cpu.loadAverage?.oneMinute ?? "--",
         model: cpu.model || "unknown",
       }), health.status === "risk" ? "risk" : ""),
-      metricCard(t("内存"), `${formatNumber(memory.usedPercent)}%`, memoryDetail, memory.usedPercent >= 90 ? "attention" : ""),
+      metricCard(t("内存"), `${formatNumber(memory.usedPercent)}%`, memoryDetail, memoryRiskTone(health.risks)),
       metricCard(t("磁盘"), firstDisk ? `${formatNumber(firstDisk.usedPercent)}%` : "--", diskDetail, firstDisk?.usedPercent >= 90 ? "attention" : ""),
       metricCard(t("运行时"), `PID ${runtime.pid || "--"}`, `${runtime.nodeVersion || "Node"} · ${runtime.platform || "--"}/${runtime.arch || "--"} · ${formatDuration(runtime.processUptimeSeconds)}`),
       metricCard(t("监听"), `${network.host || "0.0.0.0"}:${network.port || "--"}`, addresses || t("仅本机或未返回地址")),

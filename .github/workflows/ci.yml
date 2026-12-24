@@ -8,6 +8,27 @@ on:
   pull_request:
 
 jobs:
+  console:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/console/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run lint
+      - run: pnpm run build
+      - run: test -f dist/index.html
+
   gateway:
     runs-on: ubuntu-latest
     defaults:
@@ -20,22 +41,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: services/gateway/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-
-  relay:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/relay
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: services/relay/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

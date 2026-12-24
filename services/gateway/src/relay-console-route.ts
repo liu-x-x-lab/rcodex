@@ -20,7 +20,8 @@ export async function handleGatewayRelayConsoleRoute(input: {
   if (input.method === "GET") {
     return { statusCode: 200, body: input.controller.getStatus() };
   }
-  if (input.method !== "POST") {
+  // Console v2 使用 PUT，旧版控制台与脚本使用 POST，双方法均支持。
+  if (input.method !== "POST" && input.method !== "PUT") {
     return {
       statusCode: 405,
       body: { error: "method_not_allowed", message: "当前操作不受支持。" },

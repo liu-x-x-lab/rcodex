@@ -1,16 +1,19 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { spawnPlatformCommand } from "./platform-command.js";
 
 const MAC_UPDATE_LABEL = "org.rcodex.gateway.update";
 const WINDOWS_UPDATE_TASK = "rCodexGatewayUpdate";
 const LINUX_UPDATE_UNIT = "rcodex-gateway-update";
+const OPENHARMONY_UPDATE_TASK = "rcodex-gateway-update";
 
 interface GatewayRestartHandoffInput {
   packageRoot: string;
   nodePath: string;
-  platform: NodeJS.Platform;
+  // OpenHarmony 定制 Node 的 process.platform 为 "openharmony"，官方类型未收录，故放宽为 string。
+  platform: NodeJS.Platform | string;
   homeDirectory?: string;
   userId?: number;
   userName?: string;
@@ -26,10 +29,16 @@ interface GatewayRestartHandoffDependencies {
     args: string[],
     options?: { ignoreError?: boolean },
   ) => Promise<string>;
+  /** OpenHarmony 无服务管理器，直接拉起分离进程；可注入便于单测。 */
+  spawnDetached?: (
+    command: string,
+    args: string[],
+    options: { cwd: string; stdio: "ignore"; detached: true },
+  ) => { unref(): void };
 }
 
 export interface GatewayRestartHandoffResult {
-  kind: "systemd-transient-unit" | "launch-agent" | "windows-task";
+  kind: "systemd-transient-unit" | "launch-agent" | "windows-task" | "openharmony-detached";
   taskName: string;
 }
 
@@ -188,7 +197,27 @@ export async function scheduleGatewayRestartHandoff(
     return { kind: "windows-task", taskName: WINDOWS_UPDATE_TASK };
   }
 
+  if (input.platform === "openharmony") {
+    // OpenHarmony 无 systemd/launchd/计划任务：以分离进程拉起 restart-handoff，
+    // 由它在旧进程退出后完成 stop -> start 交接，不阻塞当前请求。
+    const spawnDetached = dependencies.spawnDetached ?? spawnHandoffProcess;
+    spawnDetached(input.nodePath, [cliPath, "service", "restart-handoff"], {
+      cwd: homeDirectory,
+      stdio: "ignore",
+      detached: true,
+    }).unref();
+    return { kind: "openharmony-detached", taskName: OPENHARMONY_UPDATE_TASK };
+  }
+
   throw new Error(`Gateway restart handoff is not supported on ${input.platform}`);
+}
+
+function spawnHandoffProcess(
+  command: string,
+  args: string[],
+  options: { cwd: string; stdio: "ignore"; detached: true },
+): { unref(): void } {
+  return spawn(command, args, options);
 }
 
 async function runHandoffCommand(

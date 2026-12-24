@@ -15,7 +15,7 @@ test("macOS 包验证脚本覆盖 DMG、更新 ZIP、ARM64、ASAR 和 Developer 
   assert.match(script, /hdiutil verify/);
   assert.match(script, /executable_path=.*Contents[\/]MacOS[\/]rCodex/);
   assert.match(script, /file "\$executable_path"/);
-  assert.match(script, /@electron[\/]asar[\/]bin[\/]asar\.js[\s\S]*list/);
+  assert.match(script, /@electron[\/]asar[\/]bin[\/]asar\.m?js[\s\S]*list/);
   assert.match(script, /codesign --verify --deep --strict/);
   assert.match(script, /Developer ID Application/);
   assert.match(script, /TeamIdentifier/);

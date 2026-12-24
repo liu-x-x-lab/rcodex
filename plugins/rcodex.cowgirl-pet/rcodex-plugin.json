@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 2,
+  "pluginApi": 1,
+  "id": "rcodex.cowgirl-pet",
+  "name": "小牛娘桌宠",
+  "version": "1.0.0",
+  "description": "用轻量动画陪伴 Console 工作流，并在审批、运行、完成或异常时提供一眼可辨的状态提示。",
+  "engines": {
+    "gateway": ">=2.0.0"
+  },
+  "profile": "data-only",
+  "capabilities": [],
+  "defaultEnabled": false,
+  "contributes": {
+    "widgets": [
+      {
+        "id": "cowgirl",
+        "title": "小牛娘桌宠",
+        "kind": "pet",
+        "defaultAnchor": "bottom-right",
+        "defaultSize": "md",
+        "hitbox": {
+          "widthRatio": 0.52,
+          "heightRatio": 0.86
+        },
+        "defaultState": "idle",
+        "states": {
+          "failed": {
+            "asset": "./assets/failed.webp",
+            "bubbles": ["出错了，快看看", "连接断开了"],
+            "minDwellMs": 6000
+          },
+          "approval": {
+            "asset": "./assets/approval.webp",
+            "bubbles": ["有项确认等你拍板"]
+          },
+          "completed": {
+            "asset": "./assets/completed.webp",
+            "bubbles": ["任务搞定啦"],
+            "minDwellMs": 3500
+          },
+          "burst": {
+            "asset": "./assets/burst.webp",
+            "bubbles": ["火力全开搬砖中"],
+            "minDwellMs": 1500
+          },
+          "running": {
+            "asset": "./assets/running.webp",
+            "minDwellMs": 1500
+          },
+          "thinking": {
+            "asset": "./assets/thinking.webp",
+            "minDwellMs": 1500
+          },
+          "sleep": {
+            "asset": "./assets/sleep.webp"
+          },
+          "idle": {
+            "asset": "./assets/idle.webp"
+          }
+        }
+      }
+    ]
+  },
+  "settingsSchema": [
+    {
+      "key": "size",
+      "label": "展示尺寸",
+      "type": "enum",
+      "default": "md",
+      "options": ["sm", "md", "lg"]
+    },
+    {
+      "key": "defaultAnchor",
+      "label": "默认停靠角",
+      "type": "enum",
+      "default": "bottom-right",
+      "options": ["bottom-right", "bottom-left", "top-right", "top-left"]
+    },
+    {
+      "key": "showBubble",
+      "label": "状态提示气泡",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "sleepAfterMinutes",
+      "label": "空闲休眠",
+      "type": "enum",
+      "default": "5",
+      "options": ["3", "5", "10", "0"]
+    }
+  ]
+}

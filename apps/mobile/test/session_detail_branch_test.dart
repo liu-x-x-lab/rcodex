@@ -395,6 +395,7 @@ class _BranchApi extends GatewayApi {
     String sessionId, {
     int limit = 200,
     String? cursor,
+    int? afterSequence,
   }) async => AgentTimelinePage.empty;
   @override
   Future<SessionEventPage> fetchSessionEventPage(

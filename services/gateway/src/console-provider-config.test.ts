@@ -11,6 +11,7 @@ import { GatewayPersistence } from "./persistence.js";
 import { UnifiedProviderConfigService } from "./unified-provider-config-service.js";
 import { createProviderModelEditor } from "./console-assets/console-provider-model-editor.js";
 import { providerOverviewModels } from "./console-assets/console-provider-overview.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 // 直接驱动生产控制器，只替代浏览器 DOM；请求/持久化断言不依赖源码字符串。
 class TestElement extends EventTarget {
@@ -758,7 +759,7 @@ test("65 份 Provider 只渲染一份详情与最多 256 行模型，不新增�
 
 test("当前入口加载全局推理维护页，旧编辑器与兼容资源完全移除", () => {
   const source = readFileSync(new URL("./console-assets/console-api-provider.js", import.meta.url), "utf8");
-  const entry = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const entry = readConsoleCoreJs();
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
   assert.doesNotMatch(source, /createProviderReasoningEditor|reasoningEditors|reasoningDrafts|reasoningPolicy:/);
   assert.doesNotMatch(html, /console-provider-reasoning\.css/);

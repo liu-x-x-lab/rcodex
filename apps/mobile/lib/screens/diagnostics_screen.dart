@@ -1,22 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/settings_scaffold.dart';
 import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../models/auth_config.dart';
 import '../models/diagnostics_info.dart';
-import '../services/gateway_api.dart';
-import '../services/gateway_connection_quality.dart';
-import '../services/gateway_connection_path_tracker.dart';
-import '../services/diagnostics_summary.dart';
+import '../widgets/gateway_connection_path_status.dart';
 import '../widgets/settings_ui.dart';
 import '../widgets/diagnostics_runtime_panel.dart';
 import '../widgets/diagnostics_connection_panel.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/app_dialog.dart';
-import 'cache_management_screen.dart';
+import '../features/settings/state/diagnostics_controller.dart';
+import '../di/app_scope.dart';
+part '../features/settings/ui/diagnostics_probe_card.dart';
 
 class DiagnosticsScreen extends StatefulWidget {
   const DiagnosticsScreen({
@@ -26,61 +25,70 @@ class DiagnosticsScreen extends StatefulWidget {
     required this.lastRefreshAt,
     this.gatewayApi = const GatewayApi(),
     this.namespaceId,
+    this.spaceName,
     this.connectionQuality,
+    this.p2pProbeService,
+    this.p2pTunnelService,
   });
 
   final AuthConfig config;
   final String connectionLabel;
   final DateTime? lastRefreshAt;
   final GatewayApi gatewayApi;
-  final String? namespaceId;
+  final String? namespaceId, spaceName;
   final GatewayConnectionQuality? connectionQuality;
+  final P2pProbeService? p2pProbeService;
+  final P2pTunnelService? p2pTunnelService;
 
   @override
   State<DiagnosticsScreen> createState() => _DiagnosticsScreenState();
 }
 
 class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
-  bool _loading = true;
-  bool _fetching = false;
-  String? _errorMessage;
-  DiagnosticsInfoModel? _diagnostics;
-  String? _appVersion;
-  GatewayConnectionQuality get _quality =>
-      widget.connectionQuality ?? GatewayConnectionQuality.instance;
+  late DiagnosticsController _c;
+  void _bind() {
+    final deps = AppScope.read(context);
+    _c = DiagnosticsController(
+      config: widget.config,
+      gatewayApi: widget.gatewayApi,
+      quality: widget.connectionQuality ?? deps.connectionQuality,
+      p2pTunnel: widget.p2pTunnelService ?? deps.p2pTunnel,
+      p2pService:
+          widget.p2pProbeService ??
+          P2pProbeService(gatewayApi: widget.gatewayApi),
+      pathTracker: deps.connectionPathTracker,
+    );
+    _c.loadDiagnostics();
+    _c.loadAppVersion();
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadDiagnostics();
-    _loadAppVersion();
+    _bind();
   }
 
-  Future<void> _loadAppVersion() async {
-    try {
-      final info = await PackageInfo.fromPlatform();
-      if (mounted) {
-        setState(
-          () => _appVersion =
-              info.version +
-              (info.buildNumber.isEmpty ? '' : '+${info.buildNumber}'),
-        );
-      }
-    } catch (_) {
-      // 平台未提供版本时保持未提供，不从 Gateway 版本猜 App 版本。
+  @override
+  void didUpdateWidget(covariant DiagnosticsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.config != widget.config ||
+        oldWidget.gatewayApi != widget.gatewayApi ||
+        oldWidget.p2pProbeService != widget.p2pProbeService ||
+        oldWidget.p2pTunnelService != widget.p2pTunnelService ||
+        oldWidget.connectionQuality != widget.connectionQuality) {
+      _c.dispose();
+      _bind();
     }
   }
 
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
   Future<void> _previewSummary() async {
-    final tracker = GatewayConnectionPathTracker.instance;
-    final summary = buildDiagnosticsSummary(
-      appVersion: _appVersion,
-      diagnostics: _diagnostics,
-      quality: _quality.snapshot(widget.config),
-      pathKind: tracker.matches(widget.config)
-          ? tracker.value.kind
-          : GatewayConnectionPathKind.unknown,
-    );
+    final summary = _c.summary();
     final copy = await showDialog<bool>(
       context: context,
       builder: (context) => AppDialog(
@@ -115,42 +123,12 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     }
   }
 
-  Future<void> _loadDiagnostics() async {
-    if (_fetching) return;
-    _fetching = true;
-    setState(() {
-      _loading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final diagnostics = await widget.gatewayApi.fetchDiagnostics(
-        widget.config,
-      );
-
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _diagnostics = diagnostics;
-      });
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _errorMessage = error.toString().replaceFirst('Exception: ', '');
-      });
-    } finally {
-      _fetching = false;
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
+  Future<void> _probe() async {
+    if (widget.config.isDemo) {
+      AppToast.show(context, demoUnavailableMessage());
+      return;
     }
+    await _c.runP2pProbe();
   }
 
   String _formatTimeLabel(String value) {
@@ -167,7 +145,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   }
 
   Widget _buildMetaCard(BuildContext context) {
-    final diagnostics = _diagnostics;
+    final diagnostics = _c.diagnostics;
     if (diagnostics == null) {
       return const SizedBox.shrink();
     }
@@ -182,17 +160,17 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
             children: [
               _MetaLine(
                 icon: Icons.dns_outlined,
-                label: context.tr('网关名称'),
+                label: context.tr('服务端名称'),
                 value: diagnostics.gatewayName,
               ),
               _MetaLine(
                 icon: Icons.info_outline_rounded,
-                label: context.tr('网关版本'),
+                label: context.tr('服务端版本'),
                 value: diagnostics.gatewayVersion,
               ),
               _MetaLine(
                 icon: Icons.link_rounded,
-                label: context.tr('网关地址'),
+                label: context.tr('服务端地址'),
                 value: widget.config.baseUrl,
               ),
               _MetaLine(
@@ -201,14 +179,9 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                 value: widget.config.username,
               ),
               _MetaLine(
-                icon: Icons.wifi_rounded,
-                label: context.tr('连接状态'),
-                value: widget.connectionLabel,
-              ),
-              _MetaLine(
                 icon: Icons.forum_outlined,
                 label: context.tr('会话状态'),
-                value: AppText.diagnosticsSessionStatus(
+                value: SessionText.diagnosticsSessionStatus(
                   total: diagnostics.sessionCount,
                   running: diagnostics.runningCount,
                   pendingApproval: diagnostics.pendingApprovalCount,
@@ -219,7 +192,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                 label: context.tr('会话锁'),
                 value: diagnostics.sessionRuntime.turnLock.lockedCount == 0
                     ? context.tr('无排他中的继续请求')
-                    : AppText.exclusiveContinueRequests(
+                    : SessionText.exclusiveContinueRequests(
                         diagnostics.sessionRuntime.turnLock.lockedCount,
                       ),
               ),
@@ -266,23 +239,34 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _c, builder: _content);
+  Widget _content(BuildContext context, Widget? child) {
+    final latency = _c.quality.snapshot(widget.config).latestLatencyMs;
+    final verdict = context.tr(
+      _c.errorMessage != null
+          ? '连接异常'
+          : _c.diagnostics == null
+          ? '等待确认'
+          : '连接正常',
+    );
     final isInitialLoading =
-        _loading && _diagnostics == null && _errorMessage == null;
+        _c.loading && _c.diagnostics == null && _c.errorMessage == null;
 
     return SettingsScaffold(
       scrollBodyBehindAppBar: true,
       appBar: AppFloatingAppBar(
-        title: Text(context.tr('服务诊断')),
+        title: Text(context.tr('连接诊断')),
         actions: [
           IconButton(
             key: const ValueKey('diagnostics-copy-summary'),
-            tooltip: context.tr('复制诊断摘要'),
+            tooltip: context.tr('复制诊断报告'),
             onPressed: _previewSummary,
             icon: const Icon(Icons.copy_all_outlined),
           ),
           IconButton(
-            onPressed: _loading ? null : _loadDiagnostics,
+            tooltip: context.tr('重新检测'),
+            onPressed: _c.loading ? null : _c.loadDiagnostics,
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -290,39 +274,87 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
       body: isInitialLoading
           ? SettingsLoadingState(label: context.tr('正在准备服务诊断'))
           : SettingsPageBody(
-              onRefresh: _loadDiagnostics,
+              onRefresh: _c.loadDiagnostics,
               children: [
-                if (_errorMessage != null && _diagnostics == null)
+                if (_c.errorMessage != null && _c.diagnostics == null)
                   SettingsErrorState(
-                    title: context.tr('当前无法读取网关诊断信息'),
-                    message: _errorMessage,
-                    onRetry: _loading ? null : _loadDiagnostics,
+                    title: context.tr('当前无法读取服务端诊断信息'),
+                    message: _c.errorMessage,
+                    onRetry: _c.loading ? null : _c.loadDiagnostics,
                     icon: Icons.medical_information_outlined,
-                  ),
-                if (_errorMessage != null && _diagnostics != null)
+                  )
+                else if (_c.errorMessage != null)
                   SettingsNotice(
                     message: context.tr('刷新失败，当前显示上次读取的数据。'),
                     tone: SettingsNoticeTone.warning,
-                  ),
-                _buildMetaCard(context),
-                DiagnosticsConnectionPanel(
-                  config: widget.config,
-                  quality: _quality,
+                  )
+                else
+                  const SizedBox.shrink(),
+                SettingsSectionLabel(
+                  [
+                    verdict,
+                    widget.connectionLabel,
+                    if (latency != null) '$latency ms',
+                  ].join(' · '),
                 ),
-                if (_diagnostics != null)
-                  DiagnosticsRuntimePanel(
-                    health: _diagnostics?.serverHealth,
-                    clients: _diagnostics?.clients,
-                    onOpenImageCache: widget.namespaceId == null
-                        ? null
-                        : () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => CacheManagementScreen(
-                                namespaceId: widget.namespaceId!,
-                              ),
-                            ),
-                          ),
-                  ),
+                SettingsPanel(
+                  children: [
+                    SettingsInfoRow(
+                      icon: Icons.workspaces_outline,
+                      title: context.tr('当前空间'),
+                      value: widget.spaceName ?? widget.config.baseUrl,
+                    ),
+                    ListenableBuilder(
+                      listenable: _c.pathTracker,
+                      builder: (context, _) {
+                        final tracker = _c.pathTracker;
+                        return SettingsInfoRow(
+                          icon: Icons.link,
+                          title: context.tr('连接通道'),
+                          value: tracker.matches(widget.config)
+                              ? gatewayConnectionPathLabel(tracker.value.kind)
+                              : widget.connectionLabel,
+                        );
+                      },
+                    ),
+                    if (_c.diagnostics case final data?) ...[
+                      SettingsInfoRow(
+                        icon: Icons.dns_outlined,
+                        title: context.tr('服务端版本'),
+                        subtitle: data.gatewayName.trim().isEmpty
+                            ? null
+                            : data.gatewayName.trim(),
+                        subtitleMaxLines: 1,
+                        value: data.gatewayVersion.trim().isEmpty
+                            ? '—'
+                            : 'v${data.gatewayVersion.trim().replaceFirst(RegExp(r'^[vV]+'), '')}',
+                      ),
+                      SettingsInfoRow(
+                        icon: Icons.play_circle_outline,
+                        title: context.tr('活跃会话'),
+                        value: data.runningCount.toString(),
+                      ),
+                    ],
+                  ],
+                ),
+                const SettingsSectionGap(),
+                SettingsDisclosure(
+                  title: Text(context.tr('高级网络与服务端详情')),
+                  children: [
+                    _buildMetaCard(context),
+                    _buildP2pProbeCard(context),
+                    DiagnosticsConnectionPanel(
+                      config: widget.config,
+                      quality: _c.quality,
+                    ),
+                    if (_c.diagnostics != null)
+                      DiagnosticsRuntimePanel(
+                        health: _c.diagnostics?.serverHealth,
+                        clients: _c.diagnostics?.clients,
+                      ),
+                    const SettingsPreferenceSwitch(),
+                  ],
+                ),
               ],
             ),
     );
@@ -342,11 +374,6 @@ class _MetaLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        SettingsInfoRow(icon: icon, title: label, value: value),
-        const SettingsItemGap(),
-      ],
-    );
+    return SettingsInfoRow(icon: icon, title: label, value: value);
   }
 }

@@ -25,7 +25,14 @@ export interface UsageReportSchedulerOptions {
   log?: (message: string) => void;
 }
 
+export type TokenReportIntervalMinutes = 60 | 180 | 360 | 1440;
+
+export function validReportInterval(n:unknown): n is TokenReportIntervalMinutes {
+  return n===60 || n===180 || n===360 || n===1440;
+}
+
 export interface UsageReportStatus {
+  tokenReportIntervalMinutes: TokenReportIntervalMinutes;
   enabled: boolean;
   /** 被环境变量强制关闭时，Console 开关只读。 */
   lockedByEnv: boolean;
@@ -38,6 +45,13 @@ export interface UsageReportStatus {
  */
 export class UsageReportScheduler {
   private enabled = true;
+  private interval: TokenReportIntervalMinutes = 60;
+  private pendingWrite = Promise.resolve();
+  private listener?: (status: UsageReportStatus) => void;
+
+  onPreferenceChange(listener: (status: UsageReportStatus) => void) {
+    this.listener = listener;
+  }
   private timer: NodeJS.Timeout | undefined;
   private lastReportedAt: string | undefined;
   private started = false;
@@ -58,31 +72,46 @@ export class UsageReportScheduler {
   async loadPreference(): Promise<void> {
     try {
       const decoded = JSON.parse(await fs.readFile(this.options.preferenceFilePath, "utf8")) as Record<string, unknown>;
+      if (validReportInterval(decoded.tokenReportIntervalMinutes)) this.interval=decoded.tokenReportIntervalMinutes;
       if (typeof decoded.enabled === "boolean") {
         this.enabled = decoded.enabled;
       }
       if (typeof decoded.lastReportedAt === "string") {
         this.lastReportedAt = decoded.lastReportedAt;
       }
-    } catch {
-      // 文件缺失或损坏时保持默认开启。
+    } catch (error) {
+      // 首次安装沿用默认值。已有偏好不可读时保守停发，避免绕过用户的关闭选择。
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.enabled = false;
+        console.warn("[usage-report] 统计偏好不可读，已暂停上报");
+      }
     }
   }
 
   getStatus(): UsageReportStatus {
     return {
       enabled: this.isActive(),
+      tokenReportIntervalMinutes: this.interval,
       lockedByEnv: this.options.disabledByEnv,
       ...(this.lastReportedAt ? { lastReportedAt: this.lastReportedAt } : {}),
     };
   }
 
-  async setEnabled(enabled: boolean): Promise<UsageReportStatus> {
-    this.enabled = enabled;
+  setEnabled(enabled: boolean) {
+    return this.configure(enabled);
+  }
+
+  async configure(enabled?: boolean, interval?: TokenReportIntervalMinutes): Promise<UsageReportStatus> {
+    if (this.options.disabledByEnv) return this.getStatus();
+    if (interval !== undefined && !validReportInterval(interval)) throw new RangeError("invalid_report_interval");
+    const toggled = enabled !== undefined && enabled !== this.enabled;
+    const changed = interval !== undefined && interval !== this.interval;
+    if (enabled !== undefined) this.enabled = enabled;
+    if (interval !== undefined) this.interval = interval;
+    // 先停表，再等待落盘；只改 Token 频率时不提前触发每日基础统计。
+    if (toggled && this.started) this.reschedule(this.initialDelayMs());
+    if (toggled || changed) this.listener?.(this.getStatus());
     await this.persist();
-    if (this.started) {
-      this.reschedule(this.initialDelayMs());
-    }
     return this.getStatus();
   }
 
@@ -108,6 +137,7 @@ export class UsageReportScheduler {
       const identity = await this.options.loadIdentity();
       const device = this.options.describeDevice();
       const apps = await this.options.listApps();
+      if (!this.isActive()) return false;
       const statusCode = await this.options.send(this.options.reportUrl, {
         version: 1,
         installationId: identity.installationId,
@@ -161,7 +191,14 @@ export class UsageReportScheduler {
     }, delayMs);
   }
 
-  private async persist(): Promise<void> {
+  private persist(): Promise<void> {
+    // 上报成功回写与设置更新串行，避免旧文件后落盘重新开启遥测。
+    const write = this.pendingWrite.then(() => this.writePreference());
+    this.pendingWrite = write.catch(() => console.warn("[usage-report] 保存偏好失败"));
+    return write;
+  }
+
+  private async writePreference(): Promise<void> {
     const filePath = this.options.preferenceFilePath;
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     const temporaryPath = `${filePath}.${process.pid}-${randomUUID()}.tmp`;
@@ -171,6 +208,7 @@ export class UsageReportScheduler {
         `${JSON.stringify({
           version: 1,
           enabled: this.enabled,
+          tokenReportIntervalMinutes: this.interval,
           ...(this.lastReportedAt ? { lastReportedAt: this.lastReportedAt } : {}),
         }, null, 2)}\n`,
         { encoding: "utf8", mode: 0o600 },

@@ -1,109 +1,96 @@
 import 'package:flutter/material.dart';
-
 import '../../l10n/app_text.dart';
-import '../../theme/app_theme_tokens.dart';
-import '../../theme/app_settings_style.dart';
+import '../../models/session_attachment.dart';
+import '../app_anchored_menu.dart';
+import '../app_anchored_menu_items.dart';
+import '../app_toast.dart';
 
-enum SessionAddAction { workspaceReference, localAttachment }
+export '../../models/session_attachment.dart' show SessionAddAction;
+
+Future<SessionAddAction?> showAttachmentMenu(
+  BuildContext anchor, {
+  required int remaining,
+  bool showWorkspaceReference = false,
+  bool canAttach = true,
+}) {
+  if (remaining <= 0) {
+    AppToast.show(anchor, anchor.tr('单条消息最多附带 5 个附件'));
+    return Future.value();
+  }
+  if (!canAttach) return Future.value();
+  return showAppAnchoredMenu<SessionAddAction>(
+    context: anchor,
+    menuKey: const ValueKey('attachment-menu'),
+    semanticLabel: anchor.tr('添加附件'),
+    minWidth: 204,
+    maxWidth: 228,
+    preferAbove: true,
+    preserveKeyboardFocus: true,
+    horizontalAlignment: AppAnchoredMenuHorizontalAlignment.start,
+    builder: (_) => SessionAddSheet(
+      canAttach: canAttach,
+      remaining: remaining,
+      showWorkspaceReference: showWorkspaceReference,
+    ),
+  );
+}
 
 class SessionAddSheet extends StatelessWidget {
   const SessionAddSheet({
     super.key,
     required this.canAttach,
     this.showWorkspaceReference = true,
-    this.imageOnly = false,
+    this.remaining = 5,
   });
-
-  final bool canAttach;
-  final bool showWorkspaceReference;
-  final bool imageOnly;
-
+  final bool canAttach, showWorkspaceReference;
+  final int remaining;
   @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showWorkspaceReference) ...[
-              _SessionAddTile(
-                icon: Icons.alternate_email_rounded,
-                title: context.tr('文件引用'),
-                subtitle: context.tr('浏览或搜索工作区文件'),
-                action: SessionAddAction.workspaceReference,
-                enabled: canAttach,
-              ),
-              const SizedBox(height: 12),
-            ],
-            _SessionAddTile(
-              icon: imageOnly
-                  ? Icons.add_photo_alternate_outlined
-                  : Icons.attach_file_rounded,
-              title: context.tr(imageOnly ? '图片上传' : '附件上传'),
-              subtitle: context.tr(imageOnly ? '选择手机图片' : '选择手机文件'),
-              action: SessionAddAction.localAttachment,
-              enabled: canAttach,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppAttachmentPickerSheet(
+    remaining: remaining,
+    canAttach: canAttach,
+    workspace: showWorkspaceReference,
+  );
 }
 
-class _SessionAddTile extends StatelessWidget {
-  const _SessionAddTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.action,
-    required this.enabled,
+class AppAttachmentPickerSheet extends StatelessWidget {
+  const AppAttachmentPickerSheet({
+    super.key,
+    required this.remaining,
+    this.canAttach = true,
+    this.workspace = false,
   });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final SessionAddAction action;
-  final bool enabled;
-
+  final int remaining;
+  final bool canAttach, workspace;
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appThemeTokens;
-    final colorScheme = Theme.of(context).colorScheme;
-    final foreground = enabled
-        ? tokens.textPrimary
-        : colorScheme.onSurfaceVariant.withValues(alpha: 0.42);
-
-    return ListTile(
-      enabled: enabled,
-      shape: const RoundedRectangleBorder(
-        borderRadius: AppSettingsStyle.controlRadius,
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      tileColor: tokens.surfaceSoft,
-      leading: Icon(
-        icon,
-        color: enabled
-            ? tokens.primary
-            : colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
-      ),
-      title: Text(
-        title,
-        style: TextStyle(color: foreground, fontWeight: FontWeight.w700),
-      ),
-      subtitle: Text(
-        subtitle,
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: enabled
-              ? tokens.textSecondary
-              : colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
-        ),
-      ),
-      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-      onTap: enabled ? () => Navigator.of(context).pop(action) : null,
+    final choices = [
+      (SessionAddAction.album, Icons.photo_library_outlined, context.tr('相册')),
+      (SessionAddAction.camera, Icons.camera_alt_outlined, context.tr('拍照')),
+      (SessionAddAction.files, Icons.folder_open_rounded, context.tr('文件')),
+    ];
+    return AppAnchoredMenuList(
+      children: [
+        if (remaining < 5)
+          AppAnchoredMenuHeader(
+            context.tr('还可添加 N 个').replaceFirst('N', '$remaining'),
+          ),
+        for (final choice in choices)
+          AppAnchoredMenuItem(
+            value: choice.$1,
+            icon: Icon(choice.$2),
+            title: choice.$3,
+            enabled: canAttach,
+          ),
+        if (workspace) ...[
+          const AppAnchoredMenuDivider(),
+          AppAnchoredMenuItem(
+            value: SessionAddAction.workspaceReference,
+            icon: const Icon(Icons.alternate_email_rounded),
+            title: context.tr('文件引用'),
+            enabled: canAttach,
+          ),
+        ],
+      ],
     );
   }
 }

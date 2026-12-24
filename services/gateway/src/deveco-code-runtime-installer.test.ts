@@ -37,9 +37,17 @@ test("DevecoCodeRuntimeInstaller 并发探测去重、遵守缓存 TTL 且过滤
 
   const scriptPath = path.join(dir, "deveco");
   const envDumpPath = path.join(dir, "env.txt");
+  // 假 CLI 用 /bin/sh 实现：部分平台（如 OpenHarmony）不允许 node 作为 shebang 解释器直接执行；
+  // 探测子进程环境不含 PATH，只能使用 echo 内建命令落盘。
   fs.writeFileSync(
     scriptPath,
-    `#!${process.execPath}\nconst fs = require("node:fs");\nfs.writeFileSync(${JSON.stringify(envDumpPath)}, JSON.stringify({ secret: process.env.GATEWAY_TOKEN ?? null, runtime: process.env.DEVECO_RUNTIME ?? null }));\nconsole.log("deveco 2.4.0");\n`,
+    [
+      "#!/bin/sh",
+      `echo "secret=\${GATEWAY_TOKEN:-}" > ${JSON.stringify(envDumpPath)}`,
+      `echo "runtime=\${DEVECO_RUNTIME:-}" >> ${JSON.stringify(envDumpPath)}`,
+      `echo "deveco 2.4.0"`,
+      "",
+    ].join("\n"),
     { mode: 0o755 },
   );
 
@@ -57,8 +65,13 @@ test("DevecoCodeRuntimeInstaller 并发探测去重、遵守缓存 TTL 且过滤
   assert.equal(status.installed, true);
   assert.equal(status.source, "system");
   assert.equal(status.version, "2.4.0");
-  const dumped = JSON.parse(fs.readFileSync(envDumpPath, "utf8")) as { secret: string | null; runtime: string | null };
-  assert.equal(dumped.secret, null, "版本探测子进程不应接收到 Gateway 敏感密钥");
+  const dumped = Object.fromEntries(
+    fs.readFileSync(envDumpPath, "utf8").trim().split("\n").map((line) => {
+      const separator = line.indexOf("=");
+      return [line.slice(0, separator), line.slice(separator + 1)];
+    }),
+  ) as Record<string, string>;
+  assert.equal(dumped.secret, "", "版本探测子进程不应接收到 Gateway 敏感密钥");
   assert.equal(dumped.runtime, "deveco-studio");
 
   // 并发去重与缓存 TTL 验证。

@@ -103,6 +103,34 @@ void main() {
           await tester.tap(find.text('打开'));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
+          if (option.$1 == 'provider') {
+            expect(
+              find.byKey(const ValueKey('app-modal-sheet-surface')),
+              findsNothing,
+            );
+            expect(
+              find.byKey(const ValueKey('agent-provider-type-sheet')),
+              findsOneWidget,
+            );
+            expect(
+              find.text(AppText.current('选择 Provider 类型')),
+              findsOneWidget,
+            );
+            return;
+          }
+          if (option.$1 == 'memory') {
+            expect(
+              find.byKey(const ValueKey('app-modal-sheet-surface')),
+              findsNothing,
+            );
+            expect(
+              find.byKey(const ValueKey('session-memory-menu')),
+              findsOneWidget,
+            );
+            expect(find.text(AppText.current('本会话使用记忆')), findsOneWidget);
+            expect(find.text(AppText.current('空间总开关关闭时不生效')), findsOneWidget);
+            return;
+          }
           final surface = tester.getRect(
             find.byKey(const ValueKey('app-modal-sheet-surface')),
           );
@@ -111,11 +139,7 @@ void main() {
           );
           expect(surface.top, greaterThanOrEqualTo(24));
           expect(handle.top - surface.top, 10);
-          final title = option.$1 == 'provider'
-              ? '选择 Provider 类型'
-              : option.$1 == 'memory'
-              ? '本会话记忆'
-              : '待回答';
+          final title = option.$1 == 'provider' ? '选择 Provider 类型' : '待回答';
           final titleFinder = find.text(AppText.current(title));
           if (titleFinder.evaluate().isNotEmpty) {
             expect(

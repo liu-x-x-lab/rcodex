@@ -45,6 +45,7 @@ test("TurnSpeedTracker 多步工具调用采用排除法：精准扣除工具与
     tokensPerSecond: 40,
     outputTokens: 1000,
     generationMs: 25000,
+    toolCallCount: 3,
     totalMs: 32000,
     nonLlmMs: 7000,
     ttftMs: 9000,
@@ -72,6 +73,7 @@ test("TurnSpeedTracker 单步纯聊天扣除 TTFT，而单步隐藏思考保留�
     tokensPerSecond: 80,
     outputTokens: 320,
     generationMs: 4000,
+    toolCallCount: 0,
     totalMs: 4900,
     ttftMs: 800,
   });
@@ -144,4 +146,23 @@ test("TurnSpeedTracker 兼容 Claude Code（turnUsage 优先）与 Codex 累计�
   }, 5250);
   assert.equal(readSpeed(cx2)?.outputTokens, 150);
   assert.equal(readSpeed(cx2)?.tokensPerSecond, 75);
+});
+
+test("Codex 思考摘要计入首字，完成后尾包复用冻结时间且不污染下一轮", () => {
+  const tracker = new TurnSpeedTracker();
+  const emit = (eventType:string, at:number, turnId="t1", tokenUsage?:object) =>
+    tracker.observe({sessionId:"s",stream:"event",eventType,chunk:"",jsonPayload:{turnId,tokenUsage}},at);
+  emit("turn/started",1000);
+  emit("item/reasoning/summaryTextDelta",1200);
+  emit("item/reasoning/summaryTextDelta",2200);
+  emit("turn/completed",2300);
+  const usage = {total:{outputTokens:80,reasoningOutputTokens:80},last:{outputTokens:20}};
+  const speed = readSpeed(emit("thread/tokenUsage/updated",2400,"t1",usage));
+  assert.equal(speed?.ttftMs,200);
+  assert.equal(speed?.totalMs,1300);
+  assert.equal(speed?.tokensPerSecond,80);
+  emit("turn/started",2500,"t2");
+  assert.equal(readSpeed(emit("thread/tokenUsage/updated",2600,"t1",usage)),undefined);
+  emit("item/agentMessage/delta",2800,"t2");
+  assert.equal(readSpeed(emit("thread/tokenUsage/updated",3500,"t2",{total:{outputTokens:90}}))?.ttftMs,300);
 });

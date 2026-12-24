@@ -4,6 +4,7 @@ import test from "node:test";
 import { createConsoleState } from "./console-assets/console-state.js";
 import { createSessionTabsState, openSessionTab } from "./console-assets/console-session-tabs.js";
 import { createConsoleI18n } from "./console-assets/console-i18n.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 const asset = (name: string) => fs.readFileSync(new URL("./console-assets/" + name, import.meta.url), "utf8");
 
@@ -24,7 +25,7 @@ test("Console Git侧栏选择按会话保存且退出清理缓存", () => {
   const tabs = createSessionTabsState();
   const tab = openSessionTab(tabs, { id: "session-one" }).tab;
   assert.equal(tab.sidePanel, "details");
-  const main = asset("console.js");
+  const main = readConsoleCoreJs();
   assert.match(main, /\["sessionSidePanel", "sidePanel"\]/);
   assert.match(main, /workspaceGitController\.clear\(\)/);
   assert.match(main, /workspaceGitController\.deactivate\(\)/);
@@ -41,7 +42,7 @@ test("Git渲染不使用innerHTML，消息路径不重新分组Git文件", () =>
   assert.match(view, /lastHistory/);
   assert.match(view, /scrollTop/);
   assert.match(view, /aria-selected/);
-  const main = asset("console.js");
+  const main = readConsoleCoreJs();
   assert.match(main, /function syncWorkspaceGitPanel/);
 });
 

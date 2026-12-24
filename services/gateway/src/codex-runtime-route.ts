@@ -1,7 +1,9 @@
 import type http from "node:http";
 import { resolveCodexCommand, type ResolvedCodexCommand } from "./codex-command.js";
 import {
+  CODEX_PLATFORM_UNSUPPORTED_MESSAGE,
   CODEX_RECOMMENDED_VERSION,
+  sanitizeCodexInstallerOutput,
   type CodexRuntimeInstaller,
 } from "./codex-runtime-installer.js";
 
@@ -80,13 +82,20 @@ export async function handleCodexRuntimeRoute(
       });
     } catch (error) {
       const code = error instanceof Error ? error.message : "codex_install_failed";
-      const status = code === "codex_install_invalid_version" ? 400 : 500;
+      const platformUnsupported = code === "codex_install_platform_unsupported";
+      const status = code === "codex_install_invalid_version" || platformUnsupported ? 400 : 500;
+      const rawDetail = error && typeof error === "object" && "detail" in error && typeof (error as { detail?: unknown }).detail === "string"
+        ? sanitizeCodexInstallerOutput((error as { detail: string }).detail)
+        : "";
       deps.writeJson(res, status, {
         error: code,
-        message:
-          code === "codex_install_invalid_version"
+        message: platformUnsupported
+          ? CODEX_PLATFORM_UNSUPPORTED_MESSAGE
+          : code === "codex_install_invalid_version"
             ? "Codex 版本号格式无效。"
-            : "安装 Codex 运行时失败，请检查网络连接或 npm 镜像配置后重试。",
+            : rawDetail
+              ? `安装 Codex 运行时失败：${rawDetail}`
+              : "安装 Codex 运行时失败，请检查网络连接或 npm 镜像配置后重试。",
       });
     }
     return true;

@@ -7,6 +7,7 @@ import {
   appendWorkspaceFileReferencePrompt,
   listWorkspaceDirectory,
   readWorkspaceFile,
+  resolveWorkspaceDownloadFile,
   searchWorkspaceFiles,
   validateWorkspaceFileReferences,
 } from "./workspace-file.js";
@@ -275,4 +276,83 @@ test("appendWorkspaceFileReferencePrompt 拼接带文件边界的引用内容", 
   assert.match(prompt, /--- 文件：apps\/mobile\/lib\/app\.dart ---/);
   assert.match(prompt, /void main\(\)/);
   assert.match(prompt, /--- 结束：apps\/mobile\/lib\/app\.dart ---/);
+});
+
+test("resolveWorkspaceDownloadFile 校验合法文件并拒绝符号链接与路径穿越", async () => {
+  const workspace = await createWorkspace();
+  const outsideDir = path.join(path.dirname(workspace), `outside-dir-${Date.now()}`);
+  await fs.mkdir(outsideDir, { recursive: true });
+  const outsideFile = path.join(outsideDir, "outside.txt");
+  await fs.writeFile(outsideFile, "secret", "utf8");
+  await fs.symlink(outsideFile, path.join(workspace, "sym.txt"));
+  await fs.symlink(outsideDir, path.join(workspace, "sym-dir"));
+
+  const valid = await resolveWorkspaceDownloadFile({
+    workspacePath: workspace,
+    relativePath: "apps/mobile/lib/app.dart",
+    allowedFilesystemRoots: [workspace],
+  });
+  assert.equal(valid.displayName, "app.dart");
+  assert.ok(valid.size > 0);
+  assert.ok(valid.etag);
+
+  await assert.rejects(
+    () =>
+      resolveWorkspaceDownloadFile({
+        workspacePath: workspace,
+        relativePath: "../outside.txt",
+        allowedFilesystemRoots: [workspace],
+      }),
+    /invalid_document_path/,
+  );
+
+  await assert.rejects(
+    () =>
+      resolveWorkspaceDownloadFile({
+        workspacePath: workspace,
+        relativePath: "sym.txt",
+        allowedFilesystemRoots: [workspace],
+      }),
+    /document_path_escape|document_not_found/,
+  );
+
+  await assert.rejects(
+    () =>
+      resolveWorkspaceDownloadFile({
+        workspacePath: workspace,
+        relativePath: "sym-dir/outside.txt",
+        allowedFilesystemRoots: [workspace],
+      }),
+    /document_path_escape/,
+  );
+
+  await assert.rejects(
+    () =>
+      readWorkspaceFile({
+        workspacePath: workspace,
+        relativePath: "sym-dir/outside.txt",
+        allowedFilesystemRoots: [workspace],
+      }),
+    /document_path_escape/,
+  );
+});
+
+test("文件引用允许 10 份、单文件 2 MiB、总计 6 MiB，超限拒绝", async t => {
+  const workspacePath = await createWorkspace();
+  t.after(() => fs.rm(workspacePath, { recursive: true, force: true }));
+  const references = Array.from({ length: 10 }, (_, i) => ({ path: i + ".txt" }));
+  const validate = () => validateWorkspaceFileReferences({
+    workspacePath, references, allowedFilesystemRoots: [workspacePath],
+  });
+  const limit = 2 * 1024 * 1024;
+  for (const { path: name } of references) await fs.writeFile(path.join(workspacePath, name), "");
+  for (const { path: name } of references.slice(0, 3)) await fs.truncate(path.join(workspacePath, name), limit);
+  assert.equal((await validate()).length, 10);
+  references.push({ path: "extra.txt" });
+  await assert.rejects(validate(), /too_many_workspace_file_refs/);
+  references.pop();
+  await fs.truncate(path.join(workspacePath, "3.txt"), 1);
+  await assert.rejects(validate(), /workspace_file_refs_too_large/);
+  await fs.truncate(path.join(workspacePath, "0.txt"), limit + 1);
+  await assert.rejects(validate(), /workspace_file_ref_too_large/);
 });

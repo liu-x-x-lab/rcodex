@@ -1,3 +1,4 @@
+import { normalizeGatewayOrigin, relayGatewayId } from "./gateway-url.js";
 import { createHash, randomUUID } from "node:crypto";
 import { normalizeConsoleVersion } from "./console-version.js";
 
@@ -41,6 +42,22 @@ function legacyGatewayId(origin) {
   return `legacy-${createHash("sha256").update(origin).digest("hex").slice(0, 16)}`;
 }
 
+// 不给旧配置补写空字段，未配置局域网时沿用原入口。
+export function connectionFields(input) {
+  if (!String(input.lanOrigin ?? "").trim()) return {};
+  const lanOrigin = normalizeGatewayOrigin(input.lanOrigin);
+  if (relayGatewayId(lanOrigin)) throw new GatewayProfileError("invalid_lan", "请填写局域网直连地址。");
+  const connectionMode = ["primary_only", "lan_only"].includes(input.connectionMode)
+    ? input.connectionMode : "auto";
+  return { lanOrigin, connectionMode };
+}
+
+export function proxyId(profile) {
+  return relayGatewayId(profile.origin) || (profile.lanOrigin
+    ? "gw-" + createHash("sha256").update(profile.origin).digest("hex").slice(0, 16)
+    : "");
+}
+
 export function createGatewayProfile(input = {}) {
   const origin = normalizedOrigin(input.origin);
   const name = normalizedName(input.name) || gatewayNameFromOrigin(origin);
@@ -49,6 +66,7 @@ export function createGatewayProfile(input = {}) {
     id: String(input.id || "").trim().slice(0, 80) || randomUUID(),
     name,
     origin,
+    ...connectionFields(input),
     lastUsedAt: normalizedTimestamp(input.lastUsedAt),
     ...(consoleVersion ? { consoleVersion } : {}),
   };
@@ -59,11 +77,19 @@ export function normalizeGatewayProfile(raw) {
   const name = normalizedName(raw?.name);
   const origin = normalizedOrigin(raw?.origin);
   if (!id || !name || !origin) return null;
+  let connection;
+  try {
+    connection = connectionFields(raw);
+  } catch {
+    // 损坏的可选地址只影响本空间的备用通道。
+    connection = {};
+  }
   const consoleVersion = normalizeConsoleVersion(raw?.consoleVersion);
   return {
     id,
     name,
     origin,
+    ...connection,
     lastUsedAt: normalizedTimestamp(raw?.lastUsedAt),
     ...(consoleVersion ? { consoleVersion } : {}),
   };

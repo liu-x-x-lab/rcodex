@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/widgets/app_floating_app_bar.dart';
 import 'package:remote_vibecoding_mobile/widgets/settings_ui.dart';
 import 'package:remote_vibecoding_mobile/widgets/settings_scaffold.dart';
+import 'package:remote_vibecoding_mobile/widgets/settings_surface.dart';
+import 'package:remote_vibecoding_mobile/theme/app_settings_style.dart';
 import 'package:remote_vibecoding_mobile/theme/app_theme_factory.dart';
 
 void main() {
   for (final theme in [
     AppThemeFactory.professionalLight(),
-    AppThemeFactory.paseoLight(),
+    AppThemeFactory.warmPaper(),
     AppThemeFactory.developerDark(),
   ]) {
     testWidgets(
@@ -63,7 +66,7 @@ void main() {
     );
 
     final list = tester.widget<ListView>(find.byType(ListView));
-    expect(list.padding, const EdgeInsets.fromLTRB(16, 12, 16, 24));
+    expect(list.padding, const EdgeInsets.fromLTRB(12, 8, 12, 24));
   });
 
   testWidgets('设置操作行支持说明、尾部图标和点击', (tester) async {
@@ -150,7 +153,167 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('重新加载'));
+    await tester.tap(find.text('重试'));
     expect(retried, isTrue);
+  });
+
+  testWidgets('设置二级页共享组件满足紧凑 Token 与防误触热区规范', (tester) async {
+    expect(AppSettingsStyle.panelRadius, BorderRadius.circular(20));
+    expect(AppSettingsStyle.controlRadius, BorderRadius.circular(12));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemeFactory.warmPaper(),
+        home: SettingsScaffold(
+          body: SettingsPageBody(
+            children: [
+              const SettingsSectionLabel('基础设置'),
+              SettingsPanel(
+                children: [
+                  const SettingsInfoRow(
+                    icon: Icons.info_outline_rounded,
+                    title: '版本',
+                    value: '1.5.52',
+                  ),
+                  const SettingsItemGap(),
+                  SettingsActionRow(
+                    icon: Icons.tune_rounded,
+                    title: '常规项',
+                    subtitle: '常规说明',
+                    onTap: () {},
+                  ),
+                ],
+              ),
+              const SettingsSectionGap(),
+              SettingsPanel(
+                children: [
+                  const SettingsFormBlock(label: '输入框一', child: TextField()),
+                  const SettingsItemGap(),
+                  const SettingsFormBlock(label: '输入框二', child: TextField()),
+                ],
+              ),
+              const SettingsItemGap(),
+              const SettingsNotice(message: '紧凑提示'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final surface = tester.widget<SettingsSurface>(
+      find.byType(SettingsSurface).first,
+    );
+    expect(surface.padding, EdgeInsets.zero);
+    expect(surface.borderRadius, BorderRadius.circular(16));
+
+    final dividers = tester.widgetList<Divider>(find.byType(Divider)).toList();
+    expect(dividers, hasLength(2));
+    expect(dividers[0].thickness, 0.5);
+    expect(dividers[0].indent, 48);
+    expect(dividers[1].thickness, 0.5);
+    expect(dividers[1].indent, 16);
+
+    final sectionGap = tester.widget<SizedBox>(
+      find.descendant(
+        of: find.byType(SettingsSectionGap),
+        matching: find.byType(SizedBox),
+      ),
+    );
+    expect(sectionGap.height, 14);
+
+    final outsideItemGap = tester.widget<SizedBox>(
+      find.descendant(
+        of: find.byType(SettingsItemGap).last,
+        matching: find.byType(SizedBox),
+      ),
+    );
+    expect(outsideItemGap.height, 10);
+
+    final noticeContainer = tester.widget<Container>(
+      find
+          .descendant(
+            of: find.byType(SettingsNotice),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect(
+      noticeContainer.padding,
+      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+    );
+
+    expect(
+      tester.getSize(find.byType(SettingsActionRow)).height,
+      greaterThanOrEqualTo(46),
+    );
+  });
+
+  testWidgets('高倍字号自动放宽副文案截断并支持风险类多行', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemeFactory.developerDark(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(1.6)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: SettingsPanel(
+            children: [
+              SettingsActionRow(
+                icon: Icons.warning_amber_rounded,
+                title: '高风险清理',
+                subtitle: '长风险提示文本',
+                subtitleMaxLines: 4,
+                onTap: () {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final subtitleText = tester.widget<Text>(find.text('长风险提示文本'));
+    expect(subtitleText.maxLines, 5);
+  });
+
+  testWidgets('向上 ensureVisible 聚焦首项时自动避开悬浮导航栏', (tester) async {
+    var tapped = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemeFactory.warmPaper(),
+        home: SettingsScaffold(
+          scrollBodyBehindAppBar: true,
+          appBar: const AppFloatingAppBar(title: Text('二级设置')),
+          body: SettingsPageBody(
+            children: List.generate(
+              24,
+              (index) => SettingsActionRow(
+                icon: Icons.tune_rounded,
+                title: '条目 $index',
+                onTap: () => tapped++,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final barRect = tester.getRect(find.byType(AppBar));
+    await tester.drag(find.byType(Scrollable), const Offset(0, -100));
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('条目 0', skipOffstage: false));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('条目 0')).dy,
+      greaterThanOrEqualTo(barRect.bottom),
+    );
+    await tester.tap(find.text('条目 0'));
+    expect(tapped, 1);
   });
 }

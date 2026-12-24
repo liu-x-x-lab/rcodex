@@ -80,6 +80,48 @@ void main() {
     expect(model.workspaceRankings.single.count, 2);
   });
 
+  test('TokenUsageDashboardModel 解析 30d、dailyActivity、hourlyRhythm 与 providerBreakdown', () {
+    final model = TokenUsageDashboardModel.fromJson({
+      'period': '30d',
+      'totalTokens': 300000,
+      'isPeriodFallback': false,
+      'dailyActivity': {
+        'windowDays': 84,
+        'currentStreak': 12,
+        'longestStreak': 19,
+        'activeDays': 58,
+        'peakDay': {'date': '2026-12-14', 'tokens': 48000},
+        'days': [
+          {'date': '2026-12-14', 'tokens': 48000, 'sessionCount': 6},
+        ],
+      },
+      'hourlyRhythm': {
+        'buckets': [
+          {'hour': 22, 'tokens': 85000, 'sharePercent': 28.3},
+        ],
+        'peakHour': {'hour': 22, 'tokens': 85000, 'sharePercent': 28.3},
+      },
+      'providerBreakdown': [
+        {
+          'id': 'claude',
+          'label': 'Claude',
+          'sessionCount': 14,
+          'tokens': 180000,
+          'sharePercent': 60.0,
+          'estimatedCostUsd': 4.8,
+        },
+      ],
+    });
+    expect(model.period, TokenUsagePeriod.thirtyDays);
+    expect(model.dailyActivity?.windowDays, 84);
+    expect(model.dailyActivity?.currentStreak, 12);
+    expect(model.dailyActivity?.peakDay?.tokens, 48000);
+    expect(model.dailyActivity?.days.single.sessionCount, 6);
+    expect(model.hourlyRhythm?.peakHour?.hour, 22);
+    expect(model.providerBreakdown.single.label, 'Claude');
+    expect(model.providerBreakdown.single.estimatedCostUsd, 4.8);
+  });
+
   test('TokenUsageDashboardModel 对缺失字段使用安全默认值', () {
     final model = TokenUsageDashboardModel.fromJson(const {});
     expect(model.totalTokens, 0);
@@ -87,5 +129,9 @@ void main() {
     expect(model.topSessions, isEmpty);
     expect(model.metrics.activeSessions, 0);
     expect(model.sessionRankings, isEmpty);
+    expect(model.dailyActivity, isNull);
+    expect(model.hourlyRhythm, isNull);
+    expect(model.providerBreakdown, isEmpty);
+    expect(model.isPeriodFallback, isFalse);
   });
 }

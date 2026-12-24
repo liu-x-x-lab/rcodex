@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  adaptCodexModelInstructions,
+  isGptOrOSeriesModelSlug,
+} from "./codex-model-instructions-adapter.js";
+import {
   buildCodexModelCatalog,
   getCodexModelSupportedReasoningEfforts,
   getCodexModelSupportedServiceTiers,
@@ -111,6 +115,42 @@ test("can force standard Responses for compatible providers", () => {
     standard.models.map((model) => model.use_responses_lite),
     [false, false],
   );
+});
+
+test("第三方兼容模式仅保留标准客户端 function 工具并保护原模板", () => {
+  const withNativeTools = {
+    models: [{
+      ...bundledCatalog.models[0],
+      apply_patch_tool_type: "freeform",
+      supports_search_tool: true,
+      supports_image_detail_original: true,
+    }],
+  };
+  const snapshot = structuredClone(withNativeTools);
+
+  const official = buildCodexModelCatalog(withNativeTools, ["gpt-5.6-sol"]);
+  assert.equal(official.models[0]?.apply_patch_tool_type, "freeform");
+  assert.equal(official.models[0]?.supports_search_tool, true);
+  assert.equal(official.models[0]?.supports_image_detail_original, true);
+
+  const compatible = buildCodexModelCatalog(
+    withNativeTools,
+    ["gpt-5.6-sol", "deepseek-v4-1-flash-1017"],
+    { useResponsesLite: false, functionToolsOnly: true },
+  );
+  assert.deepEqual(
+    compatible.models.map((model) => model.apply_patch_tool_type),
+    [null, null],
+  );
+  assert.deepEqual(
+    compatible.models.map((model) => model.supports_search_tool),
+    [false, false],
+  );
+  assert.deepEqual(
+    compatible.models.map((model) => model.supports_image_detail_original),
+    [false, false],
+  );
+  assert.deepEqual(withNativeTools, snapshot);
 });
 
 test("JSON 六档同步生成目录且不修改执行模板", () => {
@@ -379,4 +419,195 @@ test("rejects catalogs without a compatible GPT template", () => {
     () => buildCodexModelCatalog({ models: [{ slug: "qwen3-coder" }] }, ["gpt-5.6-sol"]),
     /codex_model_catalog_template_missing/,
   );
+});
+
+const realisticCodexInstructions = [
+  "# Personality",
+  "Concise engineering partner.",
+  "",
+  "## Editing constraints",
+  "- You default to ASCII when editing or creating files.",
+  "- Use `apply_patch` for manual code edits. Do not create or edit files with `cat` or other shell write tricks. Formatting commands and bulk mechanical rewrites do not need `apply_patch`.",
+  "- Do not use Python to read or write files when a simple shell command or `apply_patch` is enough.",
+  "",
+  "# Working with the user",
+  "",
+  "You have two channels for staying in conversation with the user:",
+  "- You share updates in `commentary` channel.",
+  "- After you have completed all of your work, you send a message to the `final` channel.",
+  "",
+  "## Formatting rules",
+  "- Keep formatting concise.",
+  "",
+  "## Intermediary updates",
+  "- Intermediary updates go to the `commentary` channel.",
+  "- User updates are short updates while you are working, they are NOT final answers.",
+  "",
+  "## Final answer instructions",
+  "- Report verified results.",
+].join("\n");
+
+function realisticBundledCatalog() {
+  return {
+    models: [
+      {
+        slug: "gpt-5.5",
+        display_name: "GPT-5.5",
+        apply_patch_tool_type: "freeform",
+        supports_search_tool: true,
+        supports_image_detail_original: true,
+        base_instructions: realisticCodexInstructions,
+        model_messages: {
+          instructions_template: realisticCodexInstructions,
+          approvals: { enabled: true },
+        },
+      },
+      {
+        slug: "gpt-5.4",
+        display_name: "GPT-5.4",
+        apply_patch_tool_type: "freeform",
+        base_instructions: realisticCodexInstructions,
+        model_messages: {
+          instructions_template: realisticCodexInstructions,
+        },
+      },
+      {
+        slug: "gpt-5.6-sol",
+        display_name: "GPT-5.6 Sol",
+        apply_patch_tool_type: "freeform",
+        base_instructions: realisticCodexInstructions
+          .replace("## Intermediary updates", "## Intermediate commentary")
+          .replace(
+            "- Use `apply_patch` for manual code edits. Do not create or edit files with `cat` or other shell write tricks. Formatting commands and bulk mechanical rewrites do not need `apply_patch`.\n- Do not use Python to read or write files when a simple shell command or `apply_patch` is enough.",
+            "Use `apply_patch` for local file edits. Do not create or edit files with `cat` or other shell write tricks. Formatting commands and bulk mechanical rewrites do not need `apply_patch`. Do not use Python to read or write files when a simple shell command or `apply_patch` is enough.",
+          ),
+        model_messages: {
+          instructions_template: realisticCodexInstructions.replace("## Intermediary updates", "## Intermediate commentary"),
+        },
+      },
+    ],
+  };
+}
+
+test("官方 Codex 账号 100% 字节级保留 base_instructions 与 model_messages", () => {
+  const input = realisticBundledCatalog();
+  const snapshot = structuredClone(input);
+  const official = buildCodexModelCatalog(input, ["gpt-5.5", "gpt-5.6-sol", "deepseek-chat"]);
+
+  for (const slug of ["gpt-5.5", "gpt-5.6-sol", "deepseek-chat"]) {
+    const model = official.models.find((m) => m.slug === slug)!;
+    const sourceModel = snapshot.models.find((m) => m.slug === (slug === "deepseek-chat" ? "gpt-5.5" : slug))!;
+    assert.equal(model.base_instructions, sourceModel.base_instructions);
+    assert.equal(
+      (model.model_messages as Record<string, unknown>).instructions_template,
+      sourceModel.model_messages.instructions_template,
+    );
+  }
+  assert.deepEqual(input, snapshot);
+});
+
+test("第三方 openai-compatible 下 GPT/o 系列完整保留 commentary 通道，仅在 apply_patch 禁用时解除写文件冲突", () => {
+  const input = realisticBundledCatalog();
+  const catalog = buildCodexModelCatalog(
+    input,
+    ["gpt-5.4", "gpt-5.6-sol", "gpt-6.1-sol", "o3", "chatgpt-4o-latest", "codex-mini-latest"],
+    { useResponsesLite: false, functionToolsOnly: true },
+  );
+
+  for (const slug of ["gpt-5.4", "gpt-5.6-sol", "gpt-6.1-sol", "o3", "chatgpt-4o-latest", "codex-mini-latest"]) {
+    const model = catalog.models.find((m) => m.slug === slug)!;
+    const base = String(model.base_instructions);
+    const tpl = String((model.model_messages as Record<string, unknown>).instructions_template);
+    for (const text of [base, tpl]) {
+      assert.match(text, /You have two channels for staying in conversation with the user:/);
+      assert.match(text, /commentary/);
+      assert.match(text, /## (?:Intermediary updates|Intermediate commentary)/);
+      assert.equal(text.includes("Execution continuity (single-channel endpoint)"), false);
+      assert.equal(text.includes("Do not create or edit files with `cat`"), false);
+      assert.equal(text.includes("Do not use Python to read or write files"), false);
+      assert.match(text, /`apply_patch` is unavailable on this endpoint/);
+    }
+  }
+
+  // 若未禁用 apply_patch_tool_type，GPT/o 系列应完全原样保留
+  const untouched: Record<string, unknown> = {
+    base_instructions: realisticCodexInstructions,
+    model_messages: { instructions_template: realisticCodexInstructions },
+  };
+  adaptCodexModelInstructions(untouched, {
+    model: "gpt-5.4",
+    functionToolsOnly: true,
+    exactBundled: true,
+    profileId: "bundled-exact",
+    applyPatchToolType: "freeform",
+  });
+  assert.equal(untouched.base_instructions, realisticCodexInstructions);
+});
+
+test("第三方 openai-compatible 下非 GPT 模型剥离双通道与 Intermediary updates 并注入防早停单通道约束", () => {
+  const input = realisticBundledCatalog();
+  const snapshot = structuredClone(input);
+  const nonGptSlugs = ["deepseek-v4-pro", "deepseek-chat", "glm-5.2", "claude-sonnet-4-6"];
+  const catalog = buildCodexModelCatalog(
+    input,
+    nonGptSlugs,
+    { useResponsesLite: false, functionToolsOnly: true },
+  );
+
+  for (const slug of nonGptSlugs) {
+    assert.equal(isGptOrOSeriesModelSlug(slug), false);
+    const model = catalog.models.find((m) => m.slug === slug)!;
+    const base = String(model.base_instructions);
+    const tpl = String((model.model_messages as Record<string, unknown>).instructions_template);
+    for (const text of [base, tpl]) {
+      assert.equal(text.includes("commentary"), false);
+      assert.equal(text.includes("You have two channels"), false);
+      assert.equal(text.includes("## Intermediary updates"), false);
+      assert.equal(text.includes("## Intermediate commentary"), false);
+      assert.equal(text.includes("Do not create or edit files with `cat`"), false);
+      assert.equal(text.includes("Do not use Python to read or write files"), false);
+      assert.match(text, /## Execution continuity \(single-channel endpoint\)/);
+      assert.match(text, /without a tool call immediately terminates the current turn/i);
+      assert.match(text, /`apply_patch` is unavailable on this endpoint/);
+      assert.match(text, /## Final answer instructions/);
+    }
+  }
+  assert.deepEqual(input, snapshot);
+});
+
+test("适配器安全处理 model_messages 为 null、无匹配标题极简模板及 o 系列边界", () => {
+  assert.equal(isGptOrOSeriesModelSlug("o3"), true);
+  assert.equal(isGptOrOSeriesModelSlug("o1-mini"), true);
+  assert.equal(isGptOrOSeriesModelSlug("omni-model"), false);
+
+  const minimalCatalog = {
+    models: [
+      {
+        slug: "gpt-5.5",
+        base_instructions: "minimal custom instructions",
+        model_messages: null,
+        apply_patch_tool_type: "freeform",
+      },
+    ],
+  };
+  const catalog = buildCodexModelCatalog(
+    minimalCatalog,
+    ["deepseek-chat"],
+    { useResponsesLite: false, functionToolsOnly: true },
+  );
+  const ds = catalog.models[0]!;
+  assert.equal(ds.model_messages, null);
+  assert.match(String(ds.base_instructions), /^minimal custom instructions/);
+  assert.match(String(ds.base_instructions), /## Execution continuity \(single-channel endpoint\)/);
+
+  // 无指令字段也不抛错
+  const emptyMeta: Record<string, unknown> = {};
+  adaptCodexModelInstructions(emptyMeta, {
+    model: "qwen3-coder",
+    functionToolsOnly: true,
+    exactBundled: false,
+    profileId: "openai-compatible-development",
+    applyPatchToolType: null,
+  });
+  assert.deepEqual(emptyMeta, {});
 });

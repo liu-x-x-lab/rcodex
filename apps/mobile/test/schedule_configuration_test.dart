@@ -240,7 +240,7 @@ void main() {
       ),
     );
     expect(find.text('我的微信'), findsOneWidget);
-    await tester.tap(find.text('修改配置'));
+    await tester.tap(find.text('修改'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('保存配置'));
     await tester.tap(find.text('保存配置'));
@@ -287,8 +287,8 @@ void main() {
         ),
       ),
     );
-    await tester.ensureVisible(find.text('修改配置'));
-    await tester.tap(find.text('修改配置'));
+    await tester.ensureVisible(find.text('修改'));
+    await tester.tap(find.text('修改'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.ensureVisible(find.text('保存配置'));

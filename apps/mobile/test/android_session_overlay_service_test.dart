@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:remote_vibecoding_mobile/services/android_session_overlay_service.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -26,7 +26,7 @@ void main() {
           };
         });
 
-    final service = AndroidSessionOverlayService.instance;
+    final service = ServiceRegistry.androidSessionOverlay;
     final initial = await service.getStatus();
     final enabled = await service.requestEnable();
     final disabled = await service.disable();
@@ -38,7 +38,7 @@ void main() {
   });
 
   test('缺少原生插件时安全降级为不支持', () async {
-    final status = await AndroidSessionOverlayService.instance.getStatus();
+    final status = await ServiceRegistry.androidSessionOverlay.getStatus();
 
     expect(status.supported, isFalse);
     expect(status.enabled, isFalse);

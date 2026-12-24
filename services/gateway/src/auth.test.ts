@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import type http from "node:http";
 import test from "node:test";
 
-import { isAuthorizedRequest, safeCredentialEqual, validateLoginCredentials } from "./auth.js";
+import {
+  getWeakAuthTokenWarning,
+  isAuthorizedRequest,
+  safeCredentialEqual,
+  validateLoginCredentials,
+} from "./auth.js";
 import type { GatewayConfig } from "./config.js";
 
 const config = {
@@ -35,4 +40,12 @@ test("请求鉴权支持 Bearer 头和 query token", () => {
   assert.equal(isAuthorizedRequest(requestWith({}, "/x?token=token-abc"), config), true);
   assert.equal(isAuthorizedRequest(requestWith({ authorization: "Bearer token-abx" }), config), false);
   assert.equal(isAuthorizedRequest(requestWith({}), config), false);
+});
+
+test("getWeakAuthTokenWarning 对短令牌告警且绝不含明文，>=16 位静默", () => {
+  const shortWarning = getWeakAuthTokenWarning("short123");
+  assert.ok(shortWarning);
+  assert.match(shortWarning, /8 位/);
+  assert.doesNotMatch(shortWarning, /short123/);
+  assert.equal(getWeakAuthTokenWarning("1234567890abcdef"), undefined);
 });

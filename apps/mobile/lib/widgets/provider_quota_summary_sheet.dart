@@ -3,10 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../features/providers/state/provider_quota_controller.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
 import '../models/provider_quota_summary.dart';
-import '../services/gateway_api.dart';
 import '../theme/app_layout_tokens.dart';
 import '../theme/app_modal_style.dart';
 import '../theme/app_motion.dart';
@@ -154,7 +154,7 @@ class ProviderQuotaSummarySheet extends StatefulWidget {
 }
 
 class _ProviderQuotaSummarySheetState extends State<ProviderQuotaSummarySheet> {
-  late final ProviderQuotaSummaryController _controller =
+  late ProviderQuotaSummaryController _controller =
       ProviderQuotaSummaryController(
         config: widget.config,
         gatewayApi: widget.gatewayApi,
@@ -163,9 +163,17 @@ class _ProviderQuotaSummarySheetState extends State<ProviderQuotaSummarySheet> {
   @override
   void initState() {
     super.initState();
-    unawaited(_controller.load(refresh: true));
+    unawaited(_controller.load(refresh: false));
   }
 
+  @override
+  void didUpdateWidget(covariant ProviderQuotaSummarySheet oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(widget.config!=oldWidget.config||widget.gatewayApi!=oldWidget.gatewayApi){
+      _controller.dispose();
+      _controller=ProviderQuotaSummaryController(config:widget.config,gatewayApi:widget.gatewayApi)..load();
+    }
+  }
   @override
   void dispose() {
     _controller.dispose();
@@ -237,6 +245,14 @@ class _ProviderQuotaSummarySheetState extends State<ProviderQuotaSummarySheet> {
               thickness: 1,
               color: tokens.border.withValues(alpha: 0.6),
             ),
+            if (_controller.error != null && _controller.summary != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Text(
+                  context.tr('刷新失败，当前显示上次读取的数据。'),
+                  style: textTheme.bodySmall?.copyWith(color: tokens.danger),
+                ),
+              ),
             Flexible(
               child: _buildBody(
                 context,
@@ -316,8 +332,15 @@ class _ProviderQuotaSummarySheetState extends State<ProviderQuotaSummarySheet> {
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
       itemCount: visibleItems.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) =>
-          ProviderQuotaCard(item: visibleItems[index], compact: true),
+      itemBuilder: (context, index) => ProviderQuotaCard(
+        key: ValueKey(visibleItems[index].itemKey),
+        controller:_controller,
+                item: visibleItems[index],
+        compact: true,
+        config: widget.config,
+        gatewayApi: widget.gatewayApi,
+        onCooldownCleared: () => unawaited(_controller.load(refresh: false)),
+      ),
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../di/app_scope.dart';
 import 'package:flutter/material.dart';
 
 /// 只在当前路由和前台刷新；完成后再计时，慢请求不会堆叠。
@@ -24,13 +25,14 @@ class _ScheduleAutoRefreshState extends State<ScheduleAutoRefresh>
   bool _busy = false;
   bool _current = false;
   bool _foreground = true;
+  late final _binding = AppScope.read(context).binding;
   @override
   void initState() {
     super.initState();
     _foreground =
-        WidgetsBinding.instance.lifecycleState == null ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-    WidgetsBinding.instance.addObserver(this);
+        _binding.lifecycleState == null ||
+        _binding.lifecycleState == AppLifecycleState.resumed;
+    _binding.addObserver(this);
   }
 
   @override
@@ -71,7 +73,7 @@ class _ScheduleAutoRefreshState extends State<ScheduleAutoRefresh>
   @override
   void dispose() {
     _timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
+    _binding.removeObserver(this);
     super.dispose();
   }
 

@@ -92,7 +92,7 @@ class _Harness {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: theme ?? AppThemeFactory.paseoLight(),
+        theme: theme ?? AppThemeFactory.warmPaper(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
             context,
@@ -404,7 +404,7 @@ void main() {
 
   for (final (name, theme) in [
     ('专业浅色', AppThemeFactory.professionalLight()),
-    ('Paseo 浅色', AppThemeFactory.paseoLight()),
+    ('暖纸浅色', AppThemeFactory.warmPaper()),
     ('开发者深色', AppThemeFactory.developerDark()),
   ]) {
     testWidgets('$name 下英文小屏大字体和键盘仍可选择', (tester) async {

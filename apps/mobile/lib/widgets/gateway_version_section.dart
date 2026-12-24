@@ -1,27 +1,22 @@
 import 'package:flutter/material.dart';
-
+import '../features/settings/state/space_version_probe.dart';
 import '../l10n/app_text.dart';
-import '../models/diagnostics_info.dart';
-import '../models/gateway_namespace.dart';
-import '../models/gateway_update_status.dart';
-import '../services/gateway_api.dart';
-import '../services/gateway_api_exception.dart';
+import '../routing/app_router.dart';
+import '../screens/document_viewer_screen.dart';
+import '../screens/gateway_update_screen.dart';
+import '../theme/app_theme_tokens.dart';
+import 'app_toast.dart';
 import 'settings_ui.dart';
 
-/// 版本页只读取当前空间的快照；安装进度轮询由独立更新页负责。
 class GatewayVersionSection extends StatefulWidget {
   const GatewayVersionSection({
     super.key,
-    required this.namespace,
-    required this.api,
-    required this.onOpenUpdate,
+    required this.probe,
+    this.compact = false,
     this.enabled = true,
   });
-
-  final GatewayNamespace namespace;
-  final GatewayApi api;
-  final VoidCallback onOpenUpdate;
-  final bool enabled;
+  final SpaceVersionProbe probe;
+  final bool compact, enabled;
 
   @override
   State<GatewayVersionSection> createState() => GatewayVersionSectionState();
@@ -29,144 +24,178 @@ class GatewayVersionSection extends StatefulWidget {
 
 class GatewayVersionSectionState extends State<GatewayVersionSection>
     with AutomaticKeepAliveClientMixin {
-  GatewayUpdateStatus? _status;
-  GatewayUpdateInfoModel? _update;
-  String? _error;
-  bool _checking = false;
-
-  // 长页面滚动离开可视区时保留检查结果，避免反复创建状态和发请求。
+  bool _opening = false;
   @override
   bool get wantKeepAlive => true;
 
-  @override
-  void initState() {
-    super.initState();
-    refresh();
-  }
+  Future<void> refresh() => widget.probe.refresh();
 
-  Future<void> refresh() async {
-    if (_checking) return;
-    setState(() {
-      _checking = true;
-      _error = null;
-      _update = null;
-    });
+  Future<void> _open({bool guide = false}) async {
+    final p = widget.probe;
+    if (_opening || !widget.enabled || p.closed) return;
+    setState(() => _opening = true);
     try {
-      final status = await widget.api.fetchGatewayUpdateStatus(
-        widget.namespace.config,
-      );
-      if (!mounted) return;
-      setState(() => _status = status);
-      // 已有安装任务优先展示继续入口，不依赖版本源恢复后才能重启。
-      if (!_hasPendingUpdate) {
-        final update = await widget.api.fetchGatewayUpdateInfo(
-          widget.namespace.config,
+      if (guide) {
+        final doc = await p.api.fetchRenderedDocument(
+          p.space.config,
+          url: 'https://dl.rcodex.org/rcodex/deploy.html',
         );
-        if (!mounted) return;
-        if (update.latestVersion.trim().isEmpty ||
-            update.errorMessage.isNotEmpty) {
-          throw const FormatException('Gateway version unavailable');
-        }
-        setState(() => _update = update);
+        if (!mounted || p.closed) return;
+        await AppRouter.pushPage<void>(
+          context,
+          (_) => DocumentViewerScreen(document: doc),
+        );
+      } else {
+        await AppRouter.pushPage<void>(
+          context,
+          (_) => GatewayUpdateScreen(namespace: p.space, api: p.api),
+        );
+        await p.refresh(supersede: true);
       }
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error is GatewayApiException
-            ? error.message
-            : context.tr('无法获取可用更新，请稍后重新检查。');
-      });
+    } catch (_) {
+      if (mounted) AppToast.showError(context, context.tr('加载失败，请重试'));
     } finally {
-      if (mounted) setState(() => _checking = false);
+      if (mounted) setState(() => _opening = false);
     }
   }
 
-  bool get _hasPendingUpdate =>
-      _status?.installing == true ||
-      _status?.canRestart == true ||
-      _status?.phase == 'restarting' ||
-      (_status?.phase == 'failed' && _status!.targetVersion.isNotEmpty);
+  String _label(SpaceVersionProbe p) {
+    if (p.failed) return '暂未获取到服务端版本';
+    if (p.status == null) return '正在检查服务端版本…';
+    if (p.status!.canRestart) return '安装完成，等待重启';
+    if (p.status!.phase == 'failed' && p.inProgress) return '更新未完成';
+    if (p.inProgress) return '正在更新服务端';
+    if (p.hasUpdate) return p.status!.supported ? '发现新版本' : '请在部署设备上更新';
+    return '已是最新版本';
+  }
 
-  String get _statusLabel {
-    if (_checking) return '正在检查更新';
-    if (_error != null) return '请重新检查更新状态';
-    if (_status?.canRestart == true) return '安装完成，等待重启';
-    if (_status?.phase == 'restarting') return '正在重连 Gateway';
-    if (_status?.installing == true) {
-      return _status?.effectiveStage == 'verifying' ? '正在校验安装' : '正在下载并安装';
+  Widget _strip(SpaceVersionProbe p) {
+    final tokens = context.appThemeTokens;
+    final status = p.status;
+    if (status == null && !p.failed && !p.checking) {
+      return const SizedBox.shrink();
     }
-    if (_hasPendingUpdate) return '更新未完成';
-    return _update?.hasUpdate == true ? '发现新版本' : '已是最新版本';
+    final warning = p.inProgress || (p.hasUpdate && status?.supported == false);
+    var label = context.tr(_label(p));
+    if (status != null && !p.inProgress) {
+      final current = 'v${status.currentVersion}';
+      label = p.hasUpdate
+          ? '$current → v${p.target}${warning ? ' · $label' : ''}'
+          : '${context.tr("服务端")} $current · $label';
+    }
+    return Column(
+      children: [
+        Divider(
+          height: 1,
+          thickness: 0.5,
+          indent: 14,
+          endIndent: 14,
+          color: tokens.border,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 10, 10),
+          child: Row(
+            children: [
+              if (p.checking) ...[
+                const SizedBox.square(
+                  dimension: 12,
+                  child: CircularProgressIndicator(strokeWidth: 1.6),
+                ),
+                const SizedBox(width: 6),
+              ] else if (warning || p.hasUpdate) ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: warning ? tokens.warning : tokens.primary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: warning
+                        ? tokens.textSecondary
+                        : p.hasUpdate
+                        ? tokens.textPrimary
+                        : tokens.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (p.actionable)
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+                  onPressed: widget.enabled && !_opening ? _open : null,
+                  child: Text('${context.tr(p.inProgress ? "查看" : "更新")} ›'),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final canOpen =
-        !_checking &&
-        _error == null &&
-        (_hasPendingUpdate || _update?.hasUpdate == true);
-    final targetVersion = _hasPendingUpdate
-        ? _status!.targetVersion
-        : _update?.hasUpdate == true
-        ? _update!.latestVersion
-        : '';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SettingsSectionLabel('Gateway'),
-        SettingsPanel(
+    final p = widget.probe;
+    return ListenableBuilder(
+      listenable: p,
+      builder: (context, _) {
+        if (widget.compact) return _strip(p);
+        final manual = p.hasUpdate && p.status?.supported == false;
+        final enabled = widget.enabled && !_opening && !p.checking;
+        return SettingsPanel(
           children: [
-            SettingsActionRow(
-              icon: Icons.dns_outlined,
-              title: widget.namespace.name,
-              subtitle: widget.namespace.config.baseUrl,
-              showChevron: false,
-              onTap: null,
-            ),
-            if (_status != null)
+            if (p.status != null)
               SettingsInfoRow(
                 icon: Icons.info_outline_rounded,
-                title: context.tr('当前运行版本'),
-                value: _status!.currentVersion,
+                title: context.tr('当前版本'),
+                value: p.status!.currentVersion,
               ),
-            if (!_checking && _error == null && targetVersion.isNotEmpty)
+            if (p.target.isNotEmpty)
               SettingsInfoRow(
                 icon: Icons.new_releases_outlined,
                 title: context.tr('目标版本'),
-                value: targetVersion,
+                value: p.target,
               ),
             SettingsActionRow(
               key: const ValueKey('gateway-version-status'),
-              icon: _error == null
-                  ? Icons.system_update_alt_rounded
-                  : Icons.error_outline_rounded,
-              title: context.tr(_statusLabel),
-              subtitle: _error == null ? null : context.tr(_error!),
-              loading: _checking,
+              icon: Icons.dns_outlined,
+              title: context.tr('状态'),
+              subtitle: context.tr(_label(p)),
               showChevron: false,
+              loading: p.checking,
               onTap: null,
             ),
-            if (canOpen)
-              SettingsActionRow(
-                icon: Icons.system_update_alt_rounded,
-                title: context.tr(_hasPendingUpdate ? '查看更新状态' : '更新 Gateway'),
-                subtitle: _status?.supported == false
-                    ? context.tr('请在部署设备上更新')
-                    : null,
-                enabled: widget.enabled,
-                onTap: widget.onOpenUpdate,
+            if (p.actionable)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: FilledButton(
+                  onPressed: enabled ? _open : null,
+                  child: Text(context.tr(p.inProgress ? '查看更新状态' : '更新服务端')),
+                ),
               ),
-            if (_error != null)
+            if (p.failed)
               SettingsActionRow(
                 icon: Icons.refresh_rounded,
                 title: context.tr('重新检查'),
-                enabled: widget.enabled && !_checking,
-                onTap: refresh,
+                onTap: enabled ? refresh : null,
+              ),
+            if (manual)
+              TextButton(
+                onPressed: enabled ? () => _open(guide: true) : null,
+                child: Text(context.tr('查看服务端升级指引')),
               ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 }

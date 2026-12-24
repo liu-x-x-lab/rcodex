@@ -8,9 +8,16 @@ const sourceRoot = fileURLToPath(new URL(".", import.meta.url));
 const productionEntries = [
   "index.ts",
   "cli.ts",
+  // 桌面内置 Worker 由 rcodex_desktop_host 直接拉起，属于独立运行入口。
+  "desktop-worker-launcher.ts",
   "agent-timeline-migration-worker.ts",
   // 记忆 worker 由 new Worker(URL) 启动，不会出现在静态 import 边中。
   "gateway-memory-worker.ts",
+  // 分别由 botgroup-action-tool-policy 动态拉起和 build-guest-agent 独立打包。
+  "botgroup/botgroup-action-mcp-server.ts",
+  // web-tool-policy 通过 stdio 动态启动。
+  "web-tools/web-mcp-server.ts",
+  "vm/guest-stdio-main.ts",
 ];
 
 function listProductionSources(directory: string): string[] {

@@ -1,0 +1,386 @@
+/* 会话流水阅读层次、克制低饱和提色与轻动效；全量基于现有主题变量，兼容浅/深色与三套主题。 */
+
+.session-message-stream {
+  --md-code-fg: color-mix(in srgb, var(--primary) 26%, var(--text));
+  --md-code-bg: color-mix(in srgb, var(--primary) 4.5%, var(--soft));
+  --md-accent-line: color-mix(in srgb, var(--primary) 42%, transparent);
+  --md-accent-soft: color-mix(in srgb, var(--primary) 3%, var(--surface-subtle));
+  --md-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 对话轮次节奏：用户提问作为轻表面章节锚点，无边框线，仅用柔和淡底区分。 */
+.session-message.user:not(:first-child) {
+  margin-top: 18px;
+}
+
+.session-message.user .session-message-bubble {
+  border: 0;
+  border-radius: 14px 14px 4px 14px;
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface-subtle));
+  padding: 9px 13px;
+}
+
+/* 阅读排版呼吸感：中英混排正文行高与段落间距更舒展。 */
+.session-message .markdown-content {
+  gap: 10px;
+}
+
+:root[data-theme="openclaw"] .session-message :is(.markdown-content, .session-message-bubble) {
+  line-height: 1.65;
+}
+
+/* 标题视觉锚点：h1 柔和底线，h2 淡主色竖标，h3 沉稳炭色略带品牌倾向。 */
+.session-message .markdown-content h1 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  letter-spacing: -0.02em;
+}
+
+.session-message .markdown-content h2,
+:root[data-theme="openclaw"] .session-message .markdown-content h2 {
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--md-accent-line);
+  margin-block: 0.9em 0.15em;
+  letter-spacing: -0.015em;
+}
+
+.session-message .markdown-content h2:first-child,
+:root[data-theme="openclaw"] .session-message .markdown-content h2:first-child {
+  margin-top: 0.1em;
+}
+
+.session-message .markdown-content h3,
+:root[data-theme="openclaw"] .session-message .markdown-content h3 {
+  color: color-mix(in srgb, var(--primary) 24%, var(--text));
+  margin-top: 0.45em;
+}
+
+.session-message .markdown-content h4 {
+  color: var(--text-secondary);
+}
+
+/* 列表节奏与低饱和编号/圆点：保持条理感，不抢正文和链接注意力。 */
+.session-message .markdown-content :is(ul, ol) {
+  display: grid;
+  gap: 5px;
+}
+
+.session-message .markdown-content ul > li::marker {
+  color: color-mix(in srgb, var(--primary) 28%, var(--text-muted));
+}
+
+.session-message .markdown-content ol > li::marker {
+  color: color-mix(in srgb, var(--primary) 38%, var(--text-muted));
+  font-weight: var(--weight-title);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-message .markdown-content li > :is(ul, ol) {
+  margin-top: 5px;
+}
+
+/* 行内代码：彻底去除边框线，仅用极淡底色与轻冷调炭字区分正文和可点击链接。 */
+.session-message .markdown-content :not(pre) > code {
+  border: 0;
+  color: var(--md-code-fg);
+  background: var(--md-code-bg);
+  border-radius: 5px;
+  padding: 1px 6px;
+  transition: background-color 140ms ease;
+}
+
+.session-message .markdown-content :not(pre) > code:hover {
+  background: color-mix(in srgb, var(--primary) 8.5%, var(--soft));
+}
+
+/* 柔和分隔线，替代浏览器默认硬灰横线。 */
+.session-message .markdown-content hr {
+  width: 100%;
+  height: 1px;
+  border: 0;
+  margin: 8px 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--border) 85%, transparent) 18%,
+    color-mix(in srgb, var(--border) 85%, transparent) 82%,
+    transparent
+  );
+}
+
+/* 引用块与 GitHub Callout 轻表面分层（更低饱和、更通透）。 */
+.session-message .markdown-content blockquote {
+  padding: 9px 14px;
+  border-inline-start: 3px solid color-mix(in srgb, var(--primary) 32%, var(--border-strong));
+  border-radius: 0 8px 8px 0;
+  background: var(--md-accent-soft);
+  color: var(--text-secondary);
+}
+
+.session-message .markdown-content .markdown-alert {
+  padding: 10px 14px;
+  border-radius: 0 8px 8px 0;
+  border-inline-start: 3px solid color-mix(in srgb, var(--blue-text) 68%, transparent);
+  background: color-mix(in srgb, var(--blue) 4.5%, var(--surface-subtle));
+  color: var(--text);
+}
+
+.session-message .markdown-content .markdown-alert[data-tone="tip"] {
+  border-color: color-mix(in srgb, var(--green-text) 68%, transparent);
+  background: color-mix(in srgb, var(--green) 4.5%, var(--surface-subtle));
+}
+
+.session-message .markdown-content .markdown-alert[data-tone="important"] {
+  border-color: color-mix(in srgb, var(--violet-text) 68%, transparent);
+  background: color-mix(in srgb, var(--violet) 4.5%, var(--surface-subtle));
+}
+
+.session-message .markdown-content .markdown-alert[data-tone="warning"] {
+  border-color: color-mix(in srgb, var(--amber-text) 68%, transparent);
+  background: color-mix(in srgb, var(--amber) 5%, var(--surface-subtle));
+}
+
+.session-message .markdown-content .markdown-alert[data-tone="caution"] {
+  border-color: color-mix(in srgb, var(--red-text) 68%, transparent);
+  background: color-mix(in srgb, var(--red) 4.5%, var(--surface-subtle));
+}
+
+.session-message .markdown-content .markdown-alert[data-tone="caution"] > strong:first-child {
+  color: var(--red-text);
+}
+
+/* 表格可读性：去外框线，保留淡底表头、柔和横线与行悬停高亮。 */
+.session-message .markdown-table-wrap,
+:root[data-theme="openclaw"] .session-message .markdown-table-wrap {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  margin-block: 6px;
+}
+
+.session-message .markdown-content table {
+  border-collapse: collapse;
+}
+
+.session-message .markdown-content thead th,
+:root[data-theme="openclaw"] .session-message .markdown-content thead th {
+  background: color-mix(in srgb, var(--primary) 3.5%, var(--surface-subtle));
+  color: var(--text);
+  font-weight: var(--weight-title);
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+}
+
+.session-message .markdown-content thead th:first-child {
+  border-top-left-radius: 8px;
+}
+
+.session-message .markdown-content thead th:last-child {
+  border-top-right-radius: 8px;
+}
+
+.session-message .markdown-content tbody td,
+:root[data-theme="openclaw"] .session-message .markdown-content tbody td {
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-message .markdown-content tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.session-message .markdown-content tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.session-message .markdown-content tbody tr:hover {
+  background: color-mix(in srgb, var(--primary) 3%, transparent);
+}
+
+/* 本地文件链接轻交互高亮：柔和下划线 + 淡悬停底，与无边框行内代码清晰区分。 */
+.session-message .markdown-file-link {
+  padding: 0 3px;
+  border-radius: 4px;
+  text-decoration-color: color-mix(in srgb, var(--primary) 28%, transparent);
+  transition: background-color 140ms ease, text-decoration-color 140ms ease;
+}
+
+.session-message .markdown-file-link:hover {
+  background: color-mix(in srgb, var(--primary) 7%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--primary) 72%, transparent);
+}
+
+/* 代码块无重外框：用柔和表面底色和顶栏轻分隔承载层次。 */
+.markdown-code-block {
+  border: 0;
+  background: color-mix(in srgb, var(--soft-2) 86%, var(--surface-subtle));
+  transition: background-color 180ms ease;
+}
+
+.markdown-code-header {
+  background: color-mix(in srgb, var(--surface-subtle) 92%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 48%, transparent);
+}
+
+.markdown-code-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.markdown-code-language::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--code-lang-dot, color-mix(in srgb, var(--primary) 46%, var(--text-muted)));
+  flex: 0 0 auto;
+}
+
+.markdown-code-language[data-lang-tone="code"] { --code-lang-dot: color-mix(in srgb, var(--blue-text) 70%, var(--text-muted)); }
+.markdown-code-language[data-lang-tone="shell"] { --code-lang-dot: color-mix(in srgb, var(--green-text) 70%, var(--text-muted)); }
+.markdown-code-language[data-lang-tone="data"] { --code-lang-dot: color-mix(in srgb, var(--amber-text) 70%, var(--text-muted)); }
+.markdown-code-language[data-lang-tone="markup"] { --code-lang-dot: color-mix(in srgb, var(--violet-text) 70%, var(--text-muted)); }
+.markdown-code-language[data-lang-tone="diff"] { --code-lang-dot: color-mix(in srgb, var(--cyan-text) 70%, var(--text-muted)); }
+
+.markdown-code-copy,
+.session-message-action-button {
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--md-ease-out);
+}
+
+.markdown-code-copy:active,
+.session-message-action-button:active {
+  transform: scale(0.92);
+}
+
+.markdown-code-copy.is-copied {
+  color: var(--green-text);
+  background: var(--green-soft);
+}
+
+/* 桌面端底栏操作柔隐柔显，减少正文干扰；悬停或聚焦时平滑亮起。 */
+@media (hover: hover) {
+  .session-message > .session-message-meta,
+  .session-stage-assistant > .session-message-meta {
+    opacity: 0.56;
+    transition: opacity 160ms ease;
+  }
+
+  .session-message:hover > .session-message-meta,
+  .session-message:focus-within > .session-message-meta,
+  .session-message.is-streaming > .session-message-meta,
+  .session-stage-assistant:hover > .session-message-meta,
+  .session-stage-assistant:focus-within > .session-message-meta,
+  .session-stage-assistant.is-streaming > .session-message-meta {
+    opacity: 1;
+  }
+}
+
+/* 流式生成指示：脉冲圆点 + 末尾段落轻光标，不触发整块重绘闪烁。 */
+.session-streaming-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--primary);
+  font-weight: var(--weight-label);
+}
+
+.session-streaming-label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+/* 克制动效：仅在用户未关闭动效时启用，全部走合成层属性。 */
+@media (prefers-reduced-motion: no-preference) {
+  .session-message.is-entering {
+    animation: session-stream-msg-enter 200ms var(--md-ease-out) both;
+  }
+
+  .session-stage-events:not([hidden]),
+  .session-event-details:not([hidden]) {
+    animation: session-stream-reveal 170ms var(--md-ease-out);
+  }
+
+  .markdown-code-copy.is-copied svg {
+    animation: session-copy-pop 200ms var(--md-ease-out);
+  }
+
+  .session-stage.is-current .session-stage-process-icon {
+    animation: session-stream-breathe 2s ease-in-out infinite;
+  }
+
+  .session-streaming-label::before {
+    animation: session-stream-breathe 1.4s ease-in-out infinite;
+  }
+
+  .is-streaming .markdown-content > p:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin-inline-start: 3px;
+    vertical-align: -0.15em;
+    border-radius: 1px;
+    background: var(--primary);
+    animation: session-stream-caret 1s ease-in-out infinite;
+  }
+}
+
+@keyframes session-stream-msg-enter {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@keyframes session-stream-reveal {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
+@keyframes session-copy-pop {
+  0% { transform: scale(0.8); }
+  60% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+@keyframes session-stream-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.36; }
+}
+
+@keyframes session-stream-caret {
+  0%, 100% { opacity: 0.92; }
+  50% { opacity: 0.14; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-message.is-entering,
+  .session-stage-events:not([hidden]),
+  .session-event-details:not([hidden]),
+  .markdown-code-copy.is-copied svg,
+  .session-stage.is-current .session-stage-process-icon,
+  .session-streaming-label::before,
+  .is-streaming .markdown-content > p:last-child::after {
+    animation: none;
+  }
+
+  .session-message .markdown-content :not(pre) > code,
+  .session-message .markdown-content tbody tr,
+  .session-message .markdown-file-link,
+  .markdown-code-block,
+  .markdown-code-copy,
+  .session-message-action-button,
+  .session-message > .session-message-meta,
+  .session-stage-assistant > .session-message-meta {
+    transition: none;
+  }
+}

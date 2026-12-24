@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../di/app_scope.dart';
 import 'package:flutter/material.dart';
 
 /// 新建表单的布局与刷新边界，业务草稿仍由会话页面持有。
@@ -50,7 +51,7 @@ class _SessionCreationSheetState extends State<SessionCreationSheet> {
     if (_focusRequested || _focusScheduled || !_canRequestFocus) return;
     _focusScheduled = true;
     // 等真实入场完成后的布局帧再弹键盘；不能用首帧或固定延时猜动画进度。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    AppScope.read(context).binding.addPostFrameCallback((_) {
       _focusScheduled = false;
       if (!_canRequestFocus || _focusRequested) return;
       _focusRequested = true;

@@ -22,6 +22,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONSOLE_DIR="$ROOT_DIR/apps/console"
 GATEWAY_DIR="$ROOT_DIR/services/gateway"
 DIST_DIR="$ROOT_DIR/dist/npm"
 
@@ -38,10 +39,44 @@ require_command() {
 }
 
 require_command npm
+require_command node
 require_command tar
 require_command sha256sum
 
+# 解析 pnpm（优先 PATH，其次本机 pnpm 工具目录）
+resolve_pnpm() {
+  if command -v pnpm >/dev/null 2>&1; then
+    command -v pnpm
+    return
+  fi
+  local candidate
+  for candidate in "$HOME/.local/share/pnpm/pnpm" "$HOME"/.local/share/pnpm/.tools/pnpm/*/bin/pnpm; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  echo "未找到命令: pnpm" >&2
+  exit 1
+}
+
+PNPM_BIN="$(resolve_pnpm)"
+export PATH="$(dirname "$PNPM_BIN"):$PATH"
+
 mkdir -p "$DIST_DIR"
+
+# 先干净构建 Console v2，缺失 dist/index.html 时立刻阻断打包，避免静默产出不含 v2 的 npm 包。
+(
+  cd "$CONSOLE_DIR"
+  CI=true "$PNPM_BIN" install --frozen-lockfile --config.minimum-release-age=0
+  rm -rf dist
+  "$PNPM_BIN" run build
+)
+
+if [ ! -f "$CONSOLE_DIR/dist/index.html" ]; then
+  echo "缺少 Console v2 构建入口: $CONSOLE_DIR/dist/index.html" >&2
+  exit 1
+fi
 
 npm_publish() {
   local package_path="$1"
@@ -67,25 +102,36 @@ npm_publish() {
   cd "$GATEWAY_DIR"
   npm ci
   rm -rf dist
-  npm run build
-  package_name="$(npm pack --pack-destination "$DIST_DIR" | tail -n 1)"
+  RCODEX_SKIP_CONSOLE_V2_BUILD=1 npm run build
+  package_name="$(npm pack --ignore-scripts=false --pack-destination "$DIST_DIR" | tail -n 1)"
   package_path="$DIST_DIR/$package_name"
 
   entries="$(tar -tf "$package_path")"
-  blocked="$(printf '%s\n' "$entries" | grep -E '^package/(src|native|runtime)/|\.(ts|cts|mts|map|go|ps1|sh|pyc|pyo)$|\.test\.|(^|/)(test|tests|__tests__|__pycache__|docs/plans|tmp)(/|$)|(^|/)\.env$|(^|/)\.git(/|$)|(^|/)AGENTS\.md$' || true)"
+  blocked="$(printf '%s\n' "$entries" | grep -E '^package/(src|native|runtime)/|\.(ts|cts|mts|map|go|ps1|sh|pyc|pyo)$|\.(qcow2|img|raw|vmdk|iso|zst)(\.|$)|\.test\.|(^|/)(test|tests|__tests__|__pycache__|docs/plans|tmp)(/|$)|(^|/)\.env$|(^|/)\.git(/|$)|(^|/)AGENTS\.md$' || true)"
   if [ -n "$blocked" ]; then
     echo "npm 包包含禁止分发内容:" >&2
     printf '%s\n' "$blocked" >&2
     exit 1
   fi
 
-  if printf '%s\n' "$entries" | grep -Eq '^package/dist/(provider-reasoning-policy(-route)?\.js|console-assets/console-provider-reasoning\.(js|css)(\.(br|gz))?)$'; then
+  # 直接传入清单，避免 grep -q 命中后提前退出，导致 pipefail 将写端断管视为未命中。
+  if grep -Eq '^package/dist/console-assets(/|$)' <<< "$entries"; then
+    echo "npm 包不应包含已封存的 Console V1 构建产物 (dist/console-assets)" >&2
+    exit 1
+  fi
+
+  if grep -Eq '^package/dist/provider-reasoning-policy(-route)?\.js$' <<< "$entries"; then
     echo "npm 包包含已移除的 Provider 推理配置资源" >&2
     exit 1
   fi
 
+  if grep -Eq '^package/dist/(.*/)?voucher-(builtin-keys|crypto)(\.|$)' <<< "$entries"; then
+    echo "npm 包包含旧体验码解密产物" >&2
+    exit 1
+  fi
+
   # 防止增量构建重新带入已撤下的搜索资源或旧自动安装器。
-  if printf '%s\n' "$entries" | grep -Eq '^package/dist/(runtime-skills/houhoukang-search(/|$)|bundled-codex-skills\.js$)'; then
+  if grep -Eq '^package/dist/(runtime-skills/houhoukang-search(/|$)|bundled-codex-skills\.js$)' <<< "$entries"; then
     echo "npm 包包含已移除的 Houhoukang Search 资源" >&2
     exit 1
   fi
@@ -107,25 +153,13 @@ npm_publish() {
     '^package/dist/cli\.js$' \
     '^package/dist/retired-codex-skills\.js$' \
     '^package/dist/model-reasoning-policy\.json$' \
+    '^package/dist/builtin-templates/manifest\.json$' \
     '^package/dist/third-party-notices/OpenMausBot/LICENSE$' \
     '^package/dist/third-party-notices/OpenMausBot/NOTICE$' \
     '^package/dist/model-reasoning-policy-store\.js$' \
     '^package/dist/model-reasoning-policy-route\.js$' \
-    '^package/dist/console-assets/console-model-reasoning\.js$' \
-    '^package/dist/console-assets/console-model-reasoning-data\.js$' \
-    '^package/dist/console-assets/console-model-reasoning\.css$' \
-    '^package/dist/console-assets/index\.html$' \
-    '^package/dist/console-assets/index\.html\.br$' \
-    '^package/dist/console-assets/index\.html\.gz$' \
-    '^package/dist/console-assets/vendor/marked-18\.0\.11\.mjs$' \
-    '^package/dist/console-assets/vendor/marked-18\.0\.11-LICENSE\.txt$' \
-    '^package/dist/console-assets/console-reply-preview-shell\.js$' \
-    '^package/dist/console-assets/vendor/code-reader-6\.0\.0\.mjs$' \
-    '^package/dist/console-assets/vendor/code-reader-6\.0\.0\.mjs\.br$' \
-    '^package/dist/console-assets/vendor/code-reader-6\.0\.0\.mjs\.gz$' \
-    '^package/dist/console-assets/vendor/inter-5\.2\.8/wght\.css$' \
-    '^package/dist/console-assets/vendor/inter-5\.2\.8/LICENSE$' \
-    '^package/dist/console-assets/vendor/THIRD_PARTY_LICENSES\.txt$' \
+    '^package/dist/console-v2/index\.html$' \
+    '^package/dist/vm-agent-runtime/rcodex-guest\.cjs$' \
     '^package/dist/windows-launcher/windows-x64/rcodex-windows-launcher\.exe$' \
     '^package/dist/windows-launcher/windows-arm64/rcodex-windows-launcher\.exe$' \
     '^package/package\.json$' \
@@ -137,14 +171,74 @@ npm_publish() {
     fi
   done
 
-  inter_font_count="$(
+  non_json_builtin_templates="$(
+    printf '%s\n' "$entries" |
+      grep -E '^package/dist/builtin-templates/' |
+      grep -Ev '(/|\.json)$' ||
+      true
+  )"
+  if [ -n "$non_json_builtin_templates" ]; then
+    echo "npm 包 dist/builtin-templates/ 包含非 JSON 文件:" >&2
+    printf '%s\n' "$non_json_builtin_templates" >&2
+    exit 1
+  fi
+
+  # 校验 Console v2 index.html 引用的哈希 JS/CSS 资源全部打入包内，且达到压缩阈值的资源均带 .br/.gz。
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const v2Dir = process.argv[1];
+    const entries = new Set(process.argv[2].split(/\r?\n/).filter(Boolean));
+    const html = fs.readFileSync(path.join(v2Dir, "index.html"), "utf8");
+    const refs = [...html.matchAll(/(?:src|href)=["'"'"']\.\/(assets\/[^"'"'"']+\.(?:js|css))["'"'"']/g)].map((m) => m[1]);
+    if (refs.length === 0) {
+      console.error("Console v2 index.html 未找到引用的哈希 JS/CSS 资源");
+      process.exit(1);
+    }
+    for (const rel of refs) {
+      const pkgEntry = `package/dist/console-v2/${rel}`;
+      if (!entries.has(pkgEntry)) {
+        console.error(`npm 包缺少 Console v2 引用资源: ${pkgEntry}`);
+        process.exit(1);
+      }
+      const stat = fs.statSync(path.join(v2Dir, rel));
+      if (stat.size >= 1024) {
+        for (const ext of [".br", ".gz"]) {
+          if (!entries.has(`${pkgEntry}${ext}`)) {
+            console.error(`npm 包缺少 Console v2 压缩资源: ${pkgEntry}${ext}`);
+            process.exit(1);
+          }
+        }
+      }
+    }
+  ' "$GATEWAY_DIR/dist/console-v2" "$entries"
+
+  v2_font_count="$(
     printf '%s\n' "$entries" \
-      | grep -E '^package/dist/console-assets/vendor/inter-5\.2\.8/files/[^/]+\.woff2$' \
+      | grep -E '^package/dist/console-v2/assets/[^/]+\.woff2$' \
       | wc -l \
       | tr -d ' '
   )"
-  if [ "$inter_font_count" != "7" ]; then
-    echo "npm 包内 Inter 字体文件数量异常: 期望 7，实际 $inter_font_count" >&2
+  if [ "$v2_font_count" -lt 1 ]; then
+    echo "npm 包缺少 Console v2 内嵌字体资源 (dist/console-v2/assets/*.woff2)" >&2
+    exit 1
+  fi
+
+  unexpected_vm_runtime="$(
+    printf '%s\n' "$entries" |
+      grep -E '^package/dist/vm-agent-runtime/.+' |
+      grep -Ev '^package/dist/vm-agent-runtime/rcodex-guest\.cjs$' ||
+      true
+  )"
+  if [ -n "$unexpected_vm_runtime" ]; then
+    echo "npm 包 dist/vm-agent-runtime/ 包含非预期文件:" >&2
+    printf '%s\n' "$unexpected_vm_runtime" >&2
+    exit 1
+  fi
+
+  guest_bundle_bytes="$(wc -c < "$GATEWAY_DIR/dist/vm-agent-runtime/rcodex-guest.cjs" | tr -d ' ')"
+  if [ -z "$guest_bundle_bytes" ] || [ "$guest_bundle_bytes" -le 0 ] || [ "$guest_bundle_bytes" -gt 1572864 ]; then
+    echo "npm 包 rcodex-guest.cjs 体积超限或无效: ${guest_bundle_bytes:-0} bytes (上限 1572864 bytes)" >&2
     exit 1
   fi
 

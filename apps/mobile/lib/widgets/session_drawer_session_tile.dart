@@ -1,7 +1,9 @@
+import 'session_window_shell.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
 import '../models/remote_session.dart';
+import '../utils/app_haptics.dart';
 import '../theme/app_floating_style.dart';
 import '../theme/app_layout_tokens.dart';
 import '../theme/app_motion.dart';
@@ -26,6 +28,7 @@ class SessionDrawerSessionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appThemeTokens;
+    final rail = SessionRailStyle.of(context);
     final pixelKind = sessionConsolePixelKind(session.status);
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -37,18 +40,25 @@ class SessionDrawerSessionTile extends StatelessWidget {
           curve: AppMotion.stateCurve,
           decoration: BoxDecoration(
             color: selected
-                ? tokens.primarySoft.withValues(alpha: 0.72)
+                ? rail?.selected ?? tokens.primarySoft.withValues(alpha: 0.72)
                 : Colors.transparent,
-            borderRadius: AppLayoutTokens.panelRadius,
+            boxShadow: selected && rail != null && Theme.of(context).brightness == Brightness.light
+                ? [BoxShadow(color: tokens.shadow.withValues(alpha: .04),offset: const Offset(0,1),blurRadius: 2)]
+                : null,
+            borderRadius: rail != null ? BorderRadius.circular(14) : AppLayoutTokens.panelRadius,
           ),
           child: Material(
             color: Colors.transparent,
             borderRadius: AppLayoutTokens.panelRadius,
             child: InkWell(
               borderRadius: AppLayoutTokens.panelRadius,
+              enableFeedback: false,
               onTap: onOpen,
               // 忙碌时仍消费长按，避免松手后退化为点击并意外打开会话。
-              onLongPress: () => onShowActions?.call(context),
+              onLongPress: () {
+                AppHaptics.action();
+                onShowActions?.call(context);
+              },
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
                   minHeight: AppFloatingStyle.controlHeight,

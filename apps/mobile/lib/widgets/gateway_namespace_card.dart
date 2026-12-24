@@ -1,94 +1,104 @@
 import 'package:flutter/material.dart';
 
+import '../di/app_scope.dart';
+import '../features/settings/state/space_version_probe.dart';
+import '../features/settings/state/gateway_status_access.dart';
+import 'gateway_version_section.dart';
+import '../routing/app_router.dart';
+import '../features/auth/state/connection_access.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
 import '../models/gateway_namespace.dart';
-import '../services/local_storage_service.dart';
 import '../theme/app_settings_style.dart';
 import '../theme/app_theme_tokens.dart';
-import 'app_toast.dart';
+import 'app_floating_app_bar.dart';
+import 'settings_scaffold.dart';
+import 'settings_ui.dart';
 import 'gateway_connection_sheet.dart';
 
 class GatewayNamespaceCard extends StatefulWidget {
   const GatewayNamespaceCard({
     super.key,
     required this.namespace,
+    this.api = const GatewayApi(),
     required this.selected,
-    required this.expanded,
-    required this.deleting,
     required this.actionsDisabled,
     required this.storageService,
-    required this.onToggle,
     required this.onSwitch,
     required this.onDelete,
     required this.onSave,
   });
 
   final GatewayNamespace namespace;
+  final GatewayApi api;
   final bool selected;
-  final bool expanded;
-  final bool deleting;
   final bool actionsDisabled;
   final LocalStorageService storageService;
-  final VoidCallback? onToggle;
   final VoidCallback onSwitch;
-  final VoidCallback onDelete;
+  final Future<bool> Function() onDelete;
   final Future<GatewayNamespace> Function(String name, AuthConfig config)
   onSave;
 
   @override
-  State<GatewayNamespaceCard> createState() => _GatewayNamespaceCardState();
+  State<GatewayNamespaceCard> createState() => _CardState();
 }
 
-class _GatewayNamespaceCardState extends State<GatewayNamespaceCard> {
-  late final TextEditingController _nameController;
-  late bool _editorCreated;
+class _CardState extends State<GatewayNamespaceCard> {
+  late SpaceVersionProbe probe;
+  void _bind() {
+    probe = SpaceVersionProbe(widget.namespace, widget.api);
+    if (widget.selected) probe.refresh();
+  }
 
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.namespace.name);
-    _editorCreated = widget.expanded;
+    _bind();
   }
 
   @override
-  void didUpdateWidget(covariant GatewayNamespaceCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _editorCreated = _editorCreated || widget.expanded;
-    if (oldWidget.namespace.name != widget.namespace.name) {
-      _nameController.text = widget.namespace.name;
+  void didUpdateWidget(GatewayNamespaceCard old) {
+    super.didUpdateWidget(old);
+    final a = old.namespace, b = widget.namespace;
+    if (a.id != b.id ||
+        a.config.baseUrl != b.config.baseUrl ||
+        a.config.username != b.config.username ||
+        a.config.token != b.config.token ||
+        a.config.lanBaseUrl != b.config.lanBaseUrl ||
+        a.config.connectionMode != b.config.connectionMode ||
+        a.config.activeRemoteNodeId != b.config.activeRemoteNodeId ||
+        old.api != widget.api) {
+      probe.dispose();
+      _bind();
+    } else if (!old.selected && widget.selected) {
+      probe.refresh();
     }
   }
 
   @override
   void dispose() {
-    _nameController.dispose();
+    probe.dispose();
     super.dispose();
-  }
-
-  Future<void> _save(AuthConfig config) async {
-    final updated = await widget.onSave(_nameController.text, config);
-    if (mounted) {
-      _nameController.text = updated.name;
-    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final namespace = widget.namespace,
+        selected = widget.selected,
+        actionsDisabled = widget.actionsDisabled;
     final tokens = context.appThemeTokens;
     return Material(
-      color: widget.selected ? tokens.primarySoft : tokens.surface,
+      color: selected ? tokens.primarySoft : tokens.surface,
       borderRadius: AppSettingsStyle.panelRadius,
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 仅标题响应展开，避免点击表单留白时收起正在编辑的内容。
           InkWell(
-            key: ValueKey('namespace-header-${widget.namespace.id}'),
-            onTap: widget.onToggle,
+            key: ValueKey('namespace-header-${namespace.id}'),
+            onTap: actionsDisabled || selected ? null : widget.onSwitch,
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Row(
                 children: [
                   Expanded(
@@ -96,7 +106,7 @@ class _GatewayNamespaceCardState extends State<GatewayNamespaceCard> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.namespace.name,
+                          namespace.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleSmall
@@ -104,7 +114,7 @@ class _GatewayNamespaceCardState extends State<GatewayNamespaceCard> {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          widget.namespace.config.baseUrl,
+                          namespace.config.baseUrl,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall
@@ -113,7 +123,7 @@ class _GatewayNamespaceCardState extends State<GatewayNamespaceCard> {
                       ],
                     ),
                   ),
-                  if (widget.selected) ...[
+                  if (selected) ...[
                     const SizedBox(width: 8),
                     Icon(
                       Icons.check_circle_rounded,
@@ -122,93 +132,138 @@ class _GatewayNamespaceCardState extends State<GatewayNamespaceCard> {
                     ),
                   ],
                   const SizedBox(width: 4),
-                  Icon(
-                    widget.expanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: tokens.textMuted,
+
+                  IconButton(
+                    key: ValueKey('namespace-edit-${namespace.id}'),
+                    tooltip: context.tr('编辑空间'),
+                    onPressed: actionsDisabled
+                        ? null
+                        : () => AppRouter.pushPage<void>(
+                            context,
+                            (_) => _SpaceEditor(widget, probe),
+                          ),
+                    icon: Icon(Icons.edit_outlined, color: tokens.textMuted),
                   ),
                 ],
               ),
             ),
           ),
-          // 首次展开才创建表单；之后收起保留草稿，并停止隐藏子树动画。
-          if (_editorCreated)
-            Visibility(
-              visible: widget.expanded,
-              maintainState: true,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${context.tr('账号')}：${widget.namespace.config.username}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: tokens.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      key: const ValueKey('namespace-name-field'),
-                      controller: _nameController,
-                      enabled: !widget.actionsDisabled,
-                      maxLength: 40,
-                      decoration: InputDecoration(
-                        labelText: context.tr('空间名称'),
-                        counterText: '',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    GatewayConnectionPanel(
-                      config: widget.namespace.config,
-                      storageService: widget.storageService,
-                      enabled: !widget.actionsDisabled,
-                      onSave: _save,
-                      onConfigChanged: (_) =>
-                          AppToast.showSuccess(context, context.tr('已保存')),
-                      popOnSave: false,
-                      showHeader: false,
-                    ),
-                    const SizedBox(height: 18),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (!widget.selected)
-                          FilledButton.tonal(
-                            onPressed: widget.actionsDisabled
-                                ? null
-                                : widget.onSwitch,
-                            child: Text(context.tr('切换到此空间')),
-                          ),
-                        TextButton.icon(
-                          onPressed: widget.actionsDisabled
-                              ? null
-                              : widget.onDelete,
-                          style: TextButton.styleFrom(
-                            foregroundColor: Theme.of(
-                              context,
-                            ).colorScheme.error,
-                          ),
-                          icon: widget.deleting
-                              ? const SizedBox.square(
-                                  dimension: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.delete_outline_rounded),
-                          label: Text(
-                            context.tr(widget.deleting ? '正在删除...' : '删除空间'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+          if (!namespace.isDemo)
+            GatewayVersionSection(
+              probe: probe,
+              compact: true,
+              enabled: !actionsDisabled,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SpaceEditor extends StatefulWidget {
+  const _SpaceEditor(this.card, this.probe);
+  final SpaceVersionProbe probe;
+  final GatewayNamespaceCard card;
+  @override
+  State<_SpaceEditor> createState() => _SpaceEditorState();
+}
+
+class _SpaceEditorState extends State<_SpaceEditor> {
+  @override
+  void initState() {
+    super.initState();
+    // 详情入场时再检查非活动空间，避免在路由构建期间通知列表。
+    AppScope.read(context).binding.addPostFrameCallback((_) {
+      if (mounted) widget.probe.refresh();
+    });
+  }
+
+  late final _name = TextEditingController(text: widget.card.namespace.name);
+  bool _saving = false, _deleting = false;
+  bool get _busy => _saving || _deleting;
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _delete() async {
+    setState(() => _deleting = true);
+    try {
+      final removed = await widget.card.onDelete();
+      if (removed && mounted) {
+        Navigator.pop(context);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _deleting = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final card = widget.card;
+    return SettingsScaffold(
+      key: ValueKey('space-editor-${card.namespace.id}'),
+      appBar: AppFloatingAppBar(title: Text(context.tr('编辑空间'))),
+      body: SettingsPageBody(
+        children: [
+          // 固定表单整体挂载，滚动时保留连接草稿和返回拦截。
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!card.namespace.isDemo) ...[
+                SettingsSectionLabel(context.tr('服务端版本')),
+                GatewayVersionSection(probe: widget.probe, enabled: !_busy),
+                const SettingsSectionGap(),
+              ],
+              Text('@${card.namespace.config.username}'),
+              const SettingsSectionGap(),
+              TextField(
+                key: const ValueKey('namespace-name-field'),
+                controller: _name,
+                enabled: !_busy,
+                maxLength: 40,
+                decoration: InputDecoration(
+                  labelText: context.tr('空间名称'),
+                  counterText: '',
                 ),
               ),
-            ),
+              const SettingsItemGap(),
+              GatewayConnectionPanel(
+                config: card.namespace.config,
+                storageService: card.storageService,
+                enabled: !_busy,
+                showHeader: false,
+                popOnSave: false,
+                onSave: (config) async {
+                  setState(() => _saving = true);
+                  try {
+                    await card.onSave(_name.text, config);
+                  } finally {
+                    if (mounted) {
+                      setState(() => _saving = false);
+                    }
+                  }
+                },
+                onConfigChanged: (_) => Navigator.pop(context),
+                guardDraft: true,
+                externalDirty: () => _name.text != card.namespace.name,
+                externalChanges: _name,
+                externalBusy: _busy,
+              ),
+              const SettingsSectionGap(),
+              TextButton.icon(
+                onPressed: _busy ? null : _delete,
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: Text(context.tr(_deleting ? '正在删除...' : '删除空间')),
+              ),
+            ],
+          ),
         ],
       ),
     );

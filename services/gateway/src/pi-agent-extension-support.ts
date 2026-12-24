@@ -23,6 +23,7 @@ export interface PackageSetting {
 export interface ResourceCandidate {
   filePath: string;
   scope: PiResourceScope;
+  gatewaySkillId?: string;
 }
 
 export interface ScanState {

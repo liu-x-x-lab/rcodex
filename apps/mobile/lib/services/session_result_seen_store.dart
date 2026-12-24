@@ -8,7 +8,6 @@ class SessionResultSeenStore {
   }) : _preferencesProvider =
            preferencesProvider ?? SharedPreferences.getInstance;
 
-  static final SessionResultSeenStore instance = SessionResultSeenStore();
   static const int maxEntriesPerNamespace = 24;
   static const String _seenKeyPrefix = 'session_result_seen_v1:';
   static const String _initializedKeyPrefix =

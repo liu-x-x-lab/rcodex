@@ -23,6 +23,11 @@ export type ProviderModelsSource = "manual" | "remote";
 
 // 保留旧版最多 64 份配置，额外为官方 Codex 留一项；所有目录扫描同用此上限。
 export const MAX_PROVIDER_CONFIGS = 65;
+export const VOUCHER_PROVIDER_ID = "rcodex-voucher";
+export const VOUCHER_CLAUDE_PROVIDER_ID = "rcodex-voucher-claude";
+export type VoucherProviderMetadata =
+  | { mode: "trial_encrypted"; label?: string; expiresAt: string }
+  | { mode: "personal_key" };
 
 const MAX_PROVIDER_MODELS = 256;
 const MAX_PROVIDER_MODEL_LENGTH = 256;
@@ -59,11 +64,13 @@ export interface OpenAiCompatibleProviderConfig extends BaseProviderConfig {
   providerName: string;
   /** 仅用于旧归档归属匹配，不能用于当前运行时端点选择。 */
   legacyProviderNames?: string[];
+  voucherMeta?: VoucherProviderMetadata;
   baseUrl: string;
 }
 
 export interface ClaudeCodeProviderConfig extends BaseProviderConfig {
   type: "claude-code";
+  voucherMeta?: VoucherProviderMetadata;
   enabled: boolean;
   command: string;
   homePath: string;
@@ -297,7 +304,7 @@ export function buildProviderConfigSummary(
       return {
         ...base,
         type: "claude-code",
-        enabled: config.enabled,
+        enabled: isProviderRuntimeEnabled(config),
         command: config.command,
         homePath: config.homePath,
         defaultModel: config.defaultModel,
@@ -514,6 +521,12 @@ export function isProviderRuntimeEnabled(
   if (config.type === "openai-compatible") {
     return config.enabled && Boolean(config.baseUrl.trim());
   }
+  if (config.type === "claude-code" && config.id === VOUCHER_CLAUDE_PROVIDER_ID) {
+    const metadata = config.voucherMeta;
+    return config.enabled && Boolean(config.apiKey?.trim()) && Boolean(metadata && (
+      metadata.mode === "personal_key" || Date.parse(metadata.expiresAt) > Date.now()
+    ));
+  }
   return config.enabled;
 }
 
@@ -532,9 +545,15 @@ export function cloneStoredProviderConfig(
   switch (config.type) {
     case "codex": return { ...base, type: config.type, providerName: config.providerName, baseUrl: config.baseUrl };
     case "openai-compatible": return { ...base, type: config.type, providerName: config.providerName, baseUrl: config.baseUrl,
+      ...(config.id === VOUCHER_PROVIDER_ID && config.voucherMeta ? {
+        voucherMeta: config.voucherMeta.mode === "trial_encrypted"
+          ? { mode: "trial_encrypted" as const, label: config.voucherMeta.label, expiresAt: config.voucherMeta.expiresAt }
+          : { mode: "personal_key" as const },
+      } : {}),
       ...(config.legacyProviderNames ? { legacyProviderNames: [...config.legacyProviderNames] } : {}) };
     case "claude-code": return { ...base, type: config.type, command: config.command, homePath: config.homePath,
-      defaultModel: config.defaultModel, permissionMode: config.permissionMode, autoApprove: config.autoApprove };
+      defaultModel: config.defaultModel, permissionMode: config.permissionMode, autoApprove: config.autoApprove,
+      ...(config.id === VOUCHER_CLAUDE_PROVIDER_ID && config.voucherMeta ? { voucherMeta: { ...config.voucherMeta } } : {}) };
     case "pi-agent": return { ...base, type: config.type, modelProvider: config.modelProvider,
       ...clonePiModelSettings(config),
       defaultModel: config.defaultModel, thinkingLevel: config.thinkingLevel, sessionDir: config.sessionDir,
@@ -544,9 +563,11 @@ export function cloneStoredProviderConfig(
       homePath: config.homePath, defaultModel: config.defaultModel,
       ...(config.plugins ? { plugins: [...config.plugins] } : {}) };
     case "antigravity": return { ...base, type: config.type, inheritedDefault: undefined,
-      baseUrl: undefined, apiKey: undefined, models: [], defaultModel: "", modelsSource: "manual" };
+      baseUrl: undefined, apiKey: undefined };
     case "deveco-code": return { ...base, type: config.type, inheritedDefault: undefined,
-      baseUrl: undefined, apiKey: undefined, models: [], defaultModel: "", modelsSource: "manual" };
+      baseUrl: undefined, apiKey: undefined,
+      // 模型目录由 CLI 刷新写回，保存时必须保留，否则默认模型会被清空
+      models: [...config.models], defaultModel: config.defaultModel, modelsSource: config.modelsSource };
   }
 }
 

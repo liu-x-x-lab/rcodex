@@ -26,9 +26,8 @@ class BackgroundGuardStatus {
 }
 
 class BackgroundGuardService {
-  BackgroundGuardService._();
+  BackgroundGuardService();
 
-  static final BackgroundGuardService instance = BackgroundGuardService._();
   static const MethodChannel _channel = MethodChannel(
     'rcodex/background_guard',
   );

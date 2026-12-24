@@ -143,6 +143,15 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       await captureSettingsReview(tester, key, 'login-$settingsFlow-320');
+      if (!settingsFlow) {
+        await tester.tap(find.text('手动连接服务器'));
+        await tester.pumpAndSettle();
+      }
+      final toggle = find.byKey(const ValueKey('login-mode-toggle-btn'));
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
       tester.view.viewInsets = const FakeViewPadding(bottom: 280);
       await tester.pumpAndSettle();
       final password = find.widgetWithText(TextFormField, '密码');
@@ -153,7 +162,7 @@ void main() {
       await tester.ensureVisible(captcha);
       await tester.pumpAndSettle();
       await tester.enterText(captcha, '7');
-      final submit = find.text('登录并进入');
+      final submit = find.byKey(const ValueKey('login-submit-btn'));
       await tester.ensureVisible(submit);
       await tester.pumpAndSettle();
       expect(submit.hitTestable(), findsOneWidget);
@@ -169,7 +178,7 @@ void main() {
 
   final themes = {
     'light': AppThemeFactory.professionalLight(),
-    'paseo': AppThemeFactory.paseoLight(),
+    'warmPaper': AppThemeFactory.warmPaper(),
     'dark': AppThemeFactory.developerDark(),
   };
   for (final theme in themes.entries) {
@@ -234,9 +243,9 @@ void main() {
       await tester.tap(find.text('添加'));
       await tester.pumpAndSettle();
       await captureSettingsReview(tester, key, 'session-add-${theme.key}');
-      await tester.tap(find.text('附件上传'));
+      await tester.tap(find.text('文件'));
       await tester.pumpAndSettle();
-      expect(addAction, SessionAddAction.localAttachment);
+      expect(addAction, SessionAddAction.files);
       expect(tester.takeException(), isNull);
     });
 
@@ -282,8 +291,8 @@ void main() {
         tester,
         key: key,
         theme: theme.value,
-        width: theme.key == 'paseo' ? 390 : 320,
-        scale: theme.key == 'paseo' ? 1 : 1.6,
+        width: theme.key == 'warmPaper' ? 390 : 320,
+        scale: theme.key == 'warmPaper' ? 1 : 1.6,
         child: Scaffold(
           body: Builder(
             builder: (context) => Center(

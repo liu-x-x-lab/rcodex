@@ -77,6 +77,8 @@ export interface GatewayCodexSkill {
   scope: string;
   brandColor?: string;
   defaultPrompt?: string;
+  managedBy?: "gateway" | "provider-native" | "workspace";
+  gatewaySkillId?: string;
   dependencies: Array<{
     type: string;
     value: string;
@@ -203,7 +205,28 @@ async function withTimeout<T>(
   }
 }
 
+function detectGatewayManagedSkillFromPath(rawPath: string): string | undefined {
+  const normalized = rawPath.replace(/\\/g, "/");
+  const segments = normalized.split("/");
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const seg = segments[i]!;
+    if (seg.startsWith("rcodex-skill--")) {
+      const id = seg.slice("rcodex-skill--".length).trim();
+      if (id) return id;
+    }
+  }
+  return undefined;
+}
+
 function mapSkill(raw: CodexSkillMetadata): GatewayCodexSkill {
+  const gatewaySkillId = typeof raw.path === "string"
+    ? detectGatewayManagedSkillFromPath(raw.path)
+    : undefined;
+  const managedBy: GatewayCodexSkill["managedBy"] = gatewaySkillId
+    ? "gateway"
+    : raw.scope === "repo"
+      ? "workspace"
+      : "provider-native";
   return {
     id: stableId(raw.scope, raw.name, raw.path),
     name: raw.name,
@@ -215,6 +238,8 @@ function mapSkill(raw: CodexSkillMetadata): GatewayCodexSkill {
     scope: raw.scope,
     brandColor: optionalString(raw.interface?.brandColor),
     defaultPrompt: optionalString(raw.interface?.defaultPrompt),
+    managedBy,
+    ...(gatewaySkillId ? { gatewaySkillId } : {}),
     dependencies: (raw.dependencies?.tools ?? []).map((dependency) => ({
       type: dependency.type,
       value: dependency.value,
@@ -326,6 +351,11 @@ export class CodexExtensionService {
     const skill = internal.items.find((item) => item.public.id === skillId);
     if (!skill) {
       throw new CodexExtensionValidationError("Skill 不存在或已失效，请刷新后重试");
+    }
+    if (skill.public.managedBy === "gateway") {
+      throw new CodexExtensionValidationError(
+        "该 Skill 由 Gateway 技能中心统一托管，请在技能中心开关或调整绑定范围",
+      );
     }
 
     await withTimeout(

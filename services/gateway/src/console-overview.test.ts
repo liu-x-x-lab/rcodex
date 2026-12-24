@@ -3,7 +3,7 @@ import test from "node:test";
 import { buildConsoleOverview } from "./console-overview.js";
 import type { RemoteSession } from "./session.js";
 import type { SessionSummary } from "./session-summary.js";
-import type { ServerHealthSnapshot } from "./server-health.js";
+import { buildServerHealthSnapshot, type ServerHealthSnapshot } from "./server-health.js";
 import type { UsageLedgerSummary } from "./usage-ledger.js";
 
 function session(input: Partial<RemoteSession> & Pick<RemoteSession, "id" | "title" | "workspacePath" | "status">): RemoteSession {
@@ -132,4 +132,34 @@ test("buildConsoleOverview 返回轻量首屏数据", () => {
   assert.equal(overview.serverLite.maxDiskUsedPercent, 96);
   assert.equal(overview.suggestions.length <= 5, true);
   assert.equal(overview.suggestions.some((item) => item.id === "server-risk"), true);
+});
+
+test("buildConsoleOverview 不将 macOS 高内存占用标为系统风险", async () => {
+  const now = new Date("2026-06-30T00:10:00.000Z");
+  const sampledHealth = await buildServerHealthSnapshot({
+    now,
+    gateway: {
+      host: "0.0.0.0",
+      port: 8787,
+      dataDir: "/data",
+      appReleaseDirectory: "/data",
+      allowedFilesystemRoots: [],
+    },
+    processInfo: { platform: "darwin" },
+    system: {
+      cpus: () => [],
+      loadavg: () => [0, 0, 0],
+      totalmem: () => 1_000,
+      freemem: () => 12,
+      networkInterfaces: () => ({}),
+    },
+    statfs: async () => ({ type: 0, bsize: 1, blocks: 100, bfree: 50, bavail: 50 }),
+    readDarwinVmStat: async () => undefined,
+  });
+  const overview = buildConsoleOverview({ now, sessions: [], summaries: {}, usageLedgerSummary, serverHealth: sampledHealth });
+
+  assert.equal(overview.serverLite.memoryUsedPercent, 98.8);
+  assert.equal(overview.health.status, "ok");
+  assert.equal(overview.health.riskCount, 0);
+  assert.equal(overview.suggestions.some((item) => item.id === "server-risk"), false);
 });

@@ -29,7 +29,7 @@ static const char *TAG = "wifi_comm";
 #define WIFI_SOFTAP_MAX_CONN    4
 #define WIFI_SOFTAP_SSID        "rCodex-Board"
 #define WIFI_MDNS_HOSTNAME      "rcodex-board"
-#define WIFI_MDNS_INSTANCE      "rCodex Cute Board"
+#define WIFI_MDNS_INSTANCE      "rCodex Board"
 
 static wifi_msg_cb_t s_msg_callback = NULL;
 static wifi_link_cb_t s_link_callback = NULL;

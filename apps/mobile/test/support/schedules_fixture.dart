@@ -150,6 +150,8 @@ class FakeSchedules extends ScheduleRepository {
     int offset = 0,
     String status = '',
     String search = '',
+    String? targetBotId,
+    String? targetGroupId,
   }) async {
     taskReads++;
     offsets.add(offset);

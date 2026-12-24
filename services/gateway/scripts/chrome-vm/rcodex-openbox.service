@@ -1,0 +1,17 @@
+[Unit]
+Description=rCodex Chrome Openbox window manager
+After=rcodex-xvfb.service
+Requires=rcodex-xvfb.service
+
+[Service]
+User=browser
+Group=browser
+Environment=DISPLAY=:99
+Environment=HOME=/home/browser
+ExecStart=/usr/bin/openbox
+Restart=always
+RestartSec=1
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

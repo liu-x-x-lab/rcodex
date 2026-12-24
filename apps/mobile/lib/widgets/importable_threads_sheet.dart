@@ -7,6 +7,7 @@ import '../models/remote_session.dart';
 import '../models/session_import_job.dart';
 import '../theme/app_settings_style.dart';
 import '../theme/app_theme_tokens.dart';
+import '../utils/navigation_guard.dart';
 import 'app_dialog.dart';
 import 'importable_thread_group.dart';
 import 'importable_thread_sources.dart';
@@ -34,6 +35,7 @@ class ImportableThreadsSheet extends StatefulWidget {
 
 class _ImportableThreadsSheetState extends State<ImportableThreadsSheet> {
   final _searchController = TextEditingController();
+  final AsyncActionGate _sourcesDialogGate = AsyncActionGate();
   late final Set<String> _expandedPaths = {
     if (widget.groups.isNotEmpty) widget.groups.first.workspacePath,
   };
@@ -127,13 +129,13 @@ class _ImportableThreadsSheetState extends State<ImportableThreadsSheet> {
                             tooltip: context.tr('导入说明'),
                             onPressed: _isImporting
                                 ? null
-                                : () {
+                                : () => _sourcesDialogGate.run(() {
                                     FocusScope.of(context).unfocus();
-                                    showImportableThreadSources(
+                                    return showImportableThreadSources(
                                       context,
                                       widget.sources,
                                     );
-                                  },
+                                  }),
                             icon: Icon(
                               Icons.info_outline_rounded,
                               size: 20,

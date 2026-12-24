@@ -94,7 +94,8 @@ if [ "$RUN_CHECKS" -eq 1 ]; then
     ELECTRON_BUILDER_CACHE="$cache_builder" \
     npm ci --prefix "$DESKTOP_ROOT"
   npm run check --prefix "$DESKTOP_ROOT"
-  npm audit --prefix "$DESKTOP_ROOT" --audit-level=low
+  # 仅审计打包进客户端的运行时生产依赖，避免 devDependencies 构建工具链误拦发版
+  npm audit --prefix "$DESKTOP_ROOT" --omit=dev --audit-level=low
 fi
 
 if [ "$REBUILD_IMAGE" -eq 1 ] || ! docker image inspect "$BUILDER_IMAGE" >/dev/null 2>&1; then
@@ -156,7 +157,10 @@ printf '%s\n' "$installer_type" | grep -q 'PE32 executable' \
 printf '%s\n' "$unpacked_type" | grep -q 'PE32+ executable.*x86-64' \
   || fail "Windows 主程序不是 PE32+ x86-64"
 
-asar_cli="$DESKTOP_ROOT/node_modules/@electron/asar/bin/asar.js"
+asar_cli="$DESKTOP_ROOT/node_modules/@electron/asar/bin/asar.mjs"
+if [ ! -f "$asar_cli" ]; then
+  asar_cli="$DESKTOP_ROOT/node_modules/@electron/asar/bin/asar.js"
+fi
 [ -f "$asar_cli" ] || fail "缺少 ASAR 校验工具"
 asar_list="$(node "$asar_cli" list "$asar")"
 printf '%s\n' "$asar_list" | grep -q '^/src/main\.js$' \

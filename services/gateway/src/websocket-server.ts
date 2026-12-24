@@ -1,17 +1,41 @@
+import { isGroupEvent } from "./botgroup/session-isolation.js";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createHash } from "node:crypto";
 import type http from "node:http";
 import { isAuthorizedRequest } from "./auth.js";
+import {
+  checkProtectedWebSocketUpgrade,
+  type AuthRateLimiter,
+} from "./auth-rate-limiter.js";
 import type { GatewayConfig } from "./config.js";
 import {
   filterServerMessageForClient,
   parseIncludeRaw,
   shouldDropServerMessageForClient,
 } from "./event-payload-filter.js";
-import type { ServerMessage } from "./protocol.js";
+import type {
+  BotGroupUpdatePayload,
+  PluginsChangedPayload,
+  ServerMessage,
+  SessionUsageUpdatedEventPayload,
+  TaskBotUpdatePayload,
+} from "./protocol.js";
 import { createErrorMessage, createErrorPayload, parseClientMessage } from "./protocol-runtime.js";
 import type { CodexSessionManager } from "./codex-session-manager.js";
 import { webSocketClientRegistry, type WebSocketClientRecord } from "./websocket-client-registry.js";
+
+export interface AttachGatewayWebSocketOptions {
+  onPushPresence?: (connection:string,id?:string) => void;
+  botGroupService?: {
+    onGroupUpdate: (listener: (notice: BotGroupUpdatePayload) => void) => () => void;
+  };
+  taskBotService?: {
+    onBotUpdate: (listener: (notice: TaskBotUpdatePayload) => void) => () => void;
+  };
+  onPluginsChanged?: (listener: (notice: PluginsChangedPayload) => void) => () => void;
+  onSessionUsageUpdated?: (listener: (notice: SessionUsageUpdatedEventPayload) => void) => () => void;
+  authRateLimiter?: AuthRateLimiter;
+}
 
 interface ClientSubscription {
   socket: WebSocket;
@@ -130,6 +154,7 @@ export function attachGatewayWebSocketServer(
   server: http.Server,
   config: GatewayConfig,
   sessionManager: CodexSessionManager,
+  options: AttachGatewayWebSocketOptions = {},
 ): WebSocketServer {
   const websocketServer = new WebSocketServer({
     noServer: true,
@@ -176,8 +201,12 @@ export function attachGatewayWebSocketServer(
     if (requestUrl.pathname !== "/ws") {
       return;
     }
-    if (!isAuthorizedRequest(request, config)) {
-      socket.destroy();
+    if (!checkProtectedWebSocketUpgrade(
+      request,
+      socket,
+      options.authRateLimiter,
+      isAuthorizedRequest(request, config),
+    )) {
       return;
     }
     websocketServer.handleUpgrade(request, socket, head, (websocket) => {
@@ -185,8 +214,52 @@ export function attachGatewayWebSocketServer(
     });
   });
 
-  sessionManager.onSessionEvent((message) => {
+  const unsubscribeSessions = sessionManager.onSessionEvent((message) => {
+    if (isGroupEvent(sessionManager, message)) return;
     broadcastMessage(clients, message);
+  });
+
+  const unsubscribeGroupUpdates = options.botGroupService?.onGroupUpdate((notice) => {
+    broadcastMessage(clients, {
+      type: "botgroup-update",
+      timestamp: new Date().toISOString(),
+      payload: notice,
+    });
+  });
+
+  const unsubscribeBotUpdates = options.taskBotService?.onBotUpdate((notice) => {
+    broadcastMessage(clients, {
+      type: "taskbot-update",
+      timestamp: new Date().toISOString(),
+      payload: notice,
+    });
+  });
+
+  const unsubscribePluginChanges = options.onPluginsChanged?.((notice) => {
+    broadcastMessage(clients, {
+      type: "plugins.changed",
+      timestamp: new Date().toISOString(),
+      payload: notice,
+    });
+  });
+
+  const unsubscribeUsageUpdates = options.onSessionUsageUpdated?.((notice) => {
+    if (notice.sessionId.startsWith("local:")) return;
+    if (isGroupEvent(sessionManager, notice)) return;
+    broadcastMessage(clients, {
+      type: "session.usage.updated",
+      sessionId: notice.sessionId,
+      timestamp: notice.updatedAt,
+      payload: notice,
+    });
+  });
+
+  websocketServer.on("close", () => {
+    unsubscribeSessions();
+    unsubscribeGroupUpdates?.();
+    unsubscribeBotUpdates?.();
+    unsubscribePluginChanges?.();
+    unsubscribeUsageUpdates?.();
   });
 
   websocketServer.on("connection", (socket, request) => {
@@ -197,13 +270,14 @@ export function attachGatewayWebSocketServer(
 
     const requestUrl = new URL(request.url ?? "/ws", `http://${request.headers.host ?? "127.0.0.1"}`);
     const sessionId = requestUrl.searchParams.get("sessionId")?.trim() || undefined;
+    const groupOnly = !!sessionId && isGroupEvent(sessionManager, { sessionId });
     const includeRaw = parseIncludeRaw(requestUrl.searchParams.get("includeRaw"), false);
     const clientRecord = webSocketClientRegistry.register({
       endpoint: "session",
       clientType: requestUrl.searchParams.get("clientType"),
       clientInstanceId: requestUrl.searchParams.get("clientInstanceId"),
       viewId: requestUrl.searchParams.get("viewId"),
-      sessionId,
+      sessionId: groupOnly ? undefined : sessionId,
       includeRaw,
       userAgent: headerString(request.headers["user-agent"]),
       remoteAddress: request.socket.remoteAddress,
@@ -217,13 +291,20 @@ export function attachGatewayWebSocketServer(
       summaryOnly: requestUrl.searchParams.get("subscription") === "summary",
       sentMessageKeyQueue: [],
     };
-    const unsubscribeExternalSync = acquireExternalSync(sessionId);
+    const unsubscribeExternalSync = groupOnly
+      ? undefined : acquireExternalSync(sessionId);
 
+    const touchPush = () => {
+      if (clientRecord.clientType === "app") options.onPushPresence?.(clientRecord.connectionId,
+        requestUrl.searchParams.get("deviceId") ?? clientRecord.clientInstanceId);
+    };
+    touchPush();
     clients.add(subscription);
     sendMessage(socket, createGatewayReadyMessage(config, clientRecord.connectionId));
 
     socket.on("close", () => {
       unsubscribeExternalSync?.();
+      options.onPushPresence?.(clientRecord.connectionId);
       webSocketClientRegistry.unregister(clientRecord.connectionId);
       clients.delete(subscription);
     });
@@ -244,6 +325,7 @@ export function attachGatewayWebSocketServer(
         return;
       }
 
+      touchPush();
       if (parsed.message.type === "ping") {
         sendMessage(socket, {
           type: "pong",

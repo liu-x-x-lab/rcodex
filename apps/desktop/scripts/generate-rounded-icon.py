@@ -35,11 +35,19 @@ def rounded_mask(size: int) -> Image.Image:
     return mask.resize((size, size), LANCZOS)
 
 
-def render_icon(source: Path) -> Image.Image:
+def prepare_base_icon(source: Path) -> Image.Image:
     image = Image.open(source).convert("RGBA")
     if image.size != (1024, 1024):
         raise RuntimeError(f"Desktop 源图尺寸必须为 1024 x 1024，实际为 {image.size}")
+    if image.getchannel("A").getextrema()[0] < 255:
+        paper = Image.new("RGBA", image.size, (250, 249, 246, 255))
+        paper.alpha_composite(image)
+        return paper
+    return image
 
+
+def render_icon(source: Path) -> Image.Image:
+    image = prepare_base_icon(source)
     alpha = ImageChops.multiply(image.getchannel("A"), rounded_mask(image.width))
     image.putalpha(alpha)
     return image
@@ -67,7 +75,7 @@ def generate() -> None:
 
 def verify() -> None:
     failures: list[str] = []
-    source = Image.open(SOURCE_ICON).convert("RGBA")
+    source = prepare_base_icon(SOURCE_ICON)
 
     if not PNG_TARGET.exists():
         failures.append(f"缺少 PNG 图标: {PNG_TARGET}")

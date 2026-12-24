@@ -1,14 +1,91 @@
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 const DIRECT_PATHS = new Set(["/", "/console", "/console/"]);
+const LOCAL_PROXY_HOST = "127.0.0.1";
+export const LOOPBACK_HOSTS = new Set([
+  "127.0.0.1",
+  "localhost",
+  "::1",
+  "[::1]",
+  "[::ffff:7f00:1]",
+]);
+
+export function isLoopbackHost(hostname) {
+  const normalized = String(hostname || "").trim().toLowerCase();
+  if (!normalized) return false;
+  if (LOOPBACK_HOSTS.has(normalized)) return true;
+  return normalized.startsWith("127.");
+}
+
+export function isLoopbackUrl(rawValue) {
+  const url = parseUrlInput(rawValue);
+  if (!url) return false;
+  return isLoopbackHost(url.hostname);
+}
 const RELAY_HOST = "relay.rcodex.org";
 const RELAY_PATH_PATTERN = /^\/(gw-[a-f0-9]{16})(?:\/console)?\/?$/;
 const SCHEME_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i;
 
-function relayGatewayId(url) {
-  if (url.protocol !== "https:" || url.hostname !== RELAY_HOST || url.port) {
+function parseUrlInput(rawValue) {
+  if (rawValue instanceof URL) return rawValue;
+  const text = String(rawValue ?? "").trim();
+  if (!text) return null;
+  try {
+    return new URL(text);
+  } catch {
+    return null;
+  }
+}
+
+export function relayGatewayId(rawValue) {
+  const url = parseUrlInput(rawValue);
+  if (!url) return "";
+  if (
+    url.protocol !== "https:"
+    || url.hostname !== RELAY_HOST
+    || url.port
+    || url.username
+    || url.password
+    || url.search
+    || url.hash
+  ) {
     return "";
   }
   return RELAY_PATH_PATTERN.exec(url.pathname)?.[1] || "";
+}
+
+export function parseLocalProxyGatewayOrigin(rawValue) {
+  const url = parseUrlInput(rawValue);
+  if (!url) return null;
+  if (
+    url.protocol !== "http:"
+    || url.hostname !== LOCAL_PROXY_HOST
+    || !url.port
+    || url.username
+    || url.password
+    || url.search
+    || url.hash
+  ) {
+    return null;
+  }
+  const port = Number(url.port);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    return null;
+  }
+  const gatewayId = RELAY_PATH_PATTERN.exec(url.pathname)?.[1] || "";
+  if (!gatewayId) {
+    return null;
+  }
+  const prefix = `/${gatewayId}`;
+  return {
+    gatewayId,
+    origin: url.origin,
+    prefix,
+    baseOrigin: `${url.origin}${prefix}`,
+  };
+}
+
+export function isLocalProxyGatewayOrigin(rawValue) {
+  return Boolean(parseLocalProxyGatewayOrigin(rawValue));
 }
 
 export function normalizeGatewayOrigin(rawValue) {
@@ -61,14 +138,30 @@ export function normalizeGatewayOrigin(rawValue) {
   return url.origin;
 }
 
+function resolveGatewayBase(baseUrl) {
+  const localProxy = parseLocalProxyGatewayOrigin(baseUrl);
+  if (localProxy) {
+    return {
+      webOrigin: localProxy.origin,
+      routePrefix: localProxy.prefix,
+      baseOrigin: localProxy.baseOrigin,
+    };
+  }
+  const normalized = normalizeGatewayOrigin(baseUrl);
+  const url = new URL(normalized);
+  return {
+    webOrigin: url.origin,
+    routePrefix: relayGatewayId(url) ? url.pathname : "",
+    baseOrigin: normalized,
+  };
+}
+
 export function gatewayWebOrigin(baseUrl) {
-  return new URL(normalizeGatewayOrigin(baseUrl)).origin;
+  return resolveGatewayBase(baseUrl).webOrigin;
 }
 
 export function gatewayRoutePrefix(baseUrl) {
-  const normalized = normalizeGatewayOrigin(baseUrl);
-  const url = new URL(normalized);
-  return relayGatewayId(url) ? url.pathname : "";
+  return resolveGatewayBase(baseUrl).routePrefix;
 }
 
 export function gatewayStoragePartition(baseUrl) {
@@ -88,17 +181,17 @@ export function isUrlWithinGatewayScope(targetUrl, baseUrl) {
   if (!ALLOWED_PROTOCOLS.has(target.protocol)) {
     return false;
   }
-  if (target.origin !== gatewayWebOrigin(baseUrl)) {
+  const scope = resolveGatewayBase(baseUrl);
+  if (target.origin !== scope.webOrigin) {
     return false;
   }
-  const prefix = gatewayRoutePrefix(baseUrl);
-  return !prefix
-    || target.pathname === prefix
-    || target.pathname.startsWith(`${prefix}/`);
+  return !scope.routePrefix
+    || target.pathname === scope.routePrefix
+    || target.pathname.startsWith(`${scope.routePrefix}/`);
 }
 
-function gatewayRouteUrl(baseUrl, route) {
-  const normalized = normalizeGatewayOrigin(baseUrl);
+export function gatewayRouteUrl(baseUrl, route) {
+  const normalized = resolveGatewayBase(baseUrl).baseOrigin;
   const suffix = String(route || "").startsWith("/") ? route : `/${route}`;
   return `${normalized}${suffix}`;
 }

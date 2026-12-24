@@ -1,0 +1,1863 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+/* 石墨不设置 data-accent；彩色主题的运行标记继续跟随主题强调色。 */
+@custom-variant dark-graphite (&:is(.dark:not([data-accent]) *));
+
+@theme inline {
+  /* 紧凑模型网格与默认栏共用等宽标识字号。 */
+  --text-model-id: 12.5px;
+  --tracking-ui: var(--rc-tracking-ui);
+  --font-heading: var(--font-sans);
+  --font-sans: var(--rc-font-sans);
+  --font-mono: var(--rc-font-mono);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-border: var(--destructive-border);
+  --color-danger: var(--destructive);
+  --color-danger-foreground: var(--destructive-foreground);
+  --color-danger-soft: var(--destructive-soft);
+  --color-danger-border: var(--destructive-border);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-soft: var(--info-soft);
+  --color-info-border: var(--info-border);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-border: var(--warning-border);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-success-border: var(--success-border);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* 极简中性灰白 / 柔和炭灰语义色板：弱化框线、靠层次与留白组织界面 */
+/* Tailwind 内联工具类与插件读取的根变量共用同一套平台字族。 */
+:root[data-platform="mac"] {
+  --rc-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "PingFang TC", "PingFang HK", "Hiragino Sans GB", sans-serif;
+  --rc-font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, "PingFang SC", "PingFang TC", "Hiragino Sans GB", monospace;
+  --rc-brand-spacing: -0.02em;
+  --tracking-tight: -0.02em;
+  --rc-font-synthesis-weight: none;
+  font-synthesis-weight: var(--rc-font-synthesis-weight);
+}
+
+:root {
+  /* 标题、正文与辅助信息共用七阶字号，字距同时供原生 CSS 和 Tailwind 使用。 */
+  --rc-type-display: 1.5rem;
+  --rc-type-title: 1.125rem;
+  --rc-type-page-title: 1rem;
+  --rc-type-section: 0.875rem;
+  --rc-type-body: 0.8125rem;
+  --rc-type-callout: 0.75rem;
+  --rc-type-caption: 0.6875rem;
+  --rc-tracking-ui: -0.01em;
+  --tracking-ui: var(--rc-tracking-ui);
+  --rc-font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --rc-font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace;
+  color-scheme: light;
+  --background: #f2f1ec;
+  --foreground: oklch(0.18 0.004 90);
+  --card: #ffffff;
+  --surface-shadow: 0 1px 2px rgb(20 20 19 / 3%);
+  --card-foreground: oklch(0.18 0.004 90);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.18 0.004 90);
+  --primary: oklch(0.22 0.004 90);
+  --primary-foreground: oklch(0.985 0 0);
+  --brand-dot: #D94E2A;
+  --secondary: #ecebe5;
+  --secondary-foreground: oklch(0.22 0.004 90);
+  --muted: #f3f2ed;
+  --muted-foreground: oklch(0.5 0.004 90);
+  --accent: oklch(0.94 0.003 90);
+  --accent-foreground: oklch(0.2 0.004 90);
+  /* 四态语义色（Info / Success / Warning / Danger，含 soft 与 border 配套） */
+  --info: #1D4ED8;
+  --info-foreground: #1D4ED8;
+  --info-soft: #EFF6FF;
+  --info-border: #BFDBFE;
+  --destructive: #C23B32;
+  --destructive-foreground: #C23B32;
+  --destructive-soft: #FEF2F2;
+  --destructive-border: #FECACA;
+  --warning: oklch(0.73 0.15 72);
+  --warning-foreground: #B45309;
+  --warning-soft: #FFFBEB;
+  --warning-border: #FDE68A;
+  --success: #1F7A4D;
+  --success-foreground: #1F7A4D;
+  --success-soft: #ECFDF3;
+  --success-border: #BBF7D0;
+  --border: oklch(0.91 0.003 90);
+  --input: oklch(0.9 0.003 90);
+  --ring: oklch(0.65 0.006 90);
+  --chart-1: oklch(0.62 0.14 250);
+  --chart-2: oklch(0.64 0.14 155);
+  --chart-3: oklch(0.72 0.14 75);
+  --chart-4: oklch(0.62 0.15 305);
+  --chart-5: oklch(0.62 0.16 20);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.962 0.002 90);
+  --sidebar-foreground: oklch(0.22 0.004 90);
+  --sidebar-primary: oklch(0.22 0.004 90);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.928 0.003 90);
+  --sidebar-accent-foreground: oklch(0.18 0.004 90);
+  --sidebar-border: oklch(0.915 0.003 90);
+  --sidebar-ring: oklch(0.65 0.006 90);
+  /* 协作指派流动与弹簧动效 Token */
+  --handoff-spring: cubic-bezier(0.22, 1.36, 0.36, 1);
+  --handoff-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* 记忆共治专属语义 Token（Diff / 四域 / 置顶记忆） */
+  --memory-diff-add-bg: #ECFDF3;
+  --memory-diff-add-fg: #14532D;
+  --memory-diff-add-gutter: #DCFCE7;
+  --memory-diff-del-bg: #FEF2F2;
+  --memory-diff-del-fg: #991B1B;
+  --memory-diff-del-gutter: #FEE2E2;
+  --memory-domain-project-bg: var(--info-soft);
+  --memory-domain-project-fg: var(--info-foreground);
+  --memory-domain-project-border: var(--info-border);
+  --memory-domain-group-bg: #F3F0FF;
+  --memory-domain-group-fg: #5B21B6;
+  --memory-domain-group-border: #DDD6FE;
+  --memory-domain-bot-bg: #ECFDF5;
+  --memory-domain-bot-fg: #047857;
+  --memory-domain-bot-border: #A7F3D0;
+  --memory-domain-user-bg: #F4F4F5;
+  --memory-domain-user-fg: #3F3F46;
+  --memory-domain-user-border: #E4E4E7;
+  --memory-pin-bg: var(--warning-soft);
+  --memory-pin-fg: var(--warning-foreground);
+  --memory-pin-border: var(--warning-border);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0e0f12;
+  --foreground: oklch(0.96 0.004 256);
+  --card: #181a1f;
+  --surface-shadow: 0 0 transparent;
+  --card-foreground: oklch(0.96 0.004 256);
+  --popover: oklch(0.296 0.01 256);
+  --popover-foreground: oklch(0.96 0.004 256);
+  --primary: oklch(0.948 0.005 256);
+  --primary-foreground: oklch(0.156 0.006 256);
+  --brand-dot: #F06440;
+  --secondary: #22252c;
+  --secondary-foreground: oklch(0.945 0.004 256);
+  --muted: #22252c;
+  --muted-foreground: oklch(0.745 0.01 256);
+  --accent: oklch(0.348 0.011 256);
+  --accent-foreground: oklch(0.96 0.004 256);
+  /* 暗色四态语义色（Info / Success / Warning / Danger，含 soft 与 border 配套） */
+  --info: #60ADFF;
+  --info-foreground: #A8D4FF;
+  --info-soft: rgba(96, 173, 255, 0.19);
+  --info-border: rgba(96, 173, 255, 0.44);
+  --destructive: #FB7474;
+  --destructive-foreground: #FFB3B3;
+  --destructive-soft: rgba(251, 116, 116, 0.20);
+  --destructive-border: rgba(251, 116, 116, 0.46);
+  --warning: oklch(0.8 0.155 78);
+  --warning-foreground: #FCD34D;
+  --warning-soft: rgba(251, 191, 36, 0.20);
+  --warning-border: rgba(251, 191, 36, 0.48);
+  --success: #40DD8E;
+  --success-foreground: #7AEFB5;
+  --success-soft: rgba(64, 221, 142, 0.18);
+  --success-border: rgba(64, 221, 142, 0.40);
+  --border: oklch(0.95 0.01 256 / 17%);
+  --input: oklch(0.96 0.01 256 / 28%);
+  --ring: oklch(0.81 0.014 256);
+  --chart-1: oklch(0.73 0.155 250);
+  --chart-2: oklch(0.75 0.155 155);
+  --chart-3: oklch(0.82 0.145 78);
+  --chart-4: oklch(0.75 0.155 302);
+  --chart-5: oklch(0.73 0.165 22);
+  --sidebar: oklch(0.192 0.007 256);
+  --sidebar-foreground: oklch(0.936 0.005 256);
+  --sidebar-primary: oklch(0.948 0.005 256);
+  --sidebar-primary-foreground: oklch(0.156 0.006 256);
+  --sidebar-accent: oklch(0.302 0.01 256);
+  --sidebar-accent-foreground: oklch(0.975 0.003 256);
+  --sidebar-border: oklch(0.95 0.01 256 / 15%);
+  --sidebar-ring: oklch(0.81 0.014 256);
+  --memory-diff-add-bg: rgba(34, 197, 94, 0.16);
+  --memory-diff-add-fg: #86EFAC;
+  --memory-diff-add-gutter: rgba(34, 197, 94, 0.24);
+  --memory-diff-del-bg: rgba(239, 68, 68, 0.17);
+  --memory-diff-del-fg: #FCA5A5;
+  --memory-diff-del-gutter: rgba(239, 68, 68, 0.26);
+  --memory-domain-group-bg: rgba(167, 139, 250, 0.18);
+  --memory-domain-group-fg: #D0C4FF;
+  --memory-domain-group-border: rgba(167, 139, 250, 0.38);
+  --memory-domain-bot-bg: rgba(52, 211, 153, 0.17);
+  --memory-domain-bot-fg: #7AEFB5;
+  --memory-domain-bot-border: rgba(52, 211, 153, 0.36);
+  --memory-domain-user-bg: rgba(232, 237, 245, 0.12);
+  --memory-domain-user-fg: #E2E6EC;
+  --memory-domain-user-border: rgba(232, 237, 245, 0.24);
+}
+
+/* 可选主题强调色（支持浅色/暗色双态平滑联动 --primary / --ring / --sidebar-primary） */
+:root[data-accent="blue"] {
+  --primary: oklch(0.546 0.215 262.88);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.62 0.19 262.88);
+  --sidebar-primary: oklch(0.546 0.215 262.88);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-ring: oklch(0.62 0.19 262.88);
+}
+.dark[data-accent="blue"] {
+  --primary: oklch(0.685 0.169 258.3);
+  --primary-foreground: oklch(0.16 0.02 258);
+  --ring: oklch(0.685 0.169 258.3);
+  --sidebar-primary: oklch(0.685 0.169 258.3);
+  --sidebar-primary-foreground: oklch(0.16 0.02 258);
+  --sidebar-ring: oklch(0.685 0.169 258.3);
+}
+
+:root[data-accent="emerald"] {
+  --primary: oklch(0.54 0.145 162);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.6 0.14 162);
+  --sidebar-primary: oklch(0.54 0.145 162);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-ring: oklch(0.6 0.14 162);
+}
+.dark[data-accent="emerald"] {
+  --primary: oklch(0.7 0.145 162);
+  --primary-foreground: oklch(0.16 0.02 162);
+  --ring: oklch(0.7 0.145 162);
+  --sidebar-primary: oklch(0.7 0.145 162);
+  --sidebar-primary-foreground: oklch(0.16 0.02 162);
+  --sidebar-ring: oklch(0.7 0.145 162);
+}
+
+:root[data-accent="violet"] {
+  --primary: oklch(0.54 0.21 288);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.62 0.19 288);
+  --sidebar-primary: oklch(0.54 0.21 288);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-ring: oklch(0.62 0.19 288);
+}
+.dark[data-accent="violet"] {
+  --primary: oklch(0.71 0.175 288);
+  --primary-foreground: oklch(0.16 0.02 288);
+  --ring: oklch(0.71 0.175 288);
+  --sidebar-primary: oklch(0.71 0.175 288);
+  --sidebar-primary-foreground: oklch(0.16 0.02 288);
+  --sidebar-ring: oklch(0.71 0.175 288);
+}
+
+:root[data-accent="amber"] {
+  --primary: oklch(0.58 0.16 58);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.65 0.15 58);
+  --sidebar-primary: oklch(0.58 0.16 58);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-ring: oklch(0.65 0.15 58);
+}
+.dark[data-accent="amber"] {
+  --primary: oklch(0.76 0.15 68);
+  --primary-foreground: oklch(0.18 0.02 60);
+  --ring: oklch(0.76 0.15 68);
+  --sidebar-primary: oklch(0.76 0.15 68);
+  --sidebar-primary-foreground: oklch(0.18 0.02 60);
+  --sidebar-ring: oklch(0.76 0.15 68);
+}
+
+/* 彩色强调主题下 Logo 跃迁圆点跟随主题主色；默认石墨保持朱砂橘点睛 */
+:root[data-accent] {
+  --brand-dot: var(--primary);
+}
+
+/* Desktop 外壳顶部已承载品牌栏：展开态隐藏顶部空栏并将折叠钮并入「工作区」行右侧，icon 折叠态顶部居中恢复极简 32px 按钮；Web 端原样保留 */
+:root[data-desktop-shell="1"] [data-desktop-hide-brand="true"] {
+  display: none;
+}
+
+:root[data-desktop-shell="1"] [data-desktop-sidebar-header="true"] {
+  display: none;
+}
+
+:root[data-desktop-shell="1"] [data-desktop-sidebar-content="true"] {
+  padding-top: 0.5rem;
+}
+
+:root[data-desktop-shell="1"] [data-desktop-first-group="true"] {
+  padding-top: 0;
+}
+
+:root[data-desktop-shell="1"] [data-desktop-workspace-row="true"] {
+  display: flex;
+  height: 1.75rem;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 0.125rem;
+}
+
+:root[data-desktop-shell="1"] [data-desktop-workspace-trigger="true"] {
+  display: inline-flex;
+}
+
+:root[data-desktop-shell="1"] [data-collapsible="icon"] [data-desktop-sidebar-header="true"] {
+  display: flex;
+  padding: 0.5rem 0.5rem 0.25rem;
+  align-items: center;
+}
+
+:root[data-desktop-shell="1"] [data-collapsible="icon"] [data-desktop-sidebar-header-row="true"] {
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+}
+
+:root[data-desktop-shell="1"] [data-collapsible="icon"] [data-desktop-header-trigger="true"] {
+  width: 2rem;
+  height: 2rem;
+}
+
+:root[data-desktop-shell="1"] [data-collapsible="icon"] [data-desktop-sidebar-content="true"] {
+  padding-top: 0;
+}
+
+:root[data-desktop-shell="1"] [data-collapsible="icon"] [data-desktop-workspace-row="true"],
+:root[data-desktop-shell="1"] [data-collapsible="icon"] [data-desktop-workspace-trigger="true"] {
+  display: none;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover,
+  *[data-scrolling="true"] {
+    scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background-clip: content-box;
+    transition: background-color 180ms ease;
+  }
+  *:hover::-webkit-scrollbar-thumb,
+  *[data-scrolling="true"]::-webkit-scrollbar-thumb {
+    background-color: color-mix(in oklch, var(--foreground) 20%, transparent);
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklch, var(--foreground) 36%, transparent);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    overscroll-behavior: none;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  html {
+    @apply font-sans;
+  }
+  /* 等宽输入框中的提示语统一使用无衬线字体，避免中文回退为系统等宽宋体 */
+  input::placeholder,
+  textarea::placeholder {
+    font-family: var(--font-sans);
+  }
+}
+
+/* 对话与文档 Markdown 排版 */
+.rc-prose {
+  font-size: 0.875rem;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.rc-prose > :first-child {
+  margin-top: 0;
+}
+.rc-prose > :last-child {
+  margin-bottom: 0;
+}
+.rc-prose p {
+  margin: 0.5rem 0;
+}
+.rc-prose h1,
+.rc-prose h2,
+.rc-prose h3,
+.rc-prose h4 {
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 1rem;
+  margin-bottom: 0.45rem;
+}
+.rc-prose h1 {
+  font-size: var(--rc-type-title);
+  letter-spacing: -0.015em;
+}
+.rc-prose h2 {
+  font-size: var(--rc-type-page-title);
+  letter-spacing: var(--tracking-ui);
+}
+.rc-prose h3 {
+  font-size: 0.90625rem;
+  letter-spacing: -0.005em;
+}
+.rc-prose ul,
+.rc-prose ol {
+  margin: 0.45rem 0;
+  padding-left: 1.25rem;
+}
+.rc-prose ul {
+  list-style: disc;
+}
+.rc-prose ol {
+  list-style: decimal;
+}
+.rc-prose li {
+  margin: 0.2rem 0;
+}
+.rc-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  background: var(--muted);
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+}
+.rc-prose pre {
+  margin: 0.65rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.6rem;
+  background: var(--muted);
+  overflow-x: auto;
+}
+.rc-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+.rc-prose blockquote {
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+.rc-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65rem 0;
+  font-size: 0.8125rem;
+}
+.rc-prose th,
+.rc-prose td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.rc-prose th {
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.rc-prose a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 蓝紫星光粒子流推理强度胶囊滑轨（Fast 模式粒子加速至 1.5s，xhigh/max 切极光紫红） */
+.rc-effort-track {
+  --effort-height: 36px;
+  --effort-progress: 0;
+  --effort-thumb: 28px;
+  --effort-inset: 18px;
+  --effort-center: calc(var(--effort-inset) + (100% - var(--effort-inset) * 2) * var(--effort-progress));
+  position: relative;
+  height: var(--effort-height);
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--muted), var(--border) 28%);
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 8%);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.dark .rc-effort-track {
+  background: rgb(255 255 255 / 7%);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 42%), 0 0 0 1px rgb(255 255 255 / 6%);
+}
+
+.rc-effort-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(100%, calc(var(--effort-center) + var(--effort-thumb) / 2 + 4px));
+  overflow: hidden;
+  border-radius: inherit;
+  background-color: #6366f1;
+  background-image: linear-gradient(90deg, #4b61e8 0%, #7d5cf6 56%, #b56df5 100%);
+  box-shadow: 0 0 16px rgb(125 92 246 / 35%);
+  pointer-events: none;
+  transition: width 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.rc-effort-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: calc(100% + 240px);
+  background-image:
+    radial-gradient(circle at 22px 11px, rgb(255 255 255 / 92%) 0 1.35px, transparent 2.1px),
+    radial-gradient(circle at 46px 25px, rgb(255 255 255 / 72%) 0 1.1px, transparent 1.8px),
+    radial-gradient(circle at 18px 21px, rgb(255 255 255 / 54%) 0 0.95px, transparent 1.6px);
+  background-size: 120px 36px, 80px 36px, 60px 36px;
+  background-repeat: repeat-x;
+  pointer-events: none;
+  will-change: transform;
+  animation: rc-effort-star-flow 4.2s linear infinite;
+  animation-play-state: paused;
+}
+
+.rc-effort-track.is-ultra .rc-effort-fill {
+  background-image: linear-gradient(90deg, #5b45e0 0%, #9333ea 54%, #d946ef 100%);
+  box-shadow: 0 0 20px rgb(168 85 247 / 48%);
+}
+
+.rc-effort-track.is-ultra .rc-effort-fill::after {
+  background-image:
+    radial-gradient(circle at 22px 11px, rgb(255 255 255 / 95%) 0 1.4px, transparent 2.2px),
+    radial-gradient(circle at 46px 25px, rgb(255 255 255 / 78%) 0 1.15px, transparent 1.9px),
+    radial-gradient(circle at 18px 21px, rgb(255 255 255 / 60%) 0 1px, transparent 1.7px);
+}
+
+.rc-effort-track:hover .rc-effort-fill::after,
+.rc-effort-track:focus-within .rc-effort-fill::after,
+.rc-effort-track.is-dragging .rc-effort-fill::after,
+.rc-effort-track.is-fast .rc-effort-fill::after,
+.rc-effort-track.is-ultra .rc-effort-fill::after {
+  animation-play-state: running;
+}
+
+.rc-effort-track.is-fast .rc-effort-fill::after {
+  animation-duration: 1.5s;
+}
+
+.rc-effort-track.is-dragging .rc-effort-fill,
+.rc-effort-track.is-dragging .rc-effort-thumb {
+  transition: none;
+}
+
+.rc-effort-thumb {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--effort-center) - var(--effort-thumb) / 2);
+  width: var(--effort-thumb);
+  height: var(--effort-thumb);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgb(15 23 42 / 22%), 0 0 0 1px rgb(255 255 255 / 65%);
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: left 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes rc-effort-star-flow {
+  from {
+    transform: translate3d(-240px, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-effort-fill,
+  .rc-effort-fill::after,
+  .rc-effort-thumb,
+  .rc-bot-motion-idle,
+  .rc-bot-motion-warming,
+  .rc-bot-motion-thinking,
+  .rc-bot-motion-working,
+  .rc-bot-motion-patrolling,
+  .rc-bot-motion-resting,
+  .rc-bot-motion-celebrating,
+  .rc-bg-msg-enter,
+  .rc-bg-spotlight,
+  .rc-bg-shimmer,
+  .rc-bg-relay-arrow,
+  .rc-bg-origin-ripple,
+  .rc-bg-origin-shell,
+  .rc-bg-branch-track,
+  .rc-bg-branch-beam,
+  .rc-bg-branch-dash-waiting,
+  .rc-bg-branch-dot-target,
+  .rc-bg-handoff-card,
+  .rc-bg-handoff-card::before,
+  .rc-bg-handoff-cards::before,
+  .rc-bg-avatar-ring,
+  .rc-bg-collapse,
+  .rc-dream-hero::after,
+  .rc-dream-emblem {
+    animation: none !important;
+    transition: none !important;
+  }
+  .rc-bg-branch-beam {
+    opacity: 0 !important;
+  }
+  .rc-bg-shimmer {
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: var(--foreground);
+  }
+}
+
+/* 小助手状态伴随头像微动效（纯 transform，零重排） */
+@keyframes rc-bot-breathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.012); }
+}
+
+@keyframes rc-bot-warm {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(-1.2deg); }
+}
+
+@keyframes rc-bot-work {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.8px) scale(1.006); }
+}
+
+@keyframes rc-bot-patrol {
+  0%, 100% { transform: rotate(0deg) translateX(0); }
+  35% { transform: rotate(-1.5deg) translateX(-2.5px); }
+  70% { transform: rotate(1.5deg) translateX(2.5px); }
+}
+
+@keyframes rc-bot-rest {
+  0%, 100% { transform: scaleY(1) translateY(0); }
+  50% { transform: scaleY(1.02) translateY(-1.5px); }
+}
+
+@keyframes rc-bot-celebrate {
+  0%, 100% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-5px) scale(1.03); }
+}
+
+.rc-bot-motion-idle { animation: rc-bot-breathe 3.8s ease-in-out infinite; }
+.rc-bot-motion-warming { animation: rc-bot-warm 1.3s ease-in-out infinite; }
+.rc-bot-motion-thinking { animation: rc-bot-breathe 2.4s ease-in-out infinite; }
+.rc-bot-motion-working { animation: rc-bot-work 0.6s ease-in-out infinite; }
+.rc-bot-motion-patrolling { animation: rc-bot-patrol 2.6s ease-in-out infinite; }
+.rc-bot-motion-resting { animation: rc-bot-rest 4.6s ease-in-out infinite; }
+.rc-bot-motion-celebrating { animation: rc-bot-celebrate 0.9s ease-in-out infinite; }
+
+/* BOT 群聊演示级微动效（仅作用于新消息与实时工作态，历史列表零常驻开销） */
+@keyframes rc-bg-msg-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.rc-bg-msg-enter {
+  animation: rc-bg-msg-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes rc-bg-spotlight {
+  0% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+  18% {
+    background-color: color-mix(in oklch, var(--primary) 7%, transparent);
+    box-shadow:
+      0 0 0 2px color-mix(in oklch, var(--primary) 38%, transparent),
+      0 0 18px color-mix(in oklch, var(--primary) 16%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.rc-bg-spotlight {
+  animation: rc-bg-spotlight 1.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rc-bg-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease-out;
+}
+
+.rc-bg-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.rc-bg-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes rc-bg-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.rc-bg-shimmer {
+  background-image: linear-gradient(
+    100deg,
+    color-mix(in oklch, var(--foreground) 72%, transparent) 0%,
+    color-mix(in oklch, var(--foreground) 72%, transparent) 36%,
+    var(--primary) 50%,
+    color-mix(in oklch, var(--foreground) 72%, transparent) 64%,
+    color-mix(in oklch, var(--foreground) 72%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: rc-bg-shimmer 2.2s linear infinite;
+}
+
+/* 收起态接力摘要条微动流光箭头（仅协作进行中 3px 轻柔右移呼吸） */
+@keyframes rc-bg-relay-arrow-nudge {
+  0%, 100% {
+    transform: translateX(0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(3px);
+    opacity: 1;
+  }
+}
+
+.rc-bg-relay-arrow[data-running="true"] {
+  color: var(--primary);
+  animation: rc-bg-relay-arrow-nudge 1.6s ease-in-out infinite;
+}
+
+/* 协作指派展开区：起点发力 → SVG 三次贝塞尔流光 → 卡片弹性落位 */
+.rc-bg-origin-shell {
+  transition: box-shadow 220ms ease;
+}
+
+.rc-bg-handoff-stage[data-has-running="true"] .rc-bg-origin-shell {
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 34%, transparent);
+}
+
+@keyframes rc-bg-origin-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  60% {
+    opacity: 0.28;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes rc-bg-origin-pop {
+  0% { transform: scale(0.92); }
+  45% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+.rc-bg-origin-ripple {
+  opacity: 0;
+}
+
+.rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-origin-ripple {
+  animation: rc-bg-origin-ripple 460ms var(--handoff-ease-out) both;
+}
+
+.rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-origin-shell {
+  animation: rc-bg-origin-pop 340ms var(--handoff-spring) both;
+}
+
+/* SVG 三次贝塞尔曲线轨道与三态路径语言 */
+.rc-bg-branch-track {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  transition: stroke 260ms ease, opacity 260ms ease;
+}
+
+.rc-bg-branch-track[data-state="running"] {
+  /* 使用 sRGB 混色，避免暗色 --border(256°) 在 OKLCH 下把绿/琥珀等主题色拽偏成青紫 */
+  stroke: color-mix(in srgb, var(--primary) 44%, var(--border));
+}
+
+.rc-bg-branch-track[data-state="waiting_approval"] {
+  stroke: color-mix(in srgb, var(--warning) 36%, var(--border));
+}
+
+.rc-bg-branch-track[data-state="completed"],
+.rc-bg-branch-track[data-state="idle"] {
+  stroke: color-mix(in srgb, var(--border) 95%, transparent);
+}
+
+.rc-bg-branch-track[data-state="queued"] {
+  stroke: color-mix(in srgb, var(--muted-foreground) 58%, var(--border));
+  stroke-dasharray: 3 3;
+}
+
+.rc-bg-branch-track[data-state="failed"],
+.rc-bg-branch-track[data-state="interrupted"] {
+  stroke: color-mix(in srgb, var(--destructive) 58%, var(--border));
+}
+
+.rc-bg-branch-track[data-state="skipped"] {
+  stroke: color-mix(in srgb, var(--muted-foreground) 78%, var(--border));
+  stroke-dasharray: 2 3;
+}
+
+@keyframes rc-bg-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 待审批叠加清晰琥珀虚线，避免与 pathLength="1" 动画冲突 */
+.rc-bg-branch-dash-waiting {
+  fill: none;
+  stroke: color-mix(in srgb, var(--warning) 82%, var(--border));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 4 3.5;
+  opacity: 1;
+}
+
+.rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-branch-dash-waiting {
+  animation: rc-bg-fade-in 220ms ease-out both;
+  animation-delay: calc(230ms + var(--branch-index, 0) * 75ms);
+}
+
+@keyframes rc-bg-branch-draw {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.35;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-branch-track {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: rc-bg-branch-draw 250ms var(--handoff-ease-out) both;
+  animation-delay: calc(45ms + var(--branch-index, 0) * 75ms);
+}
+
+@keyframes rc-bg-svg-beam {
+  0% {
+    stroke-dashoffset: 1.18;
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.95;
+  }
+  82% {
+    opacity: 0.95;
+  }
+  100% {
+    stroke-dashoffset: -0.22;
+    opacity: 0;
+  }
+}
+
+.rc-bg-branch-beam {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 0.22 0.78;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+
+.rc-bg-branch-beam[data-active="true"] {
+  opacity: 0.92;
+  animation: rc-bg-svg-beam 1550ms cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation-delay: calc(240ms + var(--branch-index, 0) * 190ms);
+}
+
+.rc-bg-branch-dot {
+  transition: fill 220ms ease, opacity 220ms ease;
+}
+
+.rc-bg-branch-dot-origin {
+  fill: var(--primary);
+}
+
+.rc-bg-branch-dot-target[data-state="running"] { fill: var(--primary); }
+.rc-bg-branch-dot-target[data-state="waiting_approval"] { fill: var(--warning); }
+.rc-bg-branch-dot-target[data-state="completed"] { fill: var(--success); }
+.rc-bg-branch-dot-target[data-state="idle"] { fill: var(--muted-foreground); }
+.rc-bg-branch-dot-target[data-state="queued"] { fill: var(--muted-foreground); }
+.rc-bg-branch-dot-target[data-state="failed"],
+.rc-bg-branch-dot-target[data-state="interrupted"] { fill: var(--destructive); }
+.rc-bg-branch-dot-target[data-state="skipped"] { fill: var(--border); }
+
+@keyframes rc-bg-dot-pop {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-branch-dot-target {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rc-bg-dot-pop 240ms var(--handoff-spring) both;
+  animation-delay: calc(150ms + var(--branch-index, 0) * 75ms);
+}
+
+/* 被指派卡片：桌面端由左向右弹性落位 + 左沿单次到达微光 */
+.rc-bg-handoff-card {
+  transform-origin: left center;
+}
+
+.rc-bg-handoff-card[data-state="running"] {
+  border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
+}
+
+.rc-bg-handoff-card[data-state="running"]:hover {
+  border-color: color-mix(in srgb, var(--primary) 64%, var(--border));
+}
+
+.rc-bg-handoff-card[data-state="waiting_approval"] {
+  border-color: color-mix(in srgb, var(--warning) 48%, var(--border));
+  background: color-mix(in srgb, var(--warning-soft) 24%, var(--card));
+}
+
+.rc-bg-handoff-card[data-state="queued"] {
+  border-color: color-mix(in srgb, var(--muted-foreground) 42%, var(--border));
+}
+
+.rc-bg-handoff-card[data-state="failed"],
+.rc-bg-handoff-card[data-state="interrupted"] {
+  border-color: color-mix(in srgb, var(--destructive) 48%, var(--border));
+}
+
+.rc-bg-handoff-card[data-state="skipped"] {
+  border-color: color-mix(in srgb, var(--muted-foreground) 42%, var(--border));
+}
+
+@keyframes rc-bg-card-spring {
+  0% {
+    opacity: 0;
+    transform: translateX(-16px) scale(0.94);
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-handoff-card {
+  animation: rc-bg-card-spring 360ms var(--handoff-spring) both;
+  animation-delay: calc(145ms + var(--branch-index, 0) * 75ms);
+}
+
+@keyframes rc-bg-card-arrival {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.25);
+  }
+  32% {
+    opacity: 0.9;
+    transform: scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(0.85);
+  }
+}
+
+.rc-bg-handoff-card::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  left: 0;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--primary);
+  opacity: 0;
+  transform: scaleY(0.3);
+  pointer-events: none;
+}
+
+.rc-bg-handoff-card[data-state="waiting_approval"]::before {
+  background: var(--warning);
+}
+
+.rc-bg-handoff-card[data-state="completed"]::before {
+  background: var(--success);
+}
+
+.rc-bg-handoff-card[data-state="idle"]::before {
+  background: var(--border);
+}
+
+.rc-bg-handoff-card[data-state="queued"]::before,
+.rc-bg-handoff-card[data-state="skipped"]::before {
+  background: var(--muted-foreground);
+}
+
+.rc-bg-handoff-card[data-state="failed"]::before,
+.rc-bg-handoff-card[data-state="interrupted"]::before {
+  background: var(--destructive);
+}
+
+.rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-handoff-card::before {
+  animation: rc-bg-card-arrival 540ms var(--handoff-ease-out) both;
+  animation-delay: calc(165ms + var(--branch-index, 0) * 75ms);
+}
+
+/* 移动端窄屏降级（<640px）：隐藏 SVG 贝塞尔，改为左侧柔光纵轨 + 自上而下轻弹 */
+@media (max-width: 639px) {
+  .rc-bg-handoff-cards {
+    position: relative;
+    padding-left: 14px;
+  }
+
+  .rc-bg-handoff-cards::before {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 6px;
+    bottom: 6px;
+    width: 1.5px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary) 44%, var(--border));
+    transform-origin: top center;
+  }
+
+  @keyframes rc-bg-mobile-line {
+    from {
+      transform: scaleY(0);
+      opacity: 0.3;
+    }
+    to {
+      transform: scaleY(1);
+      opacity: 1;
+    }
+  }
+
+  .rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-handoff-cards::before {
+    animation: rc-bg-mobile-line 260ms var(--handoff-ease-out) both;
+  }
+
+  .rc-bg-handoff-card {
+    transform-origin: top center;
+  }
+
+  @keyframes rc-bg-card-spring-mobile {
+    0% {
+      opacity: 0;
+      transform: translateY(-10px) scale(0.96);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .rc-bg-handoff-stage[data-live-enter="true"] .rc-bg-handoff-card {
+    animation: rc-bg-card-spring-mobile 320ms var(--handoff-spring) both;
+    animation-delay: calc(80ms + var(--branch-index, 0) * 75ms);
+  }
+}
+
+@keyframes rc-bg-avatar-ring {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.12);
+  }
+}
+
+.rc-bg-avatar-ring {
+  animation: rc-bg-avatar-ring 2.4s ease-in-out infinite;
+}
+
+/* 登录星盘：材质随明暗切换，支点、弧线和环境光共用品牌色。 */
+.rc-login-brand-stage {
+  --stage-bg: #f5f2eb;
+  --stage-bg-radial: #fbf9f5;
+  --stage-ink: #151412;
+  --stage-muted: #6e6a62;
+  --stage-hairline: rgba(21, 20, 18, 0.20);
+  --stage-ring-major: rgba(21, 20, 18, 0.18);
+  --stage-ring-minor: rgba(21, 20, 18, 0.095);
+  --stage-ring-faint: rgba(21, 20, 18, 0.05);
+  --stage-tick: rgba(21, 20, 18, 0.24);
+  --stage-orbit: rgba(21, 20, 18, 0.14);
+  --stage-border: #e3ddd2;
+
+  --sculpt-top: #34322e;
+  --sculpt-mid: #1a1917;
+  --sculpt-edge: #0c0c0b;
+
+  --brand-dot-hi: color-mix(in srgb, var(--brand-dot), white 42%);
+  --brand-dot-deep: color-mix(in srgb, var(--brand-dot), black 32%);
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: radial-gradient(62% 56% at 50% 48%, var(--stage-bg-radial) 0%, var(--stage-bg) 78%);
+  color: var(--stage-ink);
+  border-right: 1px solid var(--stage-border);
+  display: flex;
+  flex-direction: column;
+  padding: clamp(18px, 2.4vh, 34px) clamp(24px, 3.2vw, 44px);
+}
+.dark .rc-login-brand-stage {
+  --stage-bg: #111110;
+  --stage-bg-radial: #181614;
+  --stage-ink: #f4f2ed;
+  --stage-muted: #8c8880;
+  --stage-hairline: rgba(244, 242, 237, 0.22);
+  --stage-ring-major: rgba(244, 242, 237, 0.20);
+  --stage-ring-minor: rgba(244, 242, 237, 0.10);
+  --stage-ring-faint: rgba(244, 242, 237, 0.055);
+  --stage-tick: rgba(244, 242, 237, 0.26);
+  --stage-orbit: rgba(244, 242, 237, 0.15);
+  --stage-border: rgba(244, 242, 237, 0.09);
+
+  /* 立体雕塑 r 主干材质（深色为温润陶瓷白，浅色为黑曜石炭墨） */
+  --sculpt-top: #ffffff;
+  --sculpt-mid: #eceae4;
+  --sculpt-edge: #c7c3ba;
+}
+/* 极细腻微光聚焦中心（克制环境光，不发糊） */
+.rc-login-stage-center-glow {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 48%,
+    color-mix(in srgb, var(--brand-dot) 14%, transparent) 0%,
+    color-mix(in srgb, var(--brand-dot) 4.5%, transparent) 26%,
+    transparent 56%
+  );
+}
+
+:root:not(.dark) .rc-login-stage-center-glow {
+  background: radial-gradient(
+    circle at 50% 48%,
+    color-mix(in srgb, var(--brand-dot) 10%, transparent) 0%,
+    color-mix(in srgb, var(--brand-dot) 3%, transparent) 26%,
+    transparent 54%
+  );
+}
+
+/* 安全锚框：兼顾长屏不撕裂 + 带鱼屏不飞边 */
+.rc-login-brand-stage__inner {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 820px;
+  height: 100%;
+  min-height: 0;
+  max-height: 980px;
+  margin: auto;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+/* 顶栏 + 带十字星锚点的精密制图分割线 */
+.rc-login-stage-top-block {
+  display: grid;
+  gap: 14px;
+}
+.rc-login-stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rc-login-stage-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.rc-login-stage-brand__r { font-weight: 500; }
+
+.rc-login-stage-meta-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--stage-muted);
+}
+
+/* 标志性精密十字锚点分割线 */
+.rc-login-hairline-rule {
+  position: relative;
+  height: 1px;
+  width: 100%;
+  background-color: var(--stage-hairline);
+}
+
+.rc-login-hairline-rule::before,
+.rc-login-hairline-rule::after {
+  content: "+";
+  position: absolute;
+  top: 50%;
+  transform: translateY(-54%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--stage-ink);
+  opacity: 0.52;
+}
+
+.rc-login-hairline-rule::before { left: -3px; }
+.rc-login-hairline-rule::after { right: -3px; }
+
+/* 中央星盘承载区（全比例 1:1 居中锁定，绝不拉伸变形！） */
+.rc-login-meridian-slot {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(12px, 2vh, 22px);
+}
+
+.rc-login-meridian-svg {
+  width: min(100%, 372px);
+  aspect-ratio: 1;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+/* 极克制缓慢轨道旋转与星核微脉动（支持 prefers-reduced-motion） */
+@keyframes rc-login-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes rc-login-pulse {
+  0%, 100% { opacity: 0.42; transform: scale(1); }
+  50% { opacity: 0.12; transform: scale(1.16); }
+}
+
+.rc-login-orbit-spin-cw {
+  transform-origin: 280px 280px;
+  animation: rc-login-orbit 96s linear infinite;
+}
+
+.rc-login-radar-ring-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rc-login-pulse 5.2s ease-in-out infinite;
+}
+
+/* 星盘正下方极简居中宣言 */
+.rc-login-meridian-caption {
+  text-align: center;
+  display: grid;
+  gap: 6px;
+}
+
+.rc-login-meridian-caption h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.3vw, 30px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--stage-ink);
+}
+
+.rc-login-meridian-caption__bar {
+  width: 28px;
+  height: 1.5px;
+  background-color: var(--brand-dot);
+  margin: 2px auto 4px;
+}
+
+.rc-login-meridian-caption p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--stage-muted);
+  letter-spacing: 0.02em;
+}
+
+/* 底部精密制图尾栏 */
+.rc-login-stage-bottom-block {
+  display: grid;
+  gap: 12px;
+}
+
+.rc-login-stage-bottom-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--stage-muted);
+}
+
+.rc-login-stage-domain {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--stage-ink);
+  opacity: 0.85;
+}
+
+.rc-login-stage-domain__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--brand-dot);
+}
+
+@media (min-aspect-ratio: 2/1) {
+  .rc-login-meridian-svg {
+    width: min(100%, 296px);
+
+  }
+  .rc-login-meridian-caption {
+    gap: 4px;
+  }
+}
+
+@media (max-aspect-ratio: 3/4) {
+  .rc-login-meridian-svg {
+    width: min(100%, 450px);
+
+  }
+}
+
+@media (width < 860px) {
+  .rc-login-brand-stage {
+    height: 232px;
+    border-right: 0;
+    border-bottom: 1px solid var(--stage-border);
+    padding: 16px 20px;
+  }
+  .rc-login-brand-stage__inner {
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  .rc-login-stage-top-block {
+    gap: 10px;
+  }
+  .rc-login-meridian-slot {
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .rc-login-meridian-svg {
+    width: 142px;
+    height: 142px;
+    flex-shrink: 0;
+    order: 2;
+  }
+
+  .rc-login-meridian-svg text {
+    display: none;
+  }
+  .rc-login-meridian-caption {
+    text-align: left;
+    order: 1;
+    min-width: 0;
+  }
+  .rc-login-meridian-caption h2 {
+    font-size: 20px;
+  }
+  .rc-login-meridian-caption__bar {
+    margin: 2px 0 4px;
+  }
+  .rc-login-meridian-caption p {
+    font-size: 12px;
+  }
+  .rc-login-stage-bottom-block {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-login-orbit-spin-cw,
+  .rc-login-radar-ring-pulse,
+  .rc-flow-pill-receiving,
+  .rc-flow-node-card,
+  .rc-flow-node-card::before,
+  .rc-flow-edge-track,
+  .rc-flow-edge-beam,
+  .rc-flow-edge-dot,
+  .rc-flow-origin-ripple,
+  .rc-flow-col-label {
+    animation: none !important;
+    transition-duration: 120ms !important;
+  }
+  .rc-flow-stage[data-phase="open"] .rc-flow-edge-track {
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+  }
+  .rc-flow-stage[data-phase="open"] .rc-flow-edge-dot,
+  .rc-flow-stage[data-phase="open"] .rc-flow-col-label,
+  .rc-flow-stage[data-phase="open"] .rc-flow-node-card {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .rc-flow-edge-beam {
+    opacity: 0 !important;
+  }
+}
+
+/* ===== 协作群成员交互流小看板（横向发散树与从右至左收尾动效） ===== */
+@keyframes rc-flow-pill-absorb {
+  0% { transform: scale(1); }
+  40% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 18%, transparent);
+  }
+  100% { transform: scale(1); }
+}
+
+.rc-flow-pill-receiving {
+  animation: rc-flow-pill-absorb 380ms var(--handoff-spring);
+}
+
+.rc-flow-overlay {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition:
+    grid-template-rows 280ms var(--handoff-ease-out),
+    opacity 180ms ease-out,
+    transform 240ms var(--handoff-ease-out);
+}
+
+.rc-flow-overlay[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.rc-flow-overlay[data-collapsing="true"] {
+  transition:
+    grid-template-rows 220ms var(--handoff-ease-out) 80ms,
+    opacity 180ms ease-in 60ms,
+    transform 200ms var(--handoff-ease-out) 60ms;
+}
+
+.rc-flow-viewport {
+  background-color: color-mix(in oklch, var(--muted) 36%, var(--card));
+  background-image: radial-gradient(color-mix(in oklch, var(--foreground) 8%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.rc-flow-col-label {
+  opacity: 0;
+  transform: translateX(-8px);
+  transition: opacity 220ms ease, transform 240ms var(--handoff-ease-out);
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-col-label {
+  opacity: 0.85;
+  transform: translateX(0);
+  transition-delay: calc(min(var(--col-idx, 0), 5) * 65ms);
+}
+
+.rc-flow-stage[data-phase="closing"] .rc-flow-col-label {
+  opacity: 0;
+  transform: translateX(-10px);
+  transition-delay: calc(max(0, var(--max-col, 3) - var(--col-idx, 0)) * 25ms);
+  transition-duration: 140ms;
+}
+
+@keyframes rc-flow-edge-draw-in {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.22;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes rc-flow-edge-draw-out {
+  from {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+}
+
+.rc-flow-edge-track {
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0.25;
+  transition: stroke 200ms ease, opacity 200ms ease, stroke-width 180ms ease;
+}
+
+.rc-flow-edge-track[data-state="completed"] {
+  stroke: color-mix(in srgb, var(--success) 56%, var(--border));
+}
+
+.rc-flow-edge-track[data-state="running"] {
+  stroke: color-mix(in srgb, var(--info) 65%, var(--border));
+}
+
+.rc-flow-edge-track[data-state="waiting"] {
+  stroke: color-mix(in srgb, var(--warning) 48%, var(--border));
+}
+
+.rc-flow-edge-track[data-state="queued"] {
+  stroke: color-mix(in srgb, var(--muted-foreground) 32%, var(--border));
+}
+
+.rc-flow-edge-track[data-state="skipped"] {
+  stroke: color-mix(in srgb, var(--border) 95%, transparent);
+}
+
+.rc-flow-edge-track[data-orphan="true"] {
+  stroke-dasharray: 4 3.5;
+  stroke-dashoffset: 0;
+  opacity: 0.72;
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-edge-track[data-fresh="true"]:not([data-orphan="true"]) {
+  animation: rc-flow-edge-draw-in 190ms var(--handoff-ease-out) forwards;
+  animation-delay: calc(80ms + min(var(--edge-col, 0), 5) * 70ms + var(--edge-branch, 0) * 30ms);
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-edge-track[data-fresh="false"] {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+.rc-flow-stage[data-phase="closing"] .rc-flow-edge-track {
+  animation: rc-flow-edge-draw-out 160ms ease-in forwards;
+  animation-delay: calc(max(0, var(--max-col, 3) - var(--edge-col, 0)) * 25ms);
+}
+
+.rc-flow-edge-beam {
+  fill: none;
+  stroke: var(--info);
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-dasharray: 0.22 0.78;
+  stroke-dashoffset: 1.18;
+  opacity: 0;
+  filter: drop-shadow(0 0 3px color-mix(in oklch, var(--info) 45%, transparent));
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-edge-beam[data-active="true"] {
+  animation: rc-bg-svg-beam 1550ms cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation-delay: calc(220ms + min(var(--edge-col, 0), 5) * 70ms + var(--edge-branch, 0) * 140ms);
+}
+
+.rc-flow-stage[data-phase="closing"] .rc-flow-edge-beam {
+  animation: none;
+  opacity: 0;
+}
+
+.rc-flow-edge-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+
+.rc-flow-edge-dot[data-state="running"] { fill: var(--info); }
+.rc-flow-edge-dot[data-state="completed"] { fill: var(--success); }
+.rc-flow-edge-dot[data-state="waiting"] { fill: var(--warning); }
+.rc-flow-edge-dot[data-state="queued"] { fill: var(--muted-foreground); }
+.rc-flow-edge-dot[data-state="skipped"] { fill: var(--border); }
+
+.rc-flow-stage[data-phase="open"] .rc-flow-edge-dot[data-fresh="true"] {
+  animation: rc-bg-dot-pop 180ms var(--handoff-spring) forwards;
+  animation-delay: calc(160ms + min(var(--edge-col, 0), 5) * 70ms + var(--edge-branch, 0) * 30ms);
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-edge-dot[data-fresh="false"] {
+  opacity: 1;
+}
+
+.rc-flow-stage[data-phase="closing"] .rc-flow-edge-dot {
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+@keyframes rc-flow-node-spring-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px) scale(0.95);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes rc-flow-node-collapse-out {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-12px) scale(0.94);
+  }
+}
+
+.rc-flow-node-card {
+  transform-origin: left center;
+  opacity: 0;
+  transform: translateX(-14px) scale(0.95);
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-node-card[data-fresh="true"] {
+  animation: rc-flow-node-spring-in 210ms var(--handoff-spring) forwards;
+  animation-delay: calc(70ms + min(var(--node-col, 0), 5) * 70ms + var(--node-branch, 0) * 35ms);
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-node-card[data-fresh="false"] {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+.rc-flow-stage[data-phase="closing"] .rc-flow-node-card {
+  animation: rc-flow-node-collapse-out 160ms ease-in forwards;
+  animation-delay: calc(max(0, var(--max-col, 3) - var(--node-col, 0)) * 25ms);
+}
+
+.rc-flow-node-card::before {
+  content: "";
+  position: absolute;
+  inset-block: 8px;
+  left: 0;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--border);
+  opacity: 0;
+  transform: scaleY(0.25);
+  pointer-events: none;
+}
+
+.rc-flow-node-card[data-status="completed"]::before { background: var(--success); }
+.rc-flow-node-card[data-status="running"]::before { background: var(--info); }
+.rc-flow-node-card[data-status="waiting"]::before { background: var(--warning); }
+.rc-flow-node-card[data-status="queued"]::before { background: color-mix(in oklch, var(--muted-foreground) 55%, var(--border)); }
+
+.rc-flow-stage[data-phase="open"] .rc-flow-node-card[data-fresh="true"]::before {
+  animation: rc-bg-card-arrival 460ms var(--handoff-ease-out) both;
+  animation-delay: calc(120ms + min(var(--node-col, 0), 5) * 70ms + var(--node-branch, 0) * 35ms);
+}
+
+.rc-flow-origin-ripple {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rc-flow-stage[data-phase="open"] .rc-flow-origin-ripple {
+  animation: rc-bg-origin-ripple 440ms var(--handoff-ease-out) 60ms both;
+}
+
+.rc-flow-stage[data-has-focus="true"] .rc-flow-edge-group:not([data-path-active="true"]) {
+  opacity: 0.24;
+  transition: opacity 160ms ease;
+}
+
+.rc-flow-stage[data-has-focus="true"] .rc-flow-edge-group[data-path-active="true"] .rc-flow-edge-track {
+  stroke: var(--primary);
+  stroke-width: 2.1;
+}
+
+.rc-flow-stage[data-has-focus="true"] .rc-flow-node-card:not([data-path-active="true"]) {
+  opacity: 0.35 !important;
+}
+
+/* 记忆整理状态栏运行流线与徽章呼吸动画（跟随中性主题强调色） */
+@keyframes rc-dream-sweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+@keyframes rc-dream-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 18%, transparent); }
+}
+
+.rc-dream-hero::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, var(--primary) 50%, transparent 100%);
+  opacity: 0;
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+.rc-dream-hero[data-running="true"]::after {
+  opacity: 0.9;
+  animation: rc-dream-sweep 1.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.rc-dream-hero[data-running="true"] .rc-dream-emblem {
+  animation: rc-dream-pulse 2.2s ease-in-out infinite;
+}
+
+/* 窗口失焦或后台不可见时统一暂停无限装饰性 CSS 动画，降低无效 GPU 合成开销 */
+:root[data-window-inactive="1"] .rc-effort-fill::after,
+:root[data-window-inactive="1"] .rc-bot-motion-idle,
+:root[data-window-inactive="1"] .rc-bot-motion-warming,
+:root[data-window-inactive="1"] .rc-bot-motion-thinking,
+:root[data-window-inactive="1"] .rc-bot-motion-working,
+:root[data-window-inactive="1"] .rc-bot-motion-patrolling,
+:root[data-window-inactive="1"] .rc-bot-motion-resting,
+:root[data-window-inactive="1"] .rc-bot-motion-celebrating,
+:root[data-window-inactive="1"] .rc-bg-shimmer,
+:root[data-window-inactive="1"] .rc-bg-relay-arrow[data-running="true"],
+:root[data-window-inactive="1"] .rc-bg-branch-beam,
+:root[data-window-inactive="1"] .rc-flow-edge-beam,
+:root[data-window-inactive="1"] .rc-bg-avatar-ring,
+:root[data-window-inactive="1"] .rc-login-orbit-spin-cw,
+:root[data-window-inactive="1"] .rc-login-radar-ring-pulse,
+:root[data-window-inactive="1"] .rc-dream-hero[data-running="true"]::after,
+:root[data-window-inactive="1"] .rc-dream-hero[data-running="true"] .rc-dream-emblem {
+  animation-play-state: paused !important;
+}
+
+@utility tonal-surface {
+  background-color: var(--card);
+  @apply shadow-(shadow:--surface-shadow);
+}
+
+/* 仅在分组表单内弱化静态轮廓，保留焦点与校验反馈。 */
+.tonal-form [data-slot="input-group"]:not(:focus-within):not(:has([aria-invalid="true"])),
+.tonal-form [data-slot="model-field"]:not(:focus-within),
+.tonal-form :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):not(:disabled):not([aria-invalid="true"]):not(:focus-visible) {
+  border-color: transparent;
+  background-color: var(--muted);
+  box-shadow: none;
+}
+
+.tonal-form [data-slot="alert"] {
+  border-width: 0;
+}
+
+.tonal-form [data-slot="toggle-group"] {
+  background: var(--card);
+}
+
+.tonal-form [data-slot="toggle-group-item"][aria-pressed="true"] {
+  background: var(--secondary);
+  color: var(--foreground);
+}

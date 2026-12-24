@@ -1,0 +1,1163 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-16T00:00:00.000Z",
+  "starterPacks": [
+    {
+      "id": "pack-product",
+      "category": "product",
+      "role": "pm",
+      "name": "产品规划必备包",
+      "summary": "覆盖 PRD 结构化共创、需求拆解、用户故事地图与竞品分析，快速将模糊想法转为可执行研发契约。",
+      "skillIds": ["doc-coauthoring", "prd-structuring", "user-story-mapping", "competitive-teardown"]
+    },
+    {
+      "id": "pack-design",
+      "category": "design",
+      "role": "ux",
+      "name": "设计体验与品牌包",
+      "summary": "涵盖交互流程与 UI 规范审计、网页设计准则、海报视觉构图与双主题 Design Token 设计。",
+      "skillIds": ["ui-ux-pro-max", "web-design-guidelines", "canvas-design", "design-token-system"]
+    },
+    {
+      "id": "pack-frontend",
+      "category": "frontend",
+      "role": "frontend",
+      "name": "前端工程必备包",
+      "summary": "包含 shadcn 组件规范、React 性能审计、Tailwind v4 样式组织与 WCAG 无障碍交互检查。",
+      "skillIds": ["shadcn", "react-perf-audit", "tailwind-v4-patterns", "a11y-wcag-checklist"]
+    },
+    {
+      "id": "pack-backend",
+      "category": "backend",
+      "role": "backend",
+      "name": "后端架构与排障包",
+      "summary": "覆盖系统性根因排障、REST/SSE 契约设计、并发锁与原子落盘安全、SQL 慢查询调优。",
+      "skillIds": ["systematic-debugging", "api-contract-design", "concurrency-atomicity", "sql-query-tuning"]
+    },
+    {
+      "id": "pack-qa",
+      "category": "qa",
+      "role": "qa",
+      "name": "测试与质量保障包",
+      "summary": "涵盖 Playwright Web 端到端验证、回归测试矩阵编排、接口边界模糊测试与缺陷最小复现。",
+      "skillIds": ["webapp-testing", "regression-test-matrix", "api-contract-fuzzing", "bug-repro-triage"]
+    },
+    {
+      "id": "pack-ops",
+      "category": "ops",
+      "role": "ops",
+      "name": "运维与发布护航包",
+      "summary": "包含上线前只读核对与回滚预案、Docker 容器诊断、Linux 性能排障与 Nginx 网关配置审计。",
+      "skillIds": ["release-rollback-checklist", "docker-container-ops", "linux-perf-triage", "nginx-reverse-proxy"]
+    },
+    {
+      "id": "pack-growth",
+      "category": "growth",
+      "role": "growth",
+      "name": "内容创作与增长包",
+      "summary": "覆盖转化型营销文案、中文去 AI 味润色、公众号深度长文与小红书高点击图文拆解。",
+      "skillIds": ["copywriting", "humanizer-zh", "wechat-article-craft", "xiaohongshu-note-craft"]
+    },
+    {
+      "id": "pack-office",
+      "category": "office",
+      "role": "writer",
+      "name": "办公文档与效率包",
+      "summary": "涵盖协作文档共创、去 AI 味润色、高信息密度会议纪要与架构/产品决策备忘录生成。",
+      "skillIds": ["doc-coauthoring", "humanizer-zh", "meeting-minutes-brief", "structured-decision-memo"]
+    }
+  ],
+  "items": [
+    {
+      "id": "doc-coauthoring",
+      "name": "Doc Co-authoring",
+      "summary": "结构化协作撰写 PRD、技术方案与决策文档，明确目标、边界与验收口径",
+      "summaryEn": "Structured workflow for co-authoring PRDs, specs, and decision docs",
+      "categories": ["product", "office"],
+      "roles": ["pm", "writer", "architect"],
+      "keywords": ["prd", "spec", "文档", "方案", "需求", "coauthoring"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: doc-coauthoring\ndescription: 结构化协作撰写 PRD、技术方案与决策文档\n---\n\n# Doc Co-authoring 协作文档规范\n\n## 三阶段写作流\n1. **上下文收集**：先确认受众、业务目标、非目标与硬性约束，不直接脑补背景。\n2. **逐节共创**：按「背景与痛点 -> 目标与非目标 -> 方案对比 -> 接口/交互契约 -> 验收口径」逐节收敛。\n3. **读者视角核验**：检查是否存在歧义术语、缺失边界条件或无法量化的验收标准。\n"
+      },
+      "popularity": 9600,
+      "version": "1.2.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "结构化协作撰写 PRD、技术方案与决策文档，覆盖上下文收集、逐节共创与读者视角核验三阶段。"
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "name": "UI/UX Pro Max",
+      "summary": "Web/移动端界面与交互体验设计智能指南，覆盖信息架构、状态闭环与设计系统",
+      "summaryEn": "UI/UX design intelligence for web, mobile, and desktop",
+      "categories": ["design", "frontend"],
+      "roles": ["ux", "ui", "frontend"],
+      "keywords": ["ux", "ui", "交互", "信息架构", "状态", "design-system"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: ui-ux-pro-max\ndescription: UI/UX 交互与视觉系统设计指南\n---\n\n# UI/UX Pro Max 设计指南\n\n## 核心原则\n1. **主路径减步**：高频操作尽量收敛为 1-2 步直达，避免嵌套弹窗。\n2. **状态全闭环**：每个界面必须覆盖空态、加载态、报错态、禁用态与防误触确认。\n3. **视觉克制**：使用清晰字阶与语义 Token，严禁在用户界面暴露内部实现术语。\n"
+      },
+      "popularity": 9500,
+      "version": "1.3.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "Web/移动端 UI 与 UX 交互体验设计指南，覆盖主路径减步、状态闭环与语义 Token 规范。"
+    },
+    {
+      "id": "web-design-guidelines",
+      "name": "Web Design Guidelines",
+      "summary": "审查 Web 界面一致性、可读性、响应式断点与无障碍规范",
+      "summaryEn": "Review UI code for Web Interface Guidelines and accessibility compliance",
+      "categories": ["design", "frontend"],
+      "roles": ["ui", "ux", "frontend"],
+      "keywords": ["ui", "审查", "无障碍", "a11y", "响应式", "design"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: web-design-guidelines\ndescription: 审查 Web UI 代码的视觉一致性与无障碍合规性\n---\n\n# Web Design Guidelines 评审准则\n\n## 评审清单\n- **对比度与字阶**：正文与背景对比度 >= 4.5:1，长文本支持安全截断与换行。\n- **键盘与焦点**：所有可交互控件支持 Tab 焦点可见、Esc 关闭浮层与 ARIA 标签。\n- **窄屏与暗色**：核查移动端窄屏溢出、滚动条冲突与亮暗双主题 Token 覆盖。\n"
+      },
+      "popularity": 9100,
+      "version": "1.1.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "审查 Web UI 的对比度、键盘焦点、响应式断点与亮暗主题一致性。"
+    },
+    {
+      "id": "canvas-design",
+      "name": "Canvas Design",
+      "summary": "原创品牌视觉构图、海报与 SVG 图形设计准则，兼顾版式留白与色彩平衡",
+      "summaryEn": "Create original visual posters, graphics, and SVG compositions",
+      "categories": ["design", "growth"],
+      "roles": ["brand", "ui"],
+      "keywords": ["品牌", "海报", "svg", "logo", "构图", "视觉"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: canvas-design\ndescription: 原创平面海报、SVG 图标与品牌视觉构图规范\n---\n\n# Canvas Design 视觉构图规范\n\n## 设计准则\n1. **主次焦点明确**：单幅画布仅保留 1 个核心视觉焦点，留白占比 >= 25%。\n2. **品牌一致**：主色、辅助色与字体层级严格对齐品牌调性，避免过度装饰。\n3. **SVG 干净矢量**：输出可直接复用的精简路径与统一 viewBox，避免冗余位图。\n"
+      },
+      "popularity": 8700,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "面向品牌平面、宣传海报与 SVG 图标的原创视觉构图与留白平衡准则。"
+    },
+    {
+      "id": "shadcn",
+      "name": "shadcn/ui",
+      "summary": "管理与组合 shadcn 组件生态，遵循 Tailwind v4 与 Base UI 最佳实践",
+      "summaryEn": "Manage, compose, and debug shadcn/ui components with Tailwind CSS",
+      "categories": ["frontend", "design"],
+      "roles": ["frontend", "ui"],
+      "keywords": ["shadcn", "react", "tailwind", "组件", "frontend", "base-ui"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: shadcn\ndescription: shadcn 组件检索、组合与样式调试规范\n---\n\n# shadcn/ui 工程使用规范\n\n## 开发约定\n- **优先复用组件原语**：弹窗、抽屉、下拉菜单与卡片统一基于已有 `components/ui` 原语组合。\n- **语义化变量**：严禁硬编码颜色值，统一使用 `--background` / `--foreground` / `--muted-foreground` 等主题变量。\n- **受控与无障碍**：表单与弹窗须显式管理受控状态、禁用防连点及焦点回退。\n"
+      },
+      "popularity": 9800,
+      "version": "1.4.0",
+      "updatedAt": "2026-12-12T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "高效组合与调试 shadcn/ui 组件生态，规范 Tailwind v4 语义变量与无障碍交互。"
+    },
+    {
+      "id": "systematic-debugging",
+      "name": "Systematic Debugging",
+      "summary": "先定位根因与最小复现再实施修复的系统化排障方法论，杜绝盲目试错",
+      "summaryEn": "Root-cause investigation and minimal reproduction before fixing bugs",
+      "categories": ["backend", "qa"],
+      "roles": ["architect", "backend", "frontend", "qa"],
+      "keywords": ["debug", "排障", "根因", "复现", "bug", "测试"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: systematic-debugging\ndescription: 根因优先的系统化调试与缺陷根治流程\n---\n\n# Systematic Debugging 排障铁律\n\n## 四步闭环\n1. **最小复现**：在改动任何代码前，先用单测或日志稳定复现问题现场。\n2. **证据溯源**：沿调用链核对真实状态、边界条件与并发时序，拒绝靠猜修改。\n3. **精准修复**：一次只修根因，同步补齐防御性边界检查。\n4. **回归验证**：运行相关类型检查与测试套件确认全绿后收口。\n"
+      },
+      "popularity": 9700,
+      "version": "1.2.0",
+      "updatedAt": "2026-12-11T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "坚持先最小复现与根因溯源再修复缺陷的四步工程调试闭环。"
+    },
+    {
+      "id": "webapp-testing",
+      "name": "Webapp Testing",
+      "summary": "基于 Playwright 的本地 Web 应用端到端测试、控制台日志排查与截图验证工具集",
+      "summaryEn": "Playwright toolkit for testing web applications and capturing UI verification",
+      "categories": ["qa", "frontend"],
+      "roles": ["qa", "frontend"],
+      "keywords": ["playwright", "e2e", "测试", "回归", "截图", "qa"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: webapp-testing\ndescription: 基于 Playwright 的 Web 前端端到端交互与回归测试规范\n---\n\n# Webapp Testing 端到端测试规范\n\n## 验证要点\n- **真实交互断言**：覆盖点击、表单提交、空态/错误提示与刷新持久化，而非只测静态渲染。\n- **控制台与网络检查**：自动捕获 `console.error`、未处理异常及非预期 `4xx/5xx` 请求。\n- **稳定定位器**：优先使用语义 `role` / `aria-label` / 文本定位，禁止脆弱的随机 CSS 选择器。\n"
+      },
+      "requirements": ["playwright"],
+      "popularity": 9200,
+      "version": "1.1.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "基于 Playwright 的 Web 应用端到端交互测试、控制台异常监控与回归验证工具集。"
+    },
+    {
+      "id": "copywriting",
+      "name": "Copywriting",
+      "summary": "面向首页、着陆页、功能页与产品发布的转化型营销文案创作指南",
+      "summaryEn": "Write and improve high-converting marketing and product copy",
+      "categories": ["growth", "product"],
+      "roles": ["growth", "pm", "writer"],
+      "keywords": ["文案", "营销", "落地页", "cta", "增长", "copywriting"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: copywriting\ndescription: 高转化产品与营销文案创作规范\n---\n\n# Copywriting 营销文案准则\n\n## 写作框架\n1. **先痛点后价值**：首屏一句话讲清用户能省多少时间或解决什么具体麻烦。\n2. **具体胜过抽象**：用真实场景与可验证结果替代空洞口号。\n3. **清晰 CTA**：每个模块只给一个明确下一步行动号召，减少认知摩擦。\n"
+      },
+      "popularity": 8900,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "聚焦产品价值传达与转化率提升的着陆页、功能介绍与 CTA 文案创作指南。"
+    },
+    {
+      "id": "humanizer-zh",
+      "name": "Humanizer ZH",
+      "summary": "识别并去除中文文本中的 AI 腔调、机械排比与空泛连接词，提升真人自然感",
+      "summaryEn": "Remove AI writing patterns from Chinese text for natural human tone",
+      "categories": ["growth", "office"],
+      "roles": ["writer", "growth", "pm"],
+      "keywords": ["润色", "去ai味", "中文", "写作", "公众号", "小红书"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: humanizer-zh\ndescription: 去除中文文本中的 AI 味、空洞套话与生硬结构\n---\n\n# Humanizer ZH 去 AI 味润色规范\n\n## 自检剔除清单\n- 禁用或改写「赋能、抓手、闭环、沉淀、矩阵、不仅……而且……」等机械套话。\n- 减少刻意的三段式排比与过度破折号，改用短句、真实细节与口语呼吸感。\n- 保持信息准确，不为了修辞编造不存在的案例或数据。\n"
+      },
+      "popularity": 9300,
+      "version": "1.2.0",
+      "updatedAt": "2026-12-11T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "精准识别并改写中文 AI 腔、机械排比与空泛套话，恢复真人表达节奏。"
+    },
+    {
+      "id": "prd-structuring",
+      "name": "PRD Structuring",
+      "summary": "将零散想法拆解为目标、非目标、用户流程、异常分支与可验收标准的产品文档模版",
+      "categories": ["product"],
+      "roles": ["pm", "architect"],
+      "keywords": ["prd", "需求", "产品", "非目标", "验收"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: prd-structuring\ndescription: 产品需求文档结构化拆解与边界定义\n---\n\n# PRD Structuring 规范\n\n1. **背景与目标**：一句话说清解决谁的什么痛点，附 2~3 条可验证指标。\n2. **范围与非目标**：显式划出本期不做项，防止需求蔓延。\n3. **关键路径与异常分支**：逐条写明权限、并发、空态与回退策略。\n"
+      },
+      "popularity": 8400,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "快速将产品想法拆解为包含目标/非目标、主流程与异常分支的规范 PRD。"
+    },
+    {
+      "id": "user-story-mapping",
+      "name": "User Story Mapping",
+      "summary": "按用户旅程拆解 MVP 切片与 P0/P1/P2 迭代优先级，识别核心阻塞环节",
+      "categories": ["product"],
+      "roles": ["pm", "ux"],
+      "keywords": ["用户故事", "mvp", "优先级", "拆解", "旅程"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: user-story-mapping\ndescription: 用户故事地图与 MVP 优先级切片方法\n---\n\n# User Story Mapping 指南\n\n- 横向按用户完整任务流排列骨干步骤，纵向按风险与收益切分 P0 / P1 / P2。\n- 每个用户故事须满足独立可测与明确价值闭环。\n"
+      },
+      "popularity": 7800,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "通过横向旅程与纵向优先级切片划分 MVP 范围与迭代节奏。"
+    },
+    {
+      "id": "competitive-teardown",
+      "name": "Competitive Teardown",
+      "summary": "从定价、核心工作流、差异化壁垒与短板四个维度结构化拆解竞品",
+      "categories": ["product", "growth"],
+      "roles": ["pm", "growth"],
+      "keywords": ["竞品分析", "调研", "定位", "差异化"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: competitive-teardown\ndescription: 结构化竞品拆解与差异化机会识别\n---\n\n# Competitive Teardown 框架\n\n- 按「核心人群 / 主路径步骤 / 定价策略 / 架构约束 / 可复用亮点」横向对比。\n- 严禁仅罗列功能清单，必须提炼可执行的产品切入点。\n"
+      },
+      "popularity": 7600,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "从工作流摩擦、商业模式与技术约束维度输出可落地的竞品拆解。"
+    },
+    {
+      "id": "roadmap-prioritization",
+      "name": "Roadmap Prioritization",
+      "summary": "基于 RICE / ROI 模型评估需求投入产出比，输出季度与双周版本路线图",
+      "categories": ["product"],
+      "roles": ["pm"],
+      "keywords": ["roadmap", "优先级", "roi", "rice", "排期"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: roadmap-prioritization\ndescription: 基于 ROI/RICE 的版本路线图优先级排序\n---\n\n# Roadmap Prioritization\n\n- 对每个候选需求评估影响面、确定性、研发人日与技术债风险，避免高成本低收益项挤占核心路径。\n"
+      },
+      "popularity": 7100,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-04T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "基于 RICE 与工程成本评估需求 ROI，辅助版本迭代排期决策。"
+    },
+    {
+      "id": "design-token-system",
+      "name": "Design Token System",
+      "summary": "构建亮暗双主题颜色、间距、圆角、字阶与阴影语义 Token 体系，消除样式硬编码",
+      "categories": ["design", "frontend"],
+      "roles": ["ui", "ux", "frontend"],
+      "keywords": ["token", "主题", "暗黑模式", "色板", "字阶"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: design-token-system\ndescription: 亮暗双主题语义化 Design Token 设计规范\n---\n\n# Design Token System\n\n- 分层定义基础色板 -> 语义色（surface / border / accent / warning / danger）-> 组件 Token。\n- 亮暗主题必须保证同等对比度层级与边界辨识度。\n"
+      },
+      "popularity": 8200,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "规范亮暗双主题语义颜色、字阶与间距 Token 映射体系。"
+    },
+    {
+      "id": "brand-identity-kit",
+      "name": "Brand Identity Kit",
+      "summary": "梳理品牌视觉语言、标志安全区、标准配色规范与多尺寸社媒物料适配准则",
+      "categories": ["design"],
+      "roles": ["brand", "ui"],
+      "keywords": ["品牌", "vi", "logo", "配色", "规范"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: brand-identity-kit\ndescription: 品牌视觉识别系统与多渠道物料规范\n---\n\n# Brand Identity Kit\n\n- 明确主标志最小尺寸与安全边距、标准色彩组合及禁止变形清单。\n"
+      },
+      "popularity": 7400,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "定义品牌标志安全区、标准色板及官网/海报物料适配标准。"
+    },
+    {
+      "id": "ux-microcopy-polish",
+      "name": "UX Microcopy Polish",
+      "summary": "打磨按钮、空态提示、表单校验与错误提示微文案，做到清晰、简短、可操作",
+      "categories": ["design", "product"],
+      "roles": ["ux", "pm", "writer"],
+      "keywords": ["文案", "微文案", "空态", "报错", "按钮"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: ux-microcopy-polish\ndescription: 界面微文案与错误提示可读性打磨规范\n---\n\n# UX Microcopy Polish\n\n- 错误文案遵循「发生了什么 + 为什么 + 下一步怎么办」，禁止直接暴露英文机器错误码。\n- 按钮动词具体化，如用「安装并绑定」替代模糊的「确定」。\n"
+      },
+      "popularity": 7900,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "打磨界面按钮、空态引导与友好报错微文案，降低用户理解成本。"
+    },
+    {
+      "id": "react-perf-audit",
+      "name": "React Perf Audit",
+      "summary": "排查 React 重渲染、虚拟列表、防抖节流、大表单拆分与异步竞态取消问题",
+      "categories": ["frontend"],
+      "roles": ["frontend"],
+      "keywords": ["react", "性能", "重渲染", "防抖", "abort"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: react-perf-audit\ndescription: React 前端渲染性能与异步竞态审计规范\n---\n\n# React Perf Audit\n\n- 搜索与筛选输入统一 250ms 防抖并绑定 `AbortController` 取消过期请求。\n- 大列表分页或虚拟滚动，避免在 `render` 期做高开销全量排序。\n"
+      },
+      "popularity": 8600,
+      "version": "1.1.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "系统排查 React 重渲染热点、列表分页性能与异步请求竞态问题。"
+    },
+    {
+      "id": "tailwind-v4-patterns",
+      "name": "Tailwind v4 Patterns",
+      "summary": "Tailwind CSS v4 `@theme` 变量、容器查询、响应式栅格与组件样式组合最佳实践",
+      "categories": ["frontend", "design"],
+      "roles": ["frontend", "ui"],
+      "keywords": ["tailwind", "css", "布局", "响应式", "样式"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: tailwind-v4-patterns\ndescription: Tailwind CSS v4 样式组织与布局模式\n---\n\n# Tailwind v4 Patterns\n\n- 优先使用语义变量与 `cn()` 合并类名；卡片网格使用 `min-w-0` 与 `truncate` 防止长文本撑破布局。\n"
+      },
+      "popularity": 8300,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "总结 Tailwind v4 主题变量、防溢出网格与复合组件样式模式。"
+    },
+    {
+      "id": "a11y-wcag-checklist",
+      "name": "A11y WCAG Checklist",
+      "summary": "逐项核查焦点管理、ARIA 角色、屏幕阅读器播报与键盘快捷键操作体验",
+      "categories": ["frontend", "qa"],
+      "roles": ["frontend", "ux", "qa"],
+      "keywords": ["a11y", "无障碍", "wcag", "键盘", "aria"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: a11y-wcag-checklist\ndescription: Web 前端 WCAG 无障碍核查清单\n---\n\n# A11y WCAG Checklist\n\n- 抽屉/弹窗打开时焦点移入、关闭时焦点恢复至触发按钮。\n- 状态变更条使用 `aria-live=\"polite\"`；图标按钮必须带 `aria-label`。\n"
+      },
+      "popularity": 7700,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖焦点循环、ARIA 语义标注与键盘导航的实用无障碍检查清单。"
+    },
+    {
+      "id": "typescript-strict-patterns",
+      "name": "TypeScript Strict Patterns",
+      "summary": "强类型契约建模、判别联合类型、运行时边界校验与零 any 安全重构模式",
+      "categories": ["frontend", "backend"],
+      "roles": ["frontend", "backend", "architect"],
+      "keywords": ["typescript", "类型", "契约", "校验", "ts"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: typescript-strict-patterns\ndescription: 严格 TypeScript 类型建模与边界校验模式\n---\n\n# TypeScript Strict Patterns\n\n- 外部输入先经显式归一化函数收敛类型再进入业务逻辑，严禁使用 `as any` 绕过类型检查。\n- 用判别联合类型替代松散布尔标志组合，编译期消灭非法状态。\n"
+      },
+      "popularity": 8500,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "沉淀判别联合类型、运行时输入收口与零 any 严格类型工程模式。"
+    },
+    {
+      "id": "api-contract-design",
+      "name": "API Contract Design",
+      "summary": "设计向后兼容的 REST/SSE/WebSocket 接口契约、分页游标、错误码与幂等键",
+      "categories": ["backend"],
+      "roles": ["architect", "backend"],
+      "keywords": ["api", "rest", "sse", "契约", "幂等", "分页"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: api-contract-design\ndescription: REST/SSE 接口契约、幂等性与向后兼容规范\n---\n\n# API Contract Design\n\n- 列表接口强制分页与最大 `pageSize` 边界，写操作明确幂等行为与错误码。\n- 扩展响应字段保持向后兼容，不破坏既有客户端解析。\n"
+      },
+      "popularity": 8800,
+      "version": "1.1.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "规范 REST/SSE 接口分页边界、错误结构、幂等语义与向后兼容策略。"
+    },
+    {
+      "id": "concurrency-atomicity",
+      "name": "Concurrency & Atomicity",
+      "summary": "单群/单实例串行锁、tmp+rename 原子落盘、并发信号量与防内存泄漏缓存",
+      "categories": ["backend"],
+      "roles": ["backend", "architect"],
+      "keywords": ["并发", "原子写入", "锁", "信号量", "lru", "缓存"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: concurrency-atomicity\ndescription: 并发锁、信号量限流与原子写盘防护规范\n---\n\n# Concurrency & Atomicity\n\n- 持久化文件一律采用临时文件 + `fs.rename` 原子替换，配合队列锁串行化同资源写入。\n- 内存缓存与后台任务队列必须设置条目上限与 TTL 淘汰，杜绝无界增长。\n"
+      },
+      "popularity": 8500,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖单资源串行锁、原子写盘、并发信号量限流与有界 LRU 缓存模式。"
+    },
+    {
+      "id": "sql-query-tuning",
+      "name": "SQL Query Tuning",
+      "summary": "定位 N+1 查询、索引失效与全表扫描问题，设计高效组合索引与游标分页",
+      "categories": ["backend"],
+      "roles": ["backend", "architect"],
+      "keywords": ["sql", "sqlite", "postgres", "索引", "慢查询", "性能"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: sql-query-tuning\ndescription: SQL 索引设计与慢查询优化指南\n---\n\n# SQL Query Tuning\n\n- 消除循环内的 N+1 查询，改用批量预加载或单条聚合查询。\n- 深度翻页使用游标分页替代大 `OFFSET`，确保 `EXPLAIN` 走索引扫描。\n"
+      },
+      "popularity": 8100,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "识别 N+1 与大 OFFSET 瓶颈，设计覆盖索引与游标分页方案。"
+    },
+    {
+      "id": "security-ssrf-guard",
+      "name": "Security & SSRF Guard",
+      "summary": "防范 SSRF 内网探测、路径穿越、命令注入与敏感凭据日志泄漏的后端安全检查表",
+      "categories": ["backend", "ops"],
+      "roles": ["backend", "architect", "ops"],
+      "keywords": ["安全", "ssrf", "路径穿越", "脱敏", "鉴权"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: security-ssrf-guard\ndescription: 后端 SSRF、路径穿越与密钥脱敏安全检查表\n---\n\n# Security & SSRF Guard\n\n- 外部 URL 拉取前校验仅允许 HTTPS 公网并拦截私网/回环/云元数据 IP。\n- 拼接文件路径后使用 `path.resolve` + 前缀校验防逃逸；日志严禁打印明文 Token。\n"
+      },
+      "popularity": 8600,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖 SSRF DNS/IP 校验、符号链接逃逸拦截与日志脱敏的后端安全基线。"
+    },
+    {
+      "id": "regression-test-matrix",
+      "name": "Regression Test Matrix",
+      "summary": "围绕核心状态机、边界条件与失败回滚构建高信噪比自动化回归测试矩阵",
+      "categories": ["qa"],
+      "roles": ["qa", "backend", "frontend"],
+      "keywords": ["单测", "集成测试", "测试矩阵", "边界", "qa"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: regression-test-matrix\ndescription: 高信噪比回归测试矩阵编排规范\n---\n\n# Regression Test Matrix\n\n- 按「正常主路径 / 边界上限 / 幂等重入 / 并发竞争 / 断网或异常回滚」五维设计用例。\n- 每个测试使用独立临时目录并清理句柄，杜绝跨用例状态污染。\n"
+      },
+      "popularity": 8000,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖主路径、容量上界、并发幂等与异常回滚的五维回归测试用例设计。"
+    },
+    {
+      "id": "api-contract-fuzzing",
+      "name": "API Contract Fuzzing",
+      "summary": "针对接口入参畸形值、超大载荷、空字符串与越权 ID 执行系统性契约健壮性测试",
+      "categories": ["qa", "backend"],
+      "roles": ["qa", "backend"],
+      "keywords": ["接口测试", "模糊测试", "边界值", "校验", "400"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: api-contract-fuzzing\ndescription: REST API 参数边界与异常输入测试指南\n---\n\n# API Contract Fuzzing\n\n- 覆盖缺失字段、错误类型、超长分页 `pageSize`、路径穿越 `../` 与未认证 `401` 拦截。\n"
+      },
+      "popularity": 7500,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "系统性验证 REST 接口对畸形参数、越权路径与超界分页的拦截能力。"
+    },
+    {
+      "id": "bug-repro-triage",
+      "name": "Bug Repro & Triage",
+      "summary": "按 P0/P1/P2 分级定损线上缺陷，整理最小复现步骤、日志证据与受影响范围",
+      "categories": ["qa"],
+      "roles": ["qa", "pm"],
+      "keywords": ["bug", "定级", "复现", "分诊", "验收"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: bug-repro-triage\ndescription: 缺陷复现归因与 P0/P1/P2 分级规范\n---\n\n# Bug Repro & Triage\n\n- P0 阻断主流程或数据损坏须立即退回对应研发；报告必含前置条件、操作步序与真实报错截图/日志。\n"
+      },
+      "popularity": 7300,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-04T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "规范 P0/P1/P2 缺陷定损口径与最小复现报告模板。"
+    },
+    {
+      "id": "release-rollback-checklist",
+      "name": "Release & Rollback Checklist",
+      "summary": "规范代码合入核对、完整构建校验、健康检查与异常秒级回滚路径",
+      "categories": ["ops"],
+      "roles": ["ops", "architect"],
+      "keywords": ["发布", "上线", "回滚", "健康检查", "ops"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: release-rollback-checklist\ndescription: 生产发布核对与回滚预案执行清单\n---\n\n# Release & Rollback Checklist\n\n## 发布门禁\n1. 核对远端主线提交与完整 `build` 产物一致性，严禁热改 `dist`。\n2. 确认进程启动后 `/health` 与关键资源返回 `200 OK`。\n3. 提前保留上一版可用提交号与整版产物回退指令。\n"
+      },
+      "popularity": 8700,
+      "version": "1.1.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖构建一致性核验、健康检查与整版回退路径的标准发布核对单。"
+    },
+    {
+      "id": "docker-container-ops",
+      "name": "Docker Container Ops",
+      "summary": "容器镜像瘦身、非 root 运行、健康探针配置与线上容器日志/资源故障排查",
+      "categories": ["ops"],
+      "roles": ["ops", "backend"],
+      "keywords": ["docker", "容器", "镜像", "日志", "ops"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: docker-container-ops\ndescription: Docker 容器排查、瘦身与运行时安全规范\n---\n\n# Docker Container Ops\n\n- 多阶段构建剥离源码与开发依赖，仅保留运行必需产物。\n- 排查故障优先检查 `docker ps`、`docker logs --tail`、OOMKilled 状态与端口映射。\n"
+      },
+      "popularity": 8300,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖多阶段镜像瘦身与容器运行态日志/资源排查常用实践。"
+    },
+    {
+      "id": "linux-perf-triage",
+      "name": "Linux Perf Triage",
+      "summary": "快速定位 Linux CPU 飙高、内存泄漏、端口占用与磁盘满载的只读巡检命令集",
+      "categories": ["ops"],
+      "roles": ["ops"],
+      "keywords": ["linux", "cpu", "内存", "磁盘", "端口", "排查"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: linux-perf-triage\ndescription: Linux 系统资源与端口故障只读巡检指南\n---\n\n# Linux Perf Triage\n\n- 依次核查 `uptime` / `free -h` / `df -h` / `ss -lntp` 与目标服务 `journalctl` 最近日志。\n- 清理或重启进程前必须先确认 PID 归属并请管理员批准。\n"
+      },
+      "popularity": 8200,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "汇总 CPU、内存、磁盘与端口占用的只读安全巡检顺序。"
+    },
+    {
+      "id": "nginx-reverse-proxy",
+      "name": "Nginx Reverse Proxy",
+      "summary": "配置 SSE/WebSocket 长连接透传、超时缓冲关闭、HTTPS 证书检查与静态下载缓存",
+      "categories": ["ops"],
+      "roles": ["ops", "backend"],
+      "keywords": ["nginx", "反向代理", "sse", "websocket", "https"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: nginx-reverse-proxy\ndescription: Nginx 反向代理 SSE/WebSocket 与缓存配置规范\n---\n\n# Nginx Reverse Proxy\n\n- SSE 路由须设置 `proxy_buffering off` 与 `X-Accel-Buffering: no`，避免流式响应被缓冲卡死。\n- 修改配置后先执行 `nginx -t` 校验再 reload。\n"
+      },
+      "popularity": 8000,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "解决反向代理下 SSE 缓冲卡顿、WebSocket 升级与静态包下载校验。"
+    },
+    {
+      "id": "systemd-service-ops",
+      "name": "Systemd Service Ops",
+      "summary": "管理 Linux systemd 守护进程启停、环境变量隔离、自动拉起与日志轮转核验",
+      "categories": ["ops"],
+      "roles": ["ops"],
+      "keywords": ["systemd", "守护进程", "服务重启", "日志", "ops"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: systemd-service-ops\ndescription: systemd 服务状态排查与安全重启清单\n---\n\n# Systemd Service Ops\n\n- 使用 `systemctl status` 与 `journalctl -u <svc> -n 100` 定位启动失败原因。\n- 重启正式服务前必须先核对新构建产物就绪并保留回滚方案。\n"
+      },
+      "popularity": 7600,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "规范 systemd 单元状态诊断、环境变量检查与平滑重启流程。"
+    },
+    {
+      "id": "ci-cd-pipeline-audit",
+      "name": "CI/CD Pipeline Audit",
+      "summary": "检查构建缓存隔离、产物内容门禁（防源码/密钥打入分发包）与自动化测试流水线",
+      "categories": ["ops", "qa"],
+      "roles": ["ops", "architect"],
+      "keywords": ["cicd", "构建", "打包", "门禁", "npm"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: ci-cd-pipeline-audit\ndescription: 构建产物门禁与发布流水线安全检查\n---\n\n# CI/CD Pipeline Audit\n\n- 打包前强制检查 `npm pack --dry-run` / 镜像内容，确保不含 `.env`、源码 `.ts` 或内部密钥。\n"
+      },
+      "popularity": 7500,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-04T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "核验构建产物白名单过滤、哈希一致性与防泄漏打包门禁。"
+    },
+    {
+      "id": "wechat-article-craft",
+      "name": "WeChat Article Craft",
+      "summary": "撰写高完读率微信公众号深度长文，兼顾强开篇、结构转折与排版规范 Markdown 输出",
+      "categories": ["growth", "office"],
+      "roles": ["writer", "growth"],
+      "keywords": ["公众号", "长文", "写作", "排版", "完读率"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: wechat-article-craft\ndescription: 微信公众号高完读深度文章创作规范\n---\n\n# WeChat Article Craft\n\n- 用真实冲突或反常识事实开篇，每 300~500 字给出一个清晰小标题或案例支撑。\n- 结尾回归实操启发，避免生硬广告与空洞升华。\n"
+      },
+      "popularity": 8400,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "输出高完读率公众号长文的开篇钩子、叙事节奏与 Markdown 排版结构。"
+    },
+    {
+      "id": "xiaohongshu-note-craft",
+      "name": "Xiaohongshu Note Craft",
+      "summary": "打造高点击真人分享感小红书图文笔记，输出封面大字、3:4 分镜与精准标签",
+      "categories": ["growth"],
+      "roles": ["growth", "writer", "brand"],
+      "keywords": ["小红书", "种草", "图文", "封面", "标签"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: xiaohongshu-note-craft\ndescription: 小红书高点击图文笔记创作与违禁词自检\n---\n\n# Xiaohongshu Note Craft\n\n- 封面大字 <= 12 字直击痛点或收益；正文 <= 1000 字，口语化分段加适度 Emoji。\n- 发文前自检极限词与绝对化宣称。\n"
+      },
+      "popularity": 8200,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "输出封面标题、多图分镜脚本与真人分享口吻的小红书笔记规范。"
+    },
+    {
+      "id": "meeting-minutes-brief",
+      "name": "Meeting Minutes Brief",
+      "summary": "从零散讨论记录提炼「核心结论 / 待办 Owner / 截止时间 / 未决阻塞点」一页纸纪要",
+      "categories": ["office", "product"],
+      "roles": ["pm", "writer"],
+      "keywords": ["会议纪要", "待办", "总结", "办公", "提炼"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: meeting-minutes-brief\ndescription: 高信噪比会议纪要与行动项提炼模板\n---\n\n# Meeting Minutes Brief\n\n- 不按流水账记录发言，直接归类为「已拍板决策」、「行动项（Owner + Deadline）」与「待跟进风险」。\n"
+      },
+      "popularity": 7900,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "把冗长会议对话浓缩为决策结论、责任人与阻塞点清单。"
+    },
+    {
+      "id": "structured-decision-memo",
+      "name": "Structured Decision Memo",
+      "summary": "编写 1 页纸技术或业务拍板备忘录（背景 / 方案对比表 / 风险 / 推荐选择）",
+      "categories": ["office", "product"],
+      "roles": ["pm", "architect", "writer"],
+      "keywords": ["决策", "备忘录", "方案对比", "拍板", "rfc"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: structured-decision-memo\ndescription: 一页纸方案对比与拍板备忘录规范\n---\n\n# Structured Decision Memo\n\n- 严格给出 2~3 个互斥方案的收益/成本/风险对比表，并把推荐方案置顶。\n"
+      },
+      "popularity": 7800,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "一页纸讲清背景、互斥方案对比与推荐决策，缩短管理拍板耗时。"
+    },
+    {
+      "id": "anthropic-skill-creator",
+      "name": "Skill Creator",
+      "summary": "Anthropic 官方技能脚手架指南，指导撰写高触发率 YAML description 与精简正文",
+      "summaryEn": "Guide for creating effective agent skills with clean frontmatter",
+      "categories": ["office", "backend"],
+      "roles": ["architect", "pm", "writer"],
+      "keywords": ["skill", "规范", "frontmatter", "anthropic"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/anthropics/skills",
+        "gitRef": "main",
+        "subdir": "skills/skill-creator"
+      },
+      "popularity": 9000,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "Anthropic",
+      "homepageUrl": "https://github.com/anthropics/skills/tree/main/skills/skill-creator",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/skill-creator/SKILL.md",
+      "previewExcerpt": "Anthropic 官方出品的 Skill 编写与评估规范，帮助你设计低噪音、高命中率的专属技能。"
+    },
+    {
+      "id": "anthropic-mcp-builder",
+      "name": "MCP Builder",
+      "summary": "构建高质量 Model Context Protocol (MCP) 工具服务，规范 Schema、分页与错误处理",
+      "summaryEn": "Guide for designing and building reliable MCP servers",
+      "categories": ["backend"],
+      "roles": ["backend", "architect"],
+      "keywords": ["mcp", "protocol", "工具", "后端", "anthropic"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/anthropics/skills",
+        "gitRef": "main",
+        "subdir": "skills/mcp-builder"
+      },
+      "popularity": 8900,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "Anthropic",
+      "homepageUrl": "https://github.com/anthropics/skills/tree/main/skills/mcp-builder",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/mcp-builder/SKILL.md",
+      "previewExcerpt": "系统指导 Node/Python MCP Server 的工具粒度划分、输入校验与可恢复错误提示。"
+    },
+    {
+      "id": "anthropic-frontend-design",
+      "name": "Frontend Design (Anthropic)",
+      "summary": "打造高辨识度、避免千篇一律模板感的现代 Web 界面设计原则",
+      "summaryEn": "Create distinctive, production-grade frontend interfaces",
+      "categories": ["frontend", "design"],
+      "roles": ["frontend", "ui", "ux"],
+      "keywords": ["frontend", "ui", "排版", "动效", "anthropic"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/anthropics/skills",
+        "gitRef": "main",
+        "subdir": "skills/frontend-design"
+      },
+      "popularity": 9100,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "Anthropic",
+      "homepageUrl": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md",
+      "previewExcerpt": "强调排版个性、色彩主次与克制动效的生产级前端界面设计规范。"
+    },
+    {
+      "id": "anthropic-pdf",
+      "name": "PDF Toolkit",
+      "summary": "读取提取 PDF 文本表格、合并拆分页面、加水印与生成结构化 PDF 报告",
+      "categories": ["office"],
+      "roles": ["writer", "pm", "backend"],
+      "keywords": ["pdf", "文档", "表格", "ocr", "报告"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/anthropics/skills",
+        "gitRef": "main",
+        "subdir": "skills/pdf"
+      },
+      "requirements": ["python3"],
+      "popularity": 8800,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "Anthropic",
+      "homepageUrl": "https://github.com/anthropics/skills/tree/main/skills/pdf",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/pdf/SKILL.md",
+      "previewExcerpt": "完整处理 PDF 提取、旋转、合并、表单填充与文档生成的实用技能。"
+    },
+    {
+      "id": "anthropic-docx",
+      "name": "DOCX Toolkit",
+      "summary": "创建、编辑与格式化专业 Word (.docx) 报告、目录与审阅批注文档",
+      "categories": ["office"],
+      "roles": ["writer", "pm"],
+      "keywords": ["docx", "word", "文档", "报告", "排版"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/anthropics/skills",
+        "gitRef": "main",
+        "subdir": "skills/docx"
+      },
+      "requirements": ["python3"],
+      "popularity": 8600,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "Anthropic",
+      "homepageUrl": "https://github.com/anthropics/skills/tree/main/skills/docx",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/docx/SKILL.md",
+      "previewExcerpt": "专业级 Word 文档生成、模板套用与图文混排技能。"
+    },
+    {
+      "id": "anthropic-xlsx",
+      "name": "XLSX Spreadsheet",
+      "summary": "生成带公式、图表与数据清洗的多 Sheet Excel (.xlsx/.csv) 报表",
+      "categories": ["office", "product"],
+      "roles": ["pm", "growth", "writer"],
+      "keywords": ["xlsx", "excel", "csv", "报表", "公式"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/anthropics/skills",
+        "gitRef": "main",
+        "subdir": "skills/xlsx"
+      },
+      "requirements": ["python3"],
+      "popularity": 8500,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "Anthropic",
+      "homepageUrl": "https://github.com/anthropics/skills/tree/main/skills/xlsx",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/xlsx/SKILL.md",
+      "previewExcerpt": "自动创建、清洗与格式化带公式和图表的 Excel 电子表格。"
+    },
+    {
+      "id": "anthropic-pptx",
+      "name": "PPTX Deck Builder",
+      "summary": "构建与解析演示文稿 (.pptx)，规范版式留白、图表视觉与演讲备注",
+      "categories": ["office", "design"],
+      "roles": ["pm", "brand", "writer"],
+      "keywords": ["pptx", "ppt", "幻灯片", "汇报", "deck"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/anthropics/skills",
+        "gitRef": "main",
+        "subdir": "skills/pptx"
+      },
+      "requirements": ["python3"],
+      "popularity": 8400,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-09T00:00:00.000Z",
+      "author": "Anthropic",
+      "homepageUrl": "https://github.com/anthropics/skills/tree/main/skills/pptx",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/pptx/SKILL.md",
+      "previewExcerpt": "高质量制作与解析汇报演示文稿 (.pptx) 的设计及脚本规范。"
+    },
+    {
+      "id": "vercel-react-best-practices",
+      "name": "React Best Practices (Vercel)",
+      "summary": "Vercel 出品的 React / Next.js 渲染瀑布消除、包体积裁剪与服务端组件规范",
+      "categories": ["frontend"],
+      "roles": ["frontend", "architect"],
+      "keywords": ["react", "nextjs", "vercel", "性能", "rsc"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/vercel-labs/agent-skills",
+        "gitRef": "main",
+        "subdir": "skills/react-best-practices"
+      },
+      "popularity": 9000,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-10T00:00:00.000Z",
+      "author": "Vercel Labs",
+      "homepageUrl": "https://github.com/vercel-labs/agent-skills",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/vercel-labs/agent-skills/main/skills/react-best-practices/SKILL.md",
+      "previewExcerpt": "聚焦消除请求瀑布流、减小 Bundle 体积与服务端边界划分的 React 工程最佳实践。"
+    },
+    {
+      "id": "superpowers-brainstorming",
+      "name": "Brainstorming (Superpowers)",
+      "summary": "编码前先收敛需求意图、边界约束与架构取舍的探索式设计工作流",
+      "categories": ["product", "backend"],
+      "roles": ["pm", "architect", "ux"],
+      "keywords": ["brainstorming", "需求", "设计", "方案", "superpowers"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/obra/superpowers",
+        "gitRef": "main",
+        "subdir": "skills/brainstorming"
+      },
+      "popularity": 8700,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "obra",
+      "homepageUrl": "https://github.com/obra/superpowers",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/obra/superpowers/main/skills/brainstorming/SKILL.md",
+      "previewExcerpt": "引导在写代码前快速澄清场景、约束与多方案取舍。"
+    },
+    {
+      "id": "superpowers-writing-plans",
+      "name": "Writing Plans (Superpowers)",
+      "summary": "将定稿方案拆解为带验证命令与清晰步骤的渐进式工程实施计划",
+      "categories": ["product", "backend"],
+      "roles": ["architect", "pm", "backend"],
+      "keywords": ["plan", "拆解", "实施计划", "superpowers"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/obra/superpowers",
+        "gitRef": "main",
+        "subdir": "skills/writing-plans"
+      },
+      "popularity": 8500,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "obra",
+      "homepageUrl": "https://github.com/obra/superpowers",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/obra/superpowers/main/skills/writing-plans/SKILL.md",
+      "previewExcerpt": "把复杂跨模块研发任务拆分为可独立验证的小步执行计划。"
+    },
+    {
+      "id": "superpowers-tdd",
+      "name": "Test-Driven Development",
+      "summary": "坚持先写失败测试再实现功能、最后重构绿灯的测试驱动开发流程",
+      "categories": ["qa", "backend"],
+      "roles": ["backend", "frontend", "qa"],
+      "keywords": ["tdd", "单测", "测试驱动", "重构", "superpowers"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/obra/superpowers",
+        "gitRef": "main",
+        "subdir": "skills/test-driven-development"
+      },
+      "popularity": 8400,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "obra",
+      "homepageUrl": "https://github.com/obra/superpowers",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/obra/superpowers/main/skills/test-driven-development/SKILL.md",
+      "previewExcerpt": "严格遵循 Red-Green-Refactor 循环，保证每个行为都有自动化测试护航。"
+    },
+    {
+      "id": "superpowers-code-review",
+      "name": "Code Review Gate",
+      "summary": "对照契约逐项审查 Diff 正确性、边界泄漏、逻辑重复与异常处理的评审规范",
+      "categories": ["qa", "backend"],
+      "roles": ["architect", "qa", "backend", "frontend"],
+      "keywords": ["review", "代码评审", "diff", "质量"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "git",
+        "repoUrl": "https://github.com/obra/superpowers",
+        "gitRef": "main",
+        "subdir": "skills/requesting-code-review"
+      },
+      "popularity": 8300,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "obra",
+      "homepageUrl": "https://github.com/obra/superpowers",
+      "previewMarkdownUrl": "https://raw.githubusercontent.com/obra/superpowers/main/skills/requesting-code-review/SKILL.md",
+      "previewExcerpt": "确保每份代码提交都经过正确性、并发安全与可读性交叉审查。"
+    },
+    {
+      "id": "seo-content-audit",
+      "name": "SEO Content Audit",
+      "summary": "优化标题密度、语义关键词分布、内链结构与摘要元信息，提升自然搜索曝光",
+      "categories": ["growth"],
+      "roles": ["growth", "writer"],
+      "keywords": ["seo", "搜索", "关键词", "流量", "增长"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: seo-content-audit\ndescription: 技术与产品内容的 SEO 结构优化规范\n---\n\n# SEO Content Audit\n\n- H1 仅保留 1 个且精准命中核心搜索词，H2/H3 覆盖长尾疑问词。\n- 首段 120 字内直给结论并自然嵌入核心主题词，避免堆砌。\n"
+      },
+      "popularity": 7500,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "优化网页与内容长文的标题结构、核心搜索词覆盖与阅读留存。"
+    },
+    {
+      "id": "douyin-tuwen-craft",
+      "name": "Douyin Tuwen Craft",
+      "summary": "创作高完播强节奏抖音图文作品，输出前 3 秒钩子封面、卡点分镜与口语正文",
+      "categories": ["growth"],
+      "roles": ["growth", "writer"],
+      "keywords": ["抖音", "图文", "分镜", "钩子", "短视频"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: douyin-tuwen-craft\ndescription: 强节奏高完播抖音图文分镜创作规范\n---\n\n# Douyin Tuwen Craft\n\n- 首图前 3 秒制造认知反差或直接给干货清单，每张配图控制在 1 句核心信息以内。\n"
+      },
+      "popularity": 7700,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "输出强钩子封面文案、卡点图文分镜与话题标签建议。"
+    },
+    {
+      "id": "flutter-mobile-ui",
+      "name": "Flutter Mobile UI",
+      "summary": "对齐 Material/Cupertino 移动端触控热区、安全区适配与列表滚动性能规范",
+      "categories": ["frontend", "design"],
+      "roles": ["frontend", "ui", "ux"],
+      "keywords": ["flutter", "mobile", "android", "ios", "移动端"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: flutter-mobile-ui\ndescription: Flutter iOS/Android 移动端界面与性能规范\n---\n\n# Flutter Mobile UI\n\n- 可点击元素最小触控热区 44x44pt；长列表使用 `ListView.builder` 并规避嵌套无界滚动。\n- 统一使用 `AppThemeTokens` 主题扩展颜色，禁止硬编码亮暗色值。\n"
+      },
+      "popularity": 8200,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-08T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖 Flutter 移动端安全区、触控热区与亮暗主题 Token 规范。"
+    },
+    {
+      "id": "changelog-release-notes",
+      "name": "Changelog & Release Notes",
+      "summary": "将 Git 提交记录提炼为用户看得懂的新增特性、体验修复与升级注意事项",
+      "categories": ["office", "growth"],
+      "roles": ["writer", "pm", "ops"],
+      "keywords": ["changelog", "发版说明", "更新日志", "release"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: changelog-release-notes\ndescription: 用户向版本更新说明与升级指南编写规范\n---\n\n# Changelog & Release Notes\n\n- 按「新功能 / 体验优化 / 问题修复 / 升级注意」分类，用用户收益替代内部开发流水账。\n"
+      },
+      "popularity": 7900,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "将底层技术提交转化为清晰可读的用户向版本更新说明。"
+    },
+    {
+      "id": "load-stress-testing",
+      "name": "Load & Stress Testing",
+      "summary": "设计压测并发梯度、验证 P95/P99 延迟边界与内存水位线，防范雪崩",
+      "categories": ["qa", "ops"],
+      "roles": ["qa", "backend", "ops"],
+      "keywords": ["压测", "性能", "p99", "吞吐", "限流"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: load-stress-testing\ndescription: 接口压测梯度设计与尾延迟评估指南\n---\n\n# Load & Stress Testing\n\n- 分阶梯施压并同时观测 P95/P99 延迟、错误率与 RSS 内存拐点，确认限流与背压生效。\n"
+      },
+      "popularity": 7400,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "评估服务在并发峰值下的尾延迟、吞吐极限与内存稳定性。"
+    },
+    {
+      "id": "git-workflow-hygiene",
+      "name": "Git Workflow Hygiene",
+      "summary": "规范 Worktree 隔离开发、精准暂存提交、快进检查与分叉保护操作",
+      "categories": ["backend", "ops"],
+      "roles": ["backend", "frontend", "ops", "architect"],
+      "keywords": ["git", "worktree", "commit", "分支", "合并"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: git-workflow-hygiene\ndescription: Git 多人并行 Worktree 与原子提交规范\n---\n\n# Git Workflow Hygiene\n\n- 多线协作严禁 `git add -A` 混入无关修改；合入前先检查 `rev-list --left-right --count` 判定能否快进。\n"
+      },
+      "popularity": 8000,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-07T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "覆盖并行 Worktree 精准暂存、防分叉合并与安全提交规范。"
+    },
+    {
+      "id": "svg-icon-crafting",
+      "name": "SVG Icon Crafting",
+      "summary": "绘制像素对齐、线宽一致的 24x24 极简矢量图标与状态插画 SVG",
+      "categories": ["design"],
+      "roles": ["brand", "ui"],
+      "keywords": ["svg", "图标", "icon", "矢量", "插画"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: svg-icon-crafting\ndescription: 极简矢量图标 SVG 绘制与像素对齐规范\n---\n\n# SVG Icon Crafting\n\n- 统一使用 `viewBox=\"0 0 24 24\"` 与 `stroke-width=\"1.75\"`，使用 `currentColor` 适配亮暗主题。\n"
+      },
+      "popularity": 7600,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "统一 SVG viewBox、描边线宽与 currentColor 亮暗主题适配。"
+    },
+    {
+      "id": "onboarding-flow-design",
+      "name": "Onboarding Flow Design",
+      "summary": "设计新用户首次引导、空状态行动点与渐进式复杂度披露，提升首日留存",
+      "categories": ["design", "product"],
+      "roles": ["ux", "pm", "growth"],
+      "keywords": ["引导", "onboarding", "空态", "留存", "体验"],
+      "trustLevel": "verified",
+      "installSpec": {
+        "type": "builtin-md",
+        "markdown": "---\nname: onboarding-flow-design\ndescription: 新用户首次引导与空态转化交互规范\n---\n\n# Onboarding Flow Design\n\n- 用「模板预填 + 一键试用」替代空白冷启动；在空状态直接给出主行动按钮。\n"
+      },
+      "popularity": 7700,
+      "version": "1.0.0",
+      "updatedAt": "2026-12-06T00:00:00.000Z",
+      "author": "rCodex Official",
+      "previewExcerpt": "把空白页转化为可即时体验的首次引导与清晰行动出口。"
+    }
+  ]
+}

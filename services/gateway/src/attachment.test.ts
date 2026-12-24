@@ -31,13 +31,12 @@ test("sanitizeAttachmentFileName 会移除路径穿越和控制字符", () => {
   assert.equal(sanitizeAttachmentFileName(""), "attachment");
 });
 
-test("日常助手只允许图片附件", () => {
+test("日常助手允许图片与文件附件", () => {
   assert.doesNotThrow(() =>
     assertSessionAttachmentKindAllowed("assistant", "image")
   );
-  assert.throws(
+  assert.doesNotThrow(
     () => assertSessionAttachmentKindAllowed("assistant", "file"),
-    /assistant_attachment_type_unsupported/,
   );
   assert.doesNotThrow(() =>
     assertSessionAttachmentKindAllowed("development", "file")

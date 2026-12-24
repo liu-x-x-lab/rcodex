@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../features/session_detail/state/input_request_access.dart';
 import '../l10n/app_text.dart';
 import '../models/input_request.dart';
-import '../services/input_request_interaction_controller.dart';
 import '../theme/app_settings_style.dart';
 import '../theme/app_theme_tokens.dart';
 

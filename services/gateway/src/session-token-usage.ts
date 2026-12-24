@@ -1,3 +1,4 @@
+import { isAcpSessionProvider } from "./acp/acp-provider-catalog.js";
 import type { ServerMessage, SessionOutputPayload } from "./protocol.js";
 import type { SessionTimelineEntry } from "./session-history.js";
 
@@ -21,6 +22,8 @@ export interface SessionTokenUsageSnapshot {
   contextUsageVersion?: 1;
   /** Antigravity / DevEco Code 上下文快照已与整轮累计分离。 */
   acpContextVersion?: 1;
+  /** 最近一轮完成时的模型输出速度（tokens/sec），供重启后与历史会话静态展示兜底。 */
+  lastTurnSpeedTps?: number;
 }
 
 export interface SessionTokenUsageStoreSnapshot {
@@ -42,6 +45,7 @@ interface ParsedUsage {
   modelContextWindow: number;
   updatedAt: string;
   isDeltaMode: boolean;
+  lastTurnSpeedTps?: number;
 }
 
 interface TokenBlock {
@@ -121,7 +125,7 @@ export class SessionTokenUsageStore {
     let cleared = 0;
     for (const session of sessions) {
       const snapshot = this.sessions.get(session.id);
-      if ((session.provider !== "antigravity" && session.provider !== "deveco-code")
+      if (!isAcpSessionProvider(session.provider)
         || !snapshot || snapshot.acpContextVersion === 1) {
         continue;
       }
@@ -154,6 +158,7 @@ export class SessionTokenUsageStore {
 
   private nextSnapshot(usage: ParsedUsage): SessionTokenUsageSnapshot {
     const existing = this.sessions.get(usage.sessionId);
+    const mergedTurnSpeedTps = usage.lastTurnSpeedTps ?? existing?.lastTurnSpeedTps;
     if (usage.contextOnly) {
       // 上下文事件不改计账轮次、累计值和本轮消耗，压缩后的下降应直接替换占用量。
       return { ...(existing ?? toSnapshot(usage, usage.total, usage.last)),
@@ -161,44 +166,65 @@ export class SessionTokenUsageStore {
         updatedAt: usage.updatedAt, contextUsageVersion: 1,
         ...(usage.acpContextVersion === 1 || existing?.acpContextVersion === 1
           ? { acpContextVersion: 1 as const }
-          : {}) };
+          : {}),
+        ...(mergedTurnSpeedTps !== undefined ? { lastTurnSpeedTps: mergedTurnSpeedTps } : {}) };
     }
-    if (usage.isDeltaMode) {
-      const total = sumTokenBlocks([snapshotTotalBlock(existing), usage.total]);
+    const usageWithTurnSpeed: ParsedUsage =
+      mergedTurnSpeedTps !== undefined && usage.lastTurnSpeedTps === undefined
+        ? { ...usage, lastTurnSpeedTps: mergedTurnSpeedTps }
+        : usage;
+    if (usageWithTurnSpeed.isDeltaMode) {
+      const total = sumTokenBlocks([snapshotTotalBlock(existing), usageWithTurnSpeed.total]);
       const last =
-        existing?.isDeltaMode && existing.turnId === usage.turnId
-          ? sumTokenBlocks([snapshotLastBlock(existing), usage.last])
-          : usage.last;
-      const effectiveUsage = usage.preserveLastEventTokens
+        existing?.isDeltaMode && existing.turnId === usageWithTurnSpeed.turnId
+          ? sumTokenBlocks([snapshotLastBlock(existing), usageWithTurnSpeed.last])
+          : usageWithTurnSpeed.last;
+      const effectiveUsage = usageWithTurnSpeed.preserveLastEventTokens
         ? {
-            ...usage,
+            ...usageWithTurnSpeed,
             lastEventTokens: existing?.lastEventTokens ?? 0,
-            modelContextWindow: usage.modelContextWindow || existing?.modelContextWindow || 0,
+            modelContextWindow: usageWithTurnSpeed.modelContextWindow || existing?.modelContextWindow || 0,
             ...(existing?.acpContextVersion === 1 ? { acpContextVersion: 1 as const } : {}),
           }
-        : usage;
+        : usageWithTurnSpeed;
       return toSnapshot(effectiveUsage, total, last);
     }
 
-    if (!existing || !usage.turnId) {
-      return toSnapshot(usage, usage.total, usage.last);
+    if (!existing) {
+      return toSnapshot(usageWithTurnSpeed, usageWithTurnSpeed.total, usageWithTurnSpeed.last);
     }
 
-    if (existing.turnId === usage.turnId) {
+    // absolute 模式下若上游因续聊重开线程或压缩导致 total 回落，保留既有累计并按本步增量单调累加，
+    // 同时 lastEventTokens 仍取本次事件值以准确反映最新单轮上下文占用。
+    if (usageWithTurnSpeed.total.totalTokens < existing.totalTokens) {
+      const increment = usageWithTurnSpeed.last.totalTokens > 0 ? usageWithTurnSpeed.last : usageWithTurnSpeed.total;
+      const total = sumTokenBlocks([snapshotTotalBlock(existing), increment]);
+      const last =
+        usageWithTurnSpeed.turnId && existing.turnId === usageWithTurnSpeed.turnId
+          ? sumTokenBlocks([snapshotLastBlock(existing), increment])
+          : increment;
+      return toSnapshot(usageWithTurnSpeed, total, last);
+    }
+
+    if (!usageWithTurnSpeed.turnId) {
+      return toSnapshot(usageWithTurnSpeed, usageWithTurnSpeed.total, usageWithTurnSpeed.last);
+    }
+
+    if (existing.turnId === usageWithTurnSpeed.turnId) {
       const baseline = subtractTokenBlocks(
         snapshotTotalBlock(existing),
         snapshotLastBlock(existing),
       );
       return toSnapshot(
-        usage,
-        usage.total,
-        subtractTokenBlocks(usage.total, baseline),
+        usageWithTurnSpeed,
+        usageWithTurnSpeed.total,
+        subtractTokenBlocks(usageWithTurnSpeed.total, baseline),
       );
     }
 
-    const last = subtractTokenBlocks(usage.total, snapshotTotalBlock(existing));
+    const last = subtractTokenBlocks(usageWithTurnSpeed.total, snapshotTotalBlock(existing));
     const hasLast = Object.values(last).some((value) => value > 0);
-    return toSnapshot(usage, usage.total, hasLast ? last : usage.last);
+    return toSnapshot(usageWithTurnSpeed, usageWithTurnSpeed.total, hasLast ? last : usageWithTurnSpeed.last);
   }
 }
 
@@ -225,7 +251,8 @@ function parseTokenUsage(message: ServerMessage): ParsedUsage | undefined {
   const sourceProvider = typeof jsonPayload.sourceProvider === "string"
     ? jsonPayload.sourceProvider
     : undefined;
-  const isAcpProvider = sourceProvider === "antigravity" || sourceProvider === "deveco-code";
+  const isAcpProvider =
+    jsonPayload.sourceProtocol === "acp" || isAcpSessionProvider(sourceProvider);
   const hasTurnUsage = isRecord(tokenUsage.turnUsage);
   const total = readTokenBlock(
     isRecord(tokenUsage.total) ? tokenUsage.total : {},
@@ -245,6 +272,9 @@ function parseTokenUsage(message: ServerMessage): ParsedUsage | undefined {
       || eventLast.reasoningOutputTokens > 0
       || (modelContextWindow > 0 && eventLast.totalTokens > modelContextWindow)
     );
+  const lastTurnSpeedTps = !contextOnly && isRecord(tokenUsage.turnSpeed)
+    ? readPositiveTps(tokenUsage.turnSpeed.tokensPerSecond)
+    : undefined;
   return {
     sessionId: message.sessionId,
     turnId:
@@ -263,6 +293,7 @@ function parseTokenUsage(message: ServerMessage): ParsedUsage | undefined {
     modelContextWindow,
     updatedAt: message.timestamp,
     isDeltaMode: tokenUsage.mode === "delta",
+    ...(lastTurnSpeedTps !== undefined ? { lastTurnSpeedTps } : {}),
   };
 }
 
@@ -289,6 +320,7 @@ function toSnapshot(
     isDeltaMode: latest.isDeltaMode,
     ...(latest.contextUsageVersion ? { contextUsageVersion: latest.contextUsageVersion } : {}),
     ...(latest.acpContextVersion ? { acpContextVersion: latest.acpContextVersion } : {}),
+    ...(latest.lastTurnSpeedTps !== undefined ? { lastTurnSpeedTps: latest.lastTurnSpeedTps } : {}),
   };
 }
 
@@ -389,9 +421,18 @@ function readInt(value: unknown): number {
   return Math.max(0, Number.parseInt(value?.toString() ?? "", 10) || 0);
 }
 
+function readPositiveTps(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  const rounded = Math.round(value * 10) / 10;
+  return rounded > 0 ? rounded : undefined;
+}
+
 function normalizeSnapshot(
   snapshot: SessionTokenUsageSnapshot,
 ): SessionTokenUsageSnapshot {
+  const lastTurnSpeedTps = readPositiveTps(snapshot.lastTurnSpeedTps);
   return {
     turnId: snapshot.turnId,
     totalTokens: readInt(snapshot.totalTokens),
@@ -410,5 +451,6 @@ function normalizeSnapshot(
     isDeltaMode: snapshot.isDeltaMode === true,
     ...(snapshot.contextUsageVersion === 1 ? { contextUsageVersion: 1 as const } : {}),
     ...(snapshot.acpContextVersion === 1 ? { acpContextVersion: 1 as const } : {}),
+    ...(lastTurnSpeedTps !== undefined ? { lastTurnSpeedTps } : {}),
   };
 }

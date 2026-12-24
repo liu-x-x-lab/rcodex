@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DevecoCodeAcpOutput, type DevecoCodeOutput } from "./deveco-code-acp-output.js";
+import { AcpOutputProjector } from "./acp/acp-output-projector.js";
+import type { AcpOutputEvent } from "./acp/acp-profile.js";
+import { DEVECO_CODE_ACP_PROFILE } from "./acp/profiles/deveco-code-profile.js";
 
 function harness() {
-  const events: DevecoCodeOutput[] = [];
-  return { events, output: new DevecoCodeAcpOutput("turn", (event) => events.push(event)) };
+  const events: AcpOutputEvent[] = [];
+  return { events, output: new AcpOutputProjector(DEVECO_CODE_ACP_PROFILE, "turn", (event) => events.push(event)) };
 }
 
 test("正文超过预览仍持续输出，单个 UTF-8 增量有界，终态能取全文", () => {

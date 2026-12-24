@@ -493,6 +493,7 @@ function pathLabel(value: string | undefined, fallback: string): string {
 
 function statusLabel(status: SessionStatus): string {
   switch (status) {
+    case "idle": return "待发送";
     case "starting": return "会话正在启动";
     case "running": return "会话执行中";
     case "waiting-approval": return "等待授权";

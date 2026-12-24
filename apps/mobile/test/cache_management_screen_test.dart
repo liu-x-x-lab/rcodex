@@ -25,10 +25,13 @@ void main() {
       find.byKey(const ValueKey('cache-overview-section')),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('cache-current-section')), findsOneWidget);
+    expect(find.byKey(const ValueKey('cache-current-section')), findsNothing);
     expect(find.byKey(const ValueKey('cache-all-section')), findsOneWidget);
     expect(find.text('会话历史'), findsNothing);
-    expect(find.text('生成图片'), findsNWidgets(2));
+    expect(find.text('生成图片'), findsOneWidget);
+    expect(find.text('附件缓存'), findsOneWidget);
+    expect(find.text('3 个文件'), findsOneWidget);
+    expect(find.text('321 B'), findsOneWidget);
     expect(find.text('2 个会话 · 120 条记录'), findsNothing);
     expect(find.text('6 个文件'), findsOneWidget);
 
@@ -44,7 +47,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(clearCurrentButton);
     await tester.pumpAndSettle();
-    expect(find.textContaining('不会删除 Gateway 会话'), findsOneWidget);
+    expect(find.textContaining('不会删除服务端会话'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '清理'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -97,6 +100,8 @@ class _FakeCacheManagement implements AppCacheManagement {
   @override
   Future<AppCacheUsage> loadUsage({required String namespaceId}) async {
     return AppCacheUsage(
+      attachmentBytes: cleared ? 0 : 321,
+      attachmentFileCount: cleared ? 0 : 3,
       imageBytes: cleared ? 0 : 3 * 1024 * 1024,
       imageFileCount: cleared ? 0 : 6,
       currentNamespaceImageBytes: cleared ? 0 : 512 * 1024,

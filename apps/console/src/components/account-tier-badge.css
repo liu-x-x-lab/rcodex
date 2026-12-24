@@ -1,0 +1,117 @@
+/* 档位材质独立于工作区强调色，色板与移动端一致。 */
+.account-tier {
+  --tier-ink: #6a6760;
+  --tier-core: #efeeea;
+  --tier-edge: transparent;
+  --tier-beam: #ffffff38;
+  --tier-speed: 5.5s;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 22px;
+  max-width: min(116px, 48%);
+  padding-inline: 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .3px;
+  white-space: nowrap;
+  color: var(--tier-ink);
+  background: var(--tier-core);
+  box-shadow: inset 0 0 0 1px var(--tier-edge);
+}
+.account-tier svg { flex: none; }
+.dark .account-tier { --tier-ink: #9e9d97; --tier-core: #2a2a27; }
+.account-tier[data-tier=plus] {
+  --tier-ink: #0f5e59;
+  --tier-edge: #0f766e2e;
+  --tier-core: linear-gradient(155deg,#e7f2f0,#dceae8);
+  box-shadow: inset 0 0 0 1px var(--tier-edge), inset 0 2px 0 #ffffff30;
+}
+.dark .account-tier[data-tier=plus] {
+  --tier-ink: #7ae6dc;
+  --tier-edge: #5eead438;
+  --tier-core: linear-gradient(155deg,#1a2b2a,#1f3533);
+}
+.account-tier[data-tier=team] {
+  --tier-ink: #27364b;
+  --tier-edge: #33415538;
+  --tier-core: linear-gradient(120deg,#e6ebf2,#cfd8e5,#e8edf4);
+}
+.dark .account-tier[data-tier=team] {
+  --tier-ink: #dae4f2;
+  --tier-edge: #bfd2eb42;
+  --tier-core: linear-gradient(120deg,#242b35,#343e4d,#222832);
+}
+.account-tier[data-tier=pro] {
+  --tier-ink: #f7d78b;
+  --tier-core: linear-gradient(120deg,#1d1b17,#2e261b,#181613);
+  --tier-edge: #d9a4418c;
+  --tier-beam: #ffe8a361;
+  --tier-speed: 3.8s;
+}
+.dark .account-tier[data-tier=pro] {
+  --tier-ink: #f9dc92;
+  --tier-core: linear-gradient(120deg,#181612,#2d2416,#161410);
+  --tier-edge: #f5c66094;
+}
+.account-tier[data-tier=ultra] {
+  --tier-ink: #ffeab0;
+  --tier-core: linear-gradient(120deg,#1a1424,#2e1e2e,#3b251a);
+  --tier-speed: 2.8s;
+  --tier-beam: #ffe8a36b;
+  background: conic-gradient(from var(--tier-angle),#f5c660,#f06440,#c084fc,#60a5fa,#f5c660);
+}
+.dark .account-tier[data-tier=ultra] {
+  --tier-ink: #fff0c2;
+  --tier-core: linear-gradient(120deg,#16111f,#2b1c2f,#362218);
+}
+.account-tier[data-tier=ultra]::before {
+  content: "";
+  position: absolute;
+  inset: 1.25px;
+  border-radius: inherit;
+  background: var(--tier-core);
+  z-index: -2;
+}
+.account-tier-compact {
+  height: 20px;
+  max-width: min(104px, 44%);
+  padding-inline: 6.5px;
+  font-size: 10.5px;
+  letter-spacing: .25px;
+}
+.account-tier-active {
+  /* 仅叠加顶缘光晕，保留卡片本身的选中态和主题底色。 */
+  background-image: linear-gradient(90deg,transparent,#f5c660a6,#e879f973,transparent),
+    linear-gradient(#f5c66014,transparent);
+  background-position: top;
+  background-size: 100% 1.5px, 100% 24px;
+  background-repeat: no-repeat;
+}
+@property --tier-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes tier-spin { to { --tier-angle: 360deg; } }
+@keyframes tier-sweep {
+  from { transform: translateX(-110%) skewX(-22deg); }
+  20%,to { transform: translateX(110%) skewX(-22deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .account-tier[data-tier=ultra] { animation: tier-spin 4.2s linear infinite; }
+  .account-tier:is([data-tier=team],[data-tier=pro],[data-tier=ultra])::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(90deg,transparent 34%,var(--tier-beam),transparent 66%);
+    animation: tier-sweep var(--tier-speed) ease-in-out infinite;
+    animation-delay: inherit;
+  }
+  .account-tier[data-tier=ultra]::after {
+    background: linear-gradient(90deg,transparent 24%,var(--tier-beam) 40%,transparent 53%,#fff0c275 60%,transparent 66%);
+  }
+}

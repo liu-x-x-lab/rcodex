@@ -2,12 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../features/session_detail/state/conversation_access.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
 import '../models/gateway_event.dart';
 import '../models/session_subagent_snapshot.dart';
-import '../services/gateway_api.dart';
-import '../services/session_subagent_display_order.dart';
 import 'app_modal_bottom_sheet.dart';
 import 'session_floating_panel_chrome.dart';
 import 'session_subagent_detail_sheet.dart';

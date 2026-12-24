@@ -59,21 +59,24 @@ test("官方和兼容私有目录、发现、校验及默认一致，首次启�
     for (const discovered of [false, true]) {
       if (discovered) await discovery.getModels(config);
       const prepared = await runtime.prepare(config);
-      const catalog = JSON.parse(readFileSync(path.join(prepared.homePath, "rcodex-model-catalog.json"), "utf8"));
-      assert.deepEqual(catalog.models.map((model: { slug: string }) => model.slug), config.models);
-      assert.deepEqual(efforts(catalog.models[0]), knownEfforts);
-      assert.equal(catalog.models[0].default_reasoning_level, "low");
-      assert.deepEqual(catalog.models[0].service_tiers, [
-        { id: "priority", name: "Fast", description: "优先处理请求" },
-      ]);
-      assert.deepEqual(efforts(catalog.models[1]), fallback);
-      assert.equal(catalog.models[1].default_reasoning_level, undefined);
-      assert.deepEqual(catalog.models[1].service_tiers, []);
-      assert.match(readFileSync(prepared.configPath, "utf8"), /model_catalog_json/);
       if (config.type === "openai-compatible") {
+        const catalog = JSON.parse(readFileSync(path.join(prepared.homePath, "rcodex-model-catalog.json"), "utf8"));
+        assert.deepEqual(catalog.models.map((model: { slug: string }) => model.slug), config.models);
+        assert.deepEqual(efforts(catalog.models[0]), knownEfforts);
+        assert.equal(catalog.models[0].default_reasoning_level, "low");
+        assert.deepEqual(catalog.models[0].service_tiers, [
+          { id: "priority", name: "Fast", description: "优先处理请求" },
+        ]);
+        assert.deepEqual(efforts(catalog.models[1]), fallback);
+        assert.equal(catalog.models[1].default_reasoning_level, undefined);
+        assert.deepEqual(catalog.models[1].service_tiers, []);
+        assert.match(readFileSync(prepared.configPath, "utf8"), /model_catalog_json/);
         assert.match(readFileSync(prepared.configPath, "utf8"), /requires_openai_auth = false/);
         assert.equal(Object.values(prepared.environment).includes("test-secret"), true);
-      } else assert.equal(Object.values(prepared.environment).includes("test-secret"), false);
+      } else {
+        assert.doesNotMatch(readFileSync(prepared.configPath, "utf8"), /model_catalog_json/);
+        assert.equal(Object.values(prepared.environment).includes("test-secret"), false);
+      }
     }
     assert.equal(await discovery.supports("codex", "gpt-6.1-sol", "ultra", config.id), true);
     assert.equal(await discovery.supports("codex", "future", "high", config.id), true);

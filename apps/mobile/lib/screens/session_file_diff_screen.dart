@@ -1,12 +1,12 @@
+import '../features/session_detail/state/session_file_diff_controller.dart';
+import '../widgets/target_controller_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
 
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
 import '../models/session_change.dart';
 import '../models/workspace_file_reference.dart';
-import '../services/gateway_api.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/app_floating_scaffold.dart';
@@ -33,23 +33,36 @@ class SessionFileDiffScreen extends StatefulWidget {
 }
 
 class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        TargetControllerState<
+          SessionFileDiffScreen,
+          SessionFileDiffController
+        > {
+  SessionFileDiffController get c => controller;
+  @override
+  Object identityOf(SessionFileDiffScreen page) => (
+    page.config,
+    page.gatewayApi,
+    page.sessionId,
+    page.workspacePath,
+    page.file.path,
+    page.file.updatedAt,
+    page.file.hasLargeDiff,
+  );
+  @override
+  SessionFileDiffController createController() => SessionFileDiffController(
+    config: widget.config,
+    gatewayApi: widget.gatewayApi,
+    sessionId: widget.sessionId,
+    workspacePath: widget.workspacePath,
+    file: widget.file,
+  );
   late final _tabs = TabController(length: 2, vsync: this);
-  bool _loadingDiff = false;
-  bool _loadingCode = false;
-  String? _diffError;
-  String? _codeError;
-  String _diff = '';
-  String? _code;
-  int? _nextCursor;
-  bool _diffLoaded = false;
-  bool _codeRequested = false;
-
   @override
   void initState() {
     super.initState();
     _tabs.addListener(_onTabChanged);
-    if (!widget.file.hasLargeDiff) _loadDiff();
   }
 
   @override
@@ -59,83 +72,14 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
   }
 
   void _onTabChanged() {
-    setState(() {});
-    if (_tabs.index == 1 && !_codeRequested) _loadCode();
+    c.selectTab(_tabs.index);
   }
 
-  String _relativePath() {
-    // Agent 可能回传主机绝对路径；按主机路径风格转换，不能按手机 OS 处理。
-    final pathContext = p.Context(
-      style: RegExp(r'^[A-Za-z]:[\\/]|^\\\\').hasMatch(widget.workspacePath)
-          ? p.Style.windows
-          : p.Style.posix,
-    );
-    final path = pathContext.isAbsolute(widget.file.path)
-        ? pathContext.relative(widget.file.path, from: widget.workspacePath)
-        : pathContext.normalize(widget.file.path);
-    if (path == '..' ||
-        path.startsWith('../') ||
-        path.startsWith('..\\') ||
-        pathContext.isAbsolute(path)) {
-      throw Exception(context.tr('文件不在当前工作区内'));
-    }
-    return path.replaceAll('\\', '/');
+  @override
+  void didUpdateWidget(SessionFileDiffScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    c.selectTab(_tabs.index);
   }
-
-  Future<void> _loadCode() async {
-    if (_loadingCode) return;
-    setState(() {
-      _codeRequested = true;
-      _loadingCode = true;
-      _codeError = null;
-    });
-    try {
-      final document = await widget.gatewayApi.fetchSessionTextFile(
-        widget.config,
-        sessionId: widget.sessionId,
-        path: _relativePath(),
-      );
-      if (mounted) setState(() => _code = document.markdown);
-    } catch (error) {
-      if (mounted) setState(() => _codeError = _errorText(error));
-    } finally {
-      if (mounted) setState(() => _loadingCode = false);
-    }
-  }
-
-  Future<void> _loadDiff({int cursor = 0}) async {
-    if (_loadingDiff) return;
-    setState(() {
-      _loadingDiff = true;
-      _diffError = null;
-    });
-    try {
-      final chunk = await widget.gatewayApi.fetchSessionFileDiff(
-        widget.config,
-        widget.sessionId,
-        path: widget.file.path,
-        cursor: cursor,
-      );
-      if (!mounted) return;
-      setState(() {
-        _diffLoaded = true;
-        _diff = cursor == 0 || _diff.isEmpty
-            ? chunk.diff
-            : '$_diff\n${chunk.diff}';
-        // 无进展的游标不能无限重试同一段内容。
-        _nextCursor = chunk.nextCursor != null && chunk.nextCursor! > cursor
-            ? chunk.nextCursor
-            : null;
-      });
-    } catch (error) {
-      if (mounted) setState(() => _diffError = _errorText(error));
-    } finally {
-      if (mounted) setState(() => _loadingDiff = false);
-    }
-  }
-
-  String _errorText(Object error) =>
-      error.toString().replaceFirst('Exception: ', '');
 
   Future<void> _copyPath() async {
     await Clipboard.setData(ClipboardData(text: widget.file.path));
@@ -147,13 +91,13 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
       Navigator.of(context).pop(
         WorkspaceFileReferenceModel(
           name: widget.file.path.replaceAll('\\', '/').split('/').last,
-          path: _relativePath(),
+          path: c.relativePath(),
           size: 0,
           modifiedAt: widget.file.updatedAt?.toIso8601String(),
         ),
       );
     } catch (error) {
-      _showError(_errorText(error));
+      _showError(c.errorText(error));
     }
   }
 
@@ -210,37 +154,39 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
   }
 
   Widget _diffView() {
-    if (!_diffLoaded) {
-      if (_loadingDiff) return const Center(child: CircularProgressIndicator());
-      if (_diffError != null) {
-        return _status('差异加载失败', error: _diffError, onAction: _loadDiff);
+    if (!c.diffLoaded) {
+      if (c.loadingDiff) {
+        return const Center(child: CircularProgressIndicator());
       }
-      return _status('差异较大，可分段阅读', action: '加载差异', onAction: _loadDiff);
+      if (c.diffError != null) {
+        return _status('差异加载失败', error: c.diffError, onAction: c.loadDiff);
+      }
+      return _status('差异较大，可分段阅读', action: '加载差异', onAction: c.loadDiff);
     }
     return Column(
       children: [
-        if (_diffError != null)
+        if (c.diffError != null)
           TextButton(
-            onPressed: () => _showError(_diffError!),
+            onPressed: () => _showError(c.diffError!),
             child: Text(context.tr('加载失败，查看详情')),
           ),
         Expanded(
           child: CodeDocumentView(
             key: const ValueKey('diff-reader'),
-            content: _diff,
+            content: c.diff,
             path: widget.file.path,
             isDiff: true,
           ),
         ),
-        if (_nextCursor != null)
+        if (c.nextCursor != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: TextButton.icon(
-              onPressed: _loadingDiff
+              onPressed: c.loadingDiff
                   ? null
-                  : () => _loadDiff(cursor: _nextCursor!),
+                  : () => c.loadDiff(cursor: c.nextCursor!),
               icon: const Icon(Icons.expand_more_rounded),
-              label: Text(context.tr(_loadingDiff ? '加载中' : '加载更多差异')),
+              label: Text(context.tr(c.loadingDiff ? '加载中' : '加载更多')),
             ),
           ),
       ],
@@ -248,17 +194,17 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
   }
 
   Widget _codeView() {
-    if (_loadingCode && _code == null) {
+    if (c.loadingCode && c.code == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_codeError != null) {
+    if (c.codeError != null) {
       return _status(
         '当前文件暂时无法读取，可切回差异查看改动',
-        error: _codeError,
-        onAction: _loadCode,
+        error: c.codeError,
+        onAction: c.loadCode,
       );
     }
-    if (_code == null) return const SizedBox.shrink();
+    if (c.code == null) return const SizedBox.shrink();
     return Column(
       children: [
         Padding(
@@ -271,11 +217,11 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
             ),
           ),
         ),
-        if (_loadingCode) const LinearProgressIndicator(minHeight: 2),
+        if (c.loadingCode) const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: CodeDocumentView(
             key: const ValueKey('current-code-reader'),
-            content: _code!,
+            content: c.code!,
             path: widget.file.path,
           ),
         ),
@@ -284,7 +230,7 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildPage(BuildContext context, SessionFileDiffController c) {
     final status = switch (widget.file.status) {
       'added' => '新增',
       'deleted' => '删除',
@@ -292,7 +238,7 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
       'modified' => '修改',
       _ => '变更',
     };
-    final loading = _tabs.index == 0 ? _loadingDiff : _loadingCode;
+    final loading = c.tab == 0 ? c.loadingDiff : c.loadingCode;
     return AppFloatingScaffold(
       appBar: AppFloatingAppBar(
         title: Text(
@@ -306,9 +252,9 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
                 ? null
                 : () {
                     if (_tabs.index == 0) {
-                      _loadDiff();
+                      c.loadDiff();
                     } else {
-                      _loadCode();
+                      c.loadCode();
                     }
                   },
             icon: const Icon(Icons.refresh_rounded),
@@ -364,7 +310,7 @@ class _SessionFileDiffScreenState extends State<SessionFileDiffScreen>
             ),
             Expanded(
               child: IndexedStack(
-                index: _tabs.index,
+                index: c.tab,
                 children: [_diffView(), _codeView()],
               ),
             ),

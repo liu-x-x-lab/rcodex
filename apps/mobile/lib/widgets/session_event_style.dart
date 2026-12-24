@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../services/session_event_tone.dart';
+import '../features/session_detail/state/conversation_access.dart';
 import '../theme/app_theme_tokens.dart';
 
 /// 类型色只用于标记和浅底，正文/标签保持主题文字色；图标提供非颜色识别。

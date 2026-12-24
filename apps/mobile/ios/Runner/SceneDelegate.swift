@@ -2,6 +2,18 @@ import Flutter
 import UIKit
 
 class SceneDelegate: FlutterSceneDelegate {
-  // 高刷由 Info.plist 的 CADisableMinimumFrameDurationOnPhone 交给 Flutter 引擎的
-  // CADisplayLink 路径处理；这里保持 SceneDelegate 简洁，避免使用不稳定的 UIKit 运行时 API。
+  private func handle(_ contexts: Set<UIOpenURLContext>) -> Bool {
+    guard let app = UIApplication.shared.delegate as? AppDelegate else { return false }
+    return contexts.contains { app.openActivity($0.url) }
+  }
+
+  override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+                      options connectionOptions: UIScene.ConnectionOptions) {
+    _ = handle(connectionOptions.urlContexts)
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+  }
+
+  override func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    if !handle(contexts) { super.scene(scene, openURLContexts: contexts) }
+  }
 }

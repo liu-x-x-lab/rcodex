@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../di/app_scope.dart';
+import '../features/workspace/state/document_access.dart';
 import '../l10n/app_text.dart';
-import '../services/code_read_document.dart';
-import '../services/code_read_loader.dart';
 import 'app_toast.dart';
 import 'code_page_content.dart';
 import 'code_page_selector.dart';
@@ -104,7 +104,7 @@ class _CodeDocumentViewState extends State<CodeDocumentView> {
 
   void _goToPage(int page) {
     if (_page == page) return;
-    FocusManager.instance.primaryFocus?.unfocus();
+    AppScope.read(context).binding.focusManager.primaryFocus?.unfocus();
     if (_vertical.hasClients) _vertical.jumpTo(0);
     if (_horizontal.hasClients) _horizontal.jumpTo(0);
     setState(() => _page = page);

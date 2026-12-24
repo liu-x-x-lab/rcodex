@@ -1,31 +1,21 @@
 import 'dart:convert';
 
+import 'package:rcodex_protocol/services/relay_e2ee_trust_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'relay_e2ee_crypto.dart';
 
-class RelayE2eePinnedIdentity {
-  const RelayE2eePinnedIdentity({
-    required this.gatewayId,
-    required this.publicKey,
-    required this.safetyNumber,
-    required this.pinnedAt,
-  });
+export 'package:rcodex_protocol/services/relay_e2ee_trust_store.dart'
+    show RelayE2eePinnedIdentity;
 
-  final String gatewayId;
-  final String publicKey;
-  final String safetyNumber;
-  final String pinnedAt;
-}
+class RelayE2eeKeyStore implements RelayE2eeTrustStore {
+  RelayE2eeKeyStore();
 
-class RelayE2eeKeyStore {
-  RelayE2eeKeyStore._();
-
-  static final RelayE2eeKeyStore instance = RelayE2eeKeyStore._();
   static const String _storagePrefix = 'rcodex_relay_e2ee_pin_';
 
   final Map<String, RelayE2eePinnedIdentity> _memoryCache = {};
 
+  @override
   Future<RelayE2eePinnedIdentity?> getPinned(String gatewayId) async {
     final cached = _memoryCache[gatewayId];
     if (cached != null) {
@@ -61,12 +51,14 @@ class RelayE2eeKeyStore {
     }
   }
 
+  @override
   Future<RelayE2eePinnedIdentity> pin({
     required String gatewayId,
     required String publicKey,
     String? safetyNumber,
   }) async {
-    final resolvedSafetyNumber = (safetyNumber != null && safetyNumber.isNotEmpty)
+    final resolvedSafetyNumber =
+        (safetyNumber != null && safetyNumber.isNotEmpty)
         ? safetyNumber
         : await computeE2eeSafetyNumber(gatewayId, publicKey);
     final identity = RelayE2eePinnedIdentity(
@@ -137,7 +129,8 @@ class RelayE2eeKeyStore {
     final gatewayId = relayE2ee['gatewayId']?.toString().trim() ?? '';
     final publicKey = relayE2ee['publicKey']?.toString().trim() ?? '';
     final safetyNumber = relayE2ee['safetyNumber']?.toString().trim() ?? '';
-    if (!RegExp(r'^gw-[a-f0-9]{16}$').hasMatch(gatewayId) || publicKey.isEmpty) {
+    if (!RegExp(r'^gw-[a-f0-9]{16}$').hasMatch(gatewayId) ||
+        publicKey.isEmpty) {
       return;
     }
     final existing = await getPinned(gatewayId);

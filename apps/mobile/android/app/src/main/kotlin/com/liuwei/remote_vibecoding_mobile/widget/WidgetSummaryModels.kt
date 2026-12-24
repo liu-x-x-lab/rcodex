@@ -16,6 +16,9 @@ data class WidgetSummary(
     val primarySession: WidgetSessionSummary?,
     val overlaySessions: List<WidgetOverlaySessionSummary>,
     val tokenTrend: WidgetTokenTrend,
+    val primaryFocus: WidgetPrimaryFocus? = null,
+    val groupSummary: WidgetGroupSummary = WidgetGroupSummary(),
+    val botSummary: WidgetBotSummary = WidgetBotSummary(),
 )
 
 data class WidgetCachedSummary(
@@ -29,6 +32,47 @@ data class WidgetCounts(
     val waitingApproval: Int,
     val pendingInput: Int,
     val resumable: Int,
+    val completed: Int = 0,
+)
+
+data class WidgetPrimaryFocus(
+    val kind: String,
+    val id: String,
+    val title: String,
+    val status: String,
+    val statusLabel: String,
+    val summary: String,
+    val badgeText: String? = null,
+    val lastActivityAt: String = "",
+)
+
+data class WidgetGroupHighlight(
+    val id: String,
+    val name: String,
+    val activeCount: Int = 0,
+    val waitingApprovalCount: Int = 0,
+    val pendingAsk: Boolean = false,
+    val summary: String = "",
+)
+
+data class WidgetGroupSummary(
+    val total: Int = 0,
+    val activeGroups: Int = 0,
+    val activeWorkers: Int = 0,
+    val pendingAskCount: Int = 0,
+    val waitingApprovalCount: Int = 0,
+    val highlights: List<WidgetGroupHighlight> = emptyList(),
+)
+
+data class WidgetBotSummary(
+    val total: Int = 0,
+    val running: Int = 0,
+    val activeToday: Int = 0,
+    val todayTasks: Int = 0,
+    val todayFailed: Int = 0,
+    val topActiveId: String? = null,
+    val topActiveName: String? = null,
+    val topActiveAction: String? = null,
 )
 
 data class WidgetSessionSummary(
@@ -51,6 +95,8 @@ data class WidgetOverlaySessionSummary(
     val status: String,
     val lastActivityAt: String,
     val resultMarker: String?,
+    val kind: String = "session",
+    val summary: String = "",
 )
 
 data class WidgetTokenUsage(

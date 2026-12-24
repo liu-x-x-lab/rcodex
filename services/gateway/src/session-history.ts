@@ -161,20 +161,37 @@ export class SessionHistoryStore {
   }
 
   async listSnapshot(sessionId: string, maxEntries: number, cursor: { before?: string; after?: string } = {}): Promise<SessionTimelineEntry[]> {
+    if (!this.loadSessionHistorySnapshot) {
+      const base = cursor.before
+        ? this.listRecentEntriesBefore(sessionId, maxEntries, cursor.before)
+        : cursor.after
+          ? this.listRecentEntriesAfter(sessionId, maxEntries, cursor.after)
+          : this.listRecentEntries(sessionId, maxEntries);
+      if (cursor.before && cursor.after) {
+        return trimSessionTimelineEntriesToRecentTimestampBoundary(
+          filterTimelineEntriesAfterCursor(base, cursor.after),
+          maxEntries,
+        );
+      }
+      return base;
+    }
     // 先复制内存，保证磁盘读取期间追加/缓存淘汰不会使请求起点的未落盘事件消失。
     const cached = [...(this.history.get(sessionId) ?? [])];
-    const persisted = this.loadSessionHistorySnapshot
-      ? await this.loadSessionHistorySnapshot(sessionId, maxEntries, cursor)
-      : cursor.before ? this.listRecentEntriesBefore(sessionId, maxEntries, cursor.before)
-        : cursor.after ? this.listRecentEntriesAfter(sessionId, maxEntries, cursor.after)
-          : this.listRecentEntries(sessionId, maxEntries);
+    const persisted = await this.loadSessionHistorySnapshot(sessionId, maxEntries, cursor);
     const before = Date.parse(cursor.before ?? "");
-    const after = Date.parse(cursor.after ?? "");
+    const merged = mergeTimelineEntries(persisted, cached);
+    const beforeFiltered = Number.isFinite(before)
+      ? merged.filter(({ message }) => {
+          const at = Date.parse(message.timestamp);
+          return Number.isFinite(at) && at < before;
+        })
+      : merged;
+    const afterFiltered = cursor.after
+      ? filterTimelineEntriesAfterCursor(beforeFiltered, cursor.after)
+      : beforeFiltered;
     return trimSessionTimelineEntriesToRecentTimestampBoundary(
-      mergeTimelineEntries(persisted, cached).filter(({ message }) => {
-        const at = Date.parse(message.timestamp);
-        return (!Number.isFinite(before) || at < before) && (!Number.isFinite(after) || at > after);
-      }), maxEntries,
+      afterFiltered,
+      maxEntries,
     );
   }
 
@@ -238,22 +255,30 @@ export class SessionHistoryStore {
       return [];
     }
 
-    const afterMs = Date.parse(afterTimestamp);
-    if (!Number.isFinite(afterMs)) {
+    const parsedAfter = parseAfterCursor(afterTimestamp);
+    if (!parsedAfter) {
       return this.listRecentEntries(sessionId, maxEntries);
     }
 
-    const cachedEntries = (this.history.get(sessionId) ?? []).filter(
-      (entry) => {
-        const timestamp = Date.parse(entry.message.timestamp);
-        return Number.isFinite(timestamp) && timestamp > afterMs;
-      },
-    );
-    // App 的增量游标已进入运行期窗口后，后续事件都在内存缓存中，
-    // 无需每次轮询再次扫描磁盘活动段。
-    const cacheCoversCursor = (this.history.get(sessionId) ?? []).some(
-      (entry) => entry.message.timestamp === afterTimestamp,
-    );
+    const includeSameMs = parsedAfter.sameMsOffset !== undefined;
+    const history = this.history.get(sessionId) ?? [];
+    const cachedEntries = history.filter((entry) => {
+      const timestamp = Date.parse(entry.message.timestamp);
+      if (!Number.isFinite(timestamp)) {
+        return false;
+      }
+      return includeSameMs
+        ? timestamp >= parsedAfter.timestampMs
+        : timestamp > parsedAfter.timestampMs;
+    });
+    // 携带同毫秒计数游标时，只有缓存里存在严格早于游标毫秒的事件，才能确定该毫秒组
+    // 未因缓存淘汰被截断，否则必须合并磁盘上的同毫秒事件后再统一跳过。
+    const cacheCoversCursor = includeSameMs
+      ? history.some((entry) => {
+          const timestamp = Date.parse(entry.message.timestamp);
+          return Number.isFinite(timestamp) && timestamp < parsedAfter.timestampMs;
+        })
+      : history.some((entry) => entry.message.timestamp === parsedAfter.timestamp);
     const persistedEntries =
       !cacheCoversCursor && this.loadRecentSessionHistoryEntriesAfter
         ? this.loadRecentSessionHistoryEntriesAfter(
@@ -264,7 +289,10 @@ export class SessionHistoryStore {
         : [];
 
     return trimSessionTimelineEntriesToRecentTimestampBoundary(
-      mergeTimelineEntries(persistedEntries, cachedEntries),
+      filterTimelineEntriesAfterCursor(
+        mergeTimelineEntries(persistedEntries, cachedEntries),
+        afterTimestamp,
+      ),
       maxEntries,
     );
   }
@@ -368,6 +396,110 @@ export function trimSessionTimelineEntriesToRecentTimestampBoundary(
     startIndex -= 1;
   }
   return entries.slice(startIndex);
+}
+
+export interface ParsedAfterCursor {
+  raw: string;
+  timestamp: string;
+  timestampMs: number;
+  /**
+   * 同毫秒内已消费的原始事件数量（复合游标格式：`<ISO时间戳>|<数量>`）。
+   * - 未携带时兼容历史严格大于（`timestamp > timestampMs`）语义；
+   * - 携带时保留同毫秒后续事件并跳过前 `sameMsOffset` 条，避免同毫秒跨边界漏读。
+   */
+  sameMsOffset?: number;
+}
+
+export function parseAfterCursor(raw?: string): ParsedAfterCursor | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    return null;
+  }
+  const sepIndex = trimmed.lastIndexOf("|");
+  if (sepIndex > 0) {
+    const tsPart = trimmed.slice(0, sepIndex).trim();
+    const offsetPart = trimmed.slice(sepIndex + 1).trim();
+    if (/^\d+$/.test(offsetPart)) {
+      const timestampMs = Date.parse(tsPart);
+      if (Number.isFinite(timestampMs)) {
+        return {
+          raw: trimmed,
+          timestamp: tsPart,
+          timestampMs,
+          sameMsOffset: Number.parseInt(offsetPart, 10),
+        };
+      }
+    }
+  }
+  const timestampMs = Date.parse(trimmed);
+  if (!Number.isFinite(timestampMs)) {
+    return null;
+  }
+  return {
+    raw: trimmed,
+    timestamp: trimmed,
+    timestampMs,
+  };
+}
+
+export function formatAfterCursor(
+  timestamp: string,
+  sameMsCount: number,
+): string {
+  const normalized = timestamp.trim();
+  if (!normalized) {
+    return "";
+  }
+  return `${normalized}|${Math.max(0, Math.floor(sameMsCount))}`;
+}
+
+export function countTrailingSameTimestampEntries(
+  entries: SessionTimelineEntry[],
+): number {
+  const last = entries.at(-1);
+  if (!last) {
+    return 0;
+  }
+  let count = 0;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    if (!shareSessionTimelineTimestamp(entries[index], last)) {
+      break;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+export function filterTimelineEntriesAfterCursor(
+  entries: SessionTimelineEntry[],
+  afterCursor: string | undefined,
+): SessionTimelineEntry[] {
+  const parsed = parseAfterCursor(afterCursor);
+  if (!parsed) {
+    return entries;
+  }
+  if (parsed.sameMsOffset === undefined) {
+    return entries.filter(({ message }) => {
+      const at = Date.parse(message.timestamp);
+      return Number.isFinite(at) && at > parsed.timestampMs;
+    });
+  }
+  let skippedAtBoundary = 0;
+  const result: SessionTimelineEntry[] = [];
+  for (const entry of entries) {
+    const at = Date.parse(entry.message.timestamp);
+    if (!Number.isFinite(at) || at < parsed.timestampMs) {
+      continue;
+    }
+    if (at === parsed.timestampMs) {
+      if (skippedAtBoundary < parsed.sameMsOffset) {
+        skippedAtBoundary += 1;
+        continue;
+      }
+    }
+    result.push(entry);
+  }
+  return result;
 }
 
 export function shareSessionTimelineTimestamp(

@@ -18,7 +18,7 @@ String? chatImageDiskKey(ChatImageSourceModel source) {
   return 'source:${crypto.sha256.convert(utf8.encode(jsonEncode([source.uri.toString(), headers])))}';
 }
 
-Future<({File file, String mimeType})?> findChatImageOnDisk(
+Future<({File file, String mimeType, String? etag})?> findChatImageOnDisk(
   ChatImageSourceModel source,
   GeneratedImageCacheService cache,
 ) async {
@@ -33,13 +33,20 @@ Future<({File file, String mimeType})?> findChatImageOnDisk(
   final hash = entry['sha256'];
   final mime = entry['mimeType'];
   if (hash is! String || mime is! String) return null;
+  final etag = entry['etag']?.toString().trim();
   final file = await cache.find(
     namespaceId: source.namespaceId!,
     sessionId: source.sessionId!,
     sha256Value: hash,
     mimeType: mime,
   );
-  return file == null ? null : (file: file, mimeType: mime);
+  return file == null
+      ? null
+      : (
+          file: file,
+          mimeType: mime,
+          etag: etag != null && etag.isNotEmpty ? etag : null,
+        );
 }
 
 Future<File?> persistChatImageSource(
@@ -47,6 +54,7 @@ Future<File?> persistChatImageSource(
   GeneratedImageCacheService cache,
   List<int> bytes,
   String mimeType, {
+  String? etag,
   int? expectedGeneration,
 }) async {
   final generation = expectedGeneration ?? cache.generation;
@@ -61,11 +69,16 @@ Future<File?> persistChatImageSource(
     bytes: bytes,
     expectedGeneration: generation,
   );
+  final cleanEtag = etag?.trim();
   await cache.writeMetadata(
     namespaceId: source.namespaceId!,
     sessionId: source.sessionId!,
     key: key,
-    value: {'sha256': hash, 'mimeType': mimeType},
+    value: {
+      'sha256': hash,
+      'mimeType': mimeType,
+      if (cleanEtag != null && cleanEtag.isNotEmpty) 'etag': cleanEtag,
+    },
     expectedGeneration: generation,
   );
   return file;

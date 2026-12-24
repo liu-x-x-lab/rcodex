@@ -3,6 +3,7 @@ import test from "node:test";
 import { collectQuestionAnswers, questionIndex, latestInputRequest, createInputRequestController } from "./console-assets/console-input-request.js";
 import { sessionMessageViews } from "./console-assets/console-utils.js";
 import { sessionConversationEntries } from "./console-assets/console-session-stages.js";
+import { readConsoleAsset } from "./test-support/console-asset-helpers.test.js";
 
 const request = { id: "request", sessionId: "s", itemId: "native", turnId: "turn", transport: "async-message",
   status: "pending", createdAt: "2026-10-16T00:00:00Z", questions: [{ id: "q1", question: "平台", options: [{ label: "电脑" }], isOther: true }] };
@@ -12,6 +13,7 @@ class QuestionNode extends EventTarget {
   dataset = {};
   classList = { toggle() {} };
   checked = false;
+  open = false;
   textContent = "";
   type = "";
   value = "";
@@ -97,4 +99,32 @@ test("新修订的发送状态不被迟到的 HTTP 快照回退", () => {
   const pending = { ...request, revision: 0 };
   assert.equal(latestInputRequest(sending, pending), sending);
   assert.equal(questionIndex([{ type: "input-resolved", payload: { request: sending } }], [pending]).byId.get(request.id), sending);
+});
+
+test("问答进入已关闭或已回答终态时自动折叠，且允许用户后续手动展开回看", async () => {
+  const elicitation = { ...request, id: "elicit-1", transport: "acp-elicitation" };
+  const controller = createInputRequestController({
+    documentRef: { createElement: (tag: string) => new QuestionNode(tag) },
+    storage: { getItem: () => "[]", setItem: () => {} },
+    getSession: () => ({ status: "running" }),
+    submit: async () => ({ ...elicitation, status: "cancelled", revision: 2 }),
+  });
+
+  const card = controller.render(elicitation) as QuestionNode;
+  assert.equal(card.open, true);
+
+  // 点击取消提问变为已关闭后应自动折叠，不再占据底部大面积空间。
+  card.all().find((node) => node.textContent === "取消提问")!.dispatchEvent(new Event("click"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(card.open, false);
+
+  // 用户手动点开回看后，后续 refresh 不应再次强制合上。
+  card.open = true;
+  controller.refresh();
+  assert.equal(card.open, true);
+
+  // 确认问答卡片样式铺满对话流列宽而非固定 640px 截断。
+  const css = readConsoleAsset("console-session-drawer-markdown.css");
+  assert.match(css, /\.session-message\.input-request\s*\{\s*justify-items:\s*stretch;\s*\}/);
+  assert.match(css, /\.session-question-card\s*\{[^}]*width:\s*100%;/);
 });

@@ -8,6 +8,42 @@ import 'package:remote_vibecoding_mobile/services/gateway_api.dart';
 import 'package:remote_vibecoding_mobile/services/session_recent_pages.dart';
 
 void main() {
+  test('群实时进度与审批使用群会话路径', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <String>[];
+    server.listen((request) async {
+      requests.add('${request.method} ${request.uri}');
+      if (request.method == 'POST') {
+        expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+          'decision': 'approved',
+        });
+      }
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({
+        'ok': true,
+        'events': [
+          {'message': {'type': 'session-output', 'sessionId': 's'}},
+        ],
+      }));
+      await request.response.close();
+    });
+    const api = GatewayApi(requestTimeout: Duration(seconds: 2));
+    final events = await api.fetchBotGroupSessionEvents(_config(server), 'g', 's');
+    expect(events.single.type, 'session-output');
+    await api.resolveBotGroupApproval(
+      _config(server),
+      'g',
+      sessionId: 's',
+      approvalId: 'a',
+      decision: 'approved',
+    );
+    expect(requests, [
+      'GET /botgroups/g/sessions/s/events?limit=60',
+      'POST /botgroups/g/sessions/s/approvals/a/resolve',
+    ]);
+  });
+
   test('Events 分页解析逐轮文件数量与文件清单', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

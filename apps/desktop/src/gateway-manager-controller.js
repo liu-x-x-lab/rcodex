@@ -2,11 +2,12 @@ import {
   activeGateway,
   activateGateway as activateGatewayState,
   addGateway,
+  connectionFields,
   gatewayNameFromOrigin,
   removeGateway as removeGatewayState,
   updateGateway,
 } from "./gateway-profiles.js";
-import { probeGateway } from "./gateway-probe.js";
+import { probeGateway, probeProfile } from "./gateway-probe.js";
 import { normalizeGatewayOrigin } from "./gateway-url.js";
 
 function errorResult(error) {
@@ -37,6 +38,8 @@ export class GatewayManagerController {
     this.now = options.now || Date.now;
     this.onActivated = options.onActivated || (async () => {});
     this.onRemoved = options.onRemoved || (async () => {});
+    this.onProbed = options.onProbed || null;
+    this.shouldForceReactivate = options.shouldForceReactivate || null;
     this.initialError = String(options.initialError || "");
     this.pendingAction = null;
   }
@@ -52,8 +55,8 @@ export class GatewayManagerController {
     return this.runAction(() => this.performSaveGateway(input));
   }
 
-  activateGateway(id) {
-    return this.runAction(() => this.performActivateGateway(id));
+  activateGateway(id, prepared) {
+    return this.runAction(() => this.performActivateGateway(id, prepared));
   }
 
   removeGateway(id) {
@@ -73,32 +76,40 @@ export class GatewayManagerController {
   async performSaveGateway(input = {}) {
     try {
       const origin = this.normalizeOrigin(input.origin);
-      const probeResult = await this.probe(origin);
       const config = await this.configStore.load();
       const previous = activeGateway(config);
+      const current = config.gateways.find((item) => item.id === input.id);
+      const routing = connectionFields({ ...current, ...input });
+      const fields = { name: "", origin, lanOrigin: "", ...routing };
+      const probeResult = await probeProfile(fields, this.probe);
       const requestedName = String(input.name || "").trim();
       const name = requestedName
         || String(probeResult.gatewayName || "").trim()
         || gatewayNameFromOrigin(origin);
+      fields.name = name;
       const id = String(input.id || "").trim();
       let next;
       let savedGateway;
       if (id) {
-        next = updateGateway(config, id, { name, origin });
+        next = updateGateway(config, id, fields);
         savedGateway = next.gateways.find((item) => item.id === id);
         if (config.activeGatewayId === id) {
           next = activateGatewayState(next, id, this.now());
           savedGateway = next.gateways.find((item) => item.id === id);
         }
       } else {
-        next = addGateway(config, { name, origin, lastUsedAt: this.now() });
+        next = addGateway(config, { ...fields, lastUsedAt: this.now() });
         savedGateway = activeGateway(next);
       }
       await this.configStore.save(next);
       const active = activeGateway(next);
+      if (active?.id === savedGateway?.id) this.onProbed?.(probeResult);
       const shouldNavigate = active && (
         active.id !== previous?.id
         || active.origin !== previous?.origin
+        || active.lanOrigin !== previous?.lanOrigin
+        || active.connectionMode !== previous?.connectionMode
+        || (active.id === savedGateway?.id && this.shouldForceReactivate?.(active))
       );
       if (shouldNavigate) {
         try {
@@ -119,7 +130,7 @@ export class GatewayManagerController {
     }
   }
 
-  async performActivateGateway(id) {
+  async performActivateGateway(id, prepared) {
     try {
       const config = await this.configStore.load();
       const previous = activeGateway(config);
@@ -129,7 +140,12 @@ export class GatewayManagerController {
         error.code = "not_found";
         throw error;
       }
-      const probeResult = await this.probe(target.origin);
+      // 只复用同一配置的预探测，过期目标不能落盘。
+      prepared?.signal.throwIfAborted();
+      if (prepared && ["origin", "lanOrigin", "connectionMode"].some(
+        (key) => target[key] !== prepared.target[key],
+      )) throw new Error("空间配置已变化，请重新切换。");
+      const probeResult = prepared?.result ?? await probeProfile(target, this.probe);
       const next = activateGatewayState(config, target.id, this.now());
       const active = activeGateway(next);
       await this.configStore.save(next);

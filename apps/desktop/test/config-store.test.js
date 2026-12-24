@@ -145,3 +145,19 @@ test("原子替换失败时保留旧配置", async () => {
     assert.equal((await originalStore.load()).activeGatewayId, "old");
   });
 });
+
+test("双地址持久化、清空模式和损坏备用地址均保留主空间", async () => {
+  await withTempStore(async ({ store }) => {
+    const base = { id: "a", name: "A", origin: "https://a.example", lastUsedAt: 1 };
+    const save = async (lanOrigin, connectionMode) => {
+      await store.save({ gateways: [{ ...base, lanOrigin, connectionMode }] });
+      return (await store.load()).gateways[0];
+    };
+    assert.deepEqual(await save(" 192.168.1.2:8787/console ", "lan_only"), {
+      ...base, lanOrigin: "http://192.168.1.2:8787", connectionMode: "lan_only",
+    });
+    assert.equal((await save("lan.local", "invalid")).connectionMode, "auto");
+    assert.deepEqual(await save("", "lan_only"), base);
+    assert.deepEqual(await save("file:///invalid", "auto"), base);
+  });
+});

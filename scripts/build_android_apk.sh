@@ -12,8 +12,7 @@ BUILD_NUMBER=""
 FLAVOR="prod"
 RUN_CLEAN=1
 
-JAVA_TOOL_OPTIONS_VALUE="${RCODEX_ANDROID_JAVA_TOOL_OPTIONS:--XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=256m}"
-GRADLE_OPTS_VALUE="${RCODEX_ANDROID_GRADLE_OPTS:--Dorg.gradle.workers.max=1 -Dorg.gradle.daemon=false}"
+START_TIME=$SECONDS
 
 usage() {
   cat <<'EOF'
@@ -32,6 +31,7 @@ usage() {
   PUB_CACHE                         Flutter Pub Cache 路径
   RCODEX_ANDROID_JAVA_TOOL_OPTIONS  覆盖构建 JVM 参数
   RCODEX_ANDROID_GRADLE_OPTS        覆盖 Gradle 参数
+  RCODEX_ANDROID_GRADLE_DAEMON      设为 0 禁用默认空闲 5 分钟退出的 Daemon
 EOF
 }
 
@@ -117,6 +117,38 @@ if ! grep -q '^org\.gradle\.vfs\.watch=false$' "$GRADLE_PROPERTIES"; then
   fail "Gradle 配置缺少 org.gradle.vfs.watch=false"
 fi
 
+memory_kib="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
+cores="$(nproc 2>/dev/null || true)"
+workers=1
+java_opts="-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=256m"
+heap_opts=""
+gradle_args=(--console=plain)
+flutter_args=(--no-pub)
+if [[ "$memory_kib" =~ ^[0-9]+$ && "$cores" =~ ^[1-9][0-9]*$ ]] && (( memory_kib >= 12*1024*1024 )); then
+  workers=$((cores / 4))
+  if (( workers < 2 )); then workers=2; fi
+  if (( workers > 4 )); then workers=4; fi
+  java_opts="-XX:ReservedCodeCacheSize=256m"
+  # gradlew 对 GRADLE_OPTS 二次分词，整个 jvmargs 必须作为单个系统属性。
+  heap_opts='"-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=640m -XX:ReservedCodeCacheSize=256m"'
+  case "$(uname -s)" in
+    Linux|Darwin)
+      gradle_args+=(-Pkotlin.incremental=true)
+      flutter_args+=(--android-project-arg=kotlin.incremental=true)
+      ;;
+  esac
+fi
+daemon_opts="-Dorg.gradle.daemon=true -Dorg.gradle.daemon.idletimeout=300000"
+if [ "${RCODEX_ANDROID_GRADLE_DAEMON:-1}" = 0 ]; then
+  daemon_opts="-Dorg.gradle.daemon=false"
+  gradle_args+=(--no-daemon)
+  flutter_args+=(--no-android-gradle-daemon)
+fi
+JAVA_TOOL_OPTIONS_VALUE="${RCODEX_ANDROID_JAVA_TOOL_OPTIONS:-$java_opts}"
+GRADLE_OPTS_VALUE="${RCODEX_ANDROID_GRADLE_OPTS:--Dorg.gradle.workers.max=$workers $heap_opts $daemon_opts}"
+export CMAKE_BUILD_PARALLEL_LEVEL=1
+log "内存=${memory_kib:-未知}KiB CPU=${cores:-未知} 默认 workers=$workers"
+
 find_current_zxing_cmake_dir() {
   local cache_root="${PUB_CACHE:-${HOME:-}/.pub-cache}"
   local build_ninja candidate_mtime newest_mtime=0 newest_dir=""
@@ -167,9 +199,9 @@ resolve_ninja() {
 }
 
 serial_build_zxing() {
-  local cmake_dir ninja_command
+  local cmake_dir="${1:-}" ninja_command
 
-  if ! cmake_dir="$(find_current_zxing_cmake_dir)"; then
+  if [ -z "$cmake_dir" ] && ! cmake_dir="$(find_current_zxing_cmake_dir)"; then
     warn "未找到当前工作树的 ZXing arm64 CMake 目录"
     return 2
   fi
@@ -179,10 +211,16 @@ serial_build_zxing() {
   fi
 
   log "串行编译 ZXing arm64 原生目标"
-  "$ninja_command" -C "$cmake_dir" -j1 flutter_zxing
+  "$ninja_command" -C "$cmake_dir" -j1 flutter_zxing || return 1
 }
 
 configure_and_prebuild_zxing() {
+  local cmake_dir
+  if [ "$RUN_CLEAN" = 0 ] && cmake_dir="$(find_current_zxing_cmake_dir)"; then
+    log "复用当前工作树的 ZXing CMake 配置"
+    serial_build_zxing "$cmake_dir"
+    return $?
+  fi
   if [ ! -x "$GRADLEW" ]; then
     warn "Gradle wrapper 不可执行，跳过 ZXing 预编译"
     return 2
@@ -194,13 +232,11 @@ configure_and_prebuild_zxing() {
     env \
       JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS_VALUE" \
       GRADLE_OPTS="$GRADLE_OPTS_VALUE" \
-      CMAKE_BUILD_PARALLEL_LEVEL=1 \
       ./gradlew ':flutter_zxing:configureCMakeRelWithDebInfo[arm64-v8a]' \
-        --console=plain \
-        --no-daemon
+        "${gradle_args[@]}"
   ); then
-    warn "ZXing arm64 预配置不可用，将由标准 Flutter 构建继续处理"
-    return 2
+    warn "ZXing arm64 预配置失败"
+    return 1
   fi
 
   serial_build_zxing
@@ -215,9 +251,8 @@ run_flutter_build() {
     env \
       JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS_VALUE" \
       GRADLE_OPTS="$GRADLE_OPTS_VALUE" \
-      CMAKE_BUILD_PARALLEL_LEVEL=1 \
       flutter build apk \
-        --release \
+        --release "${flutter_args[@]}" \
         --flavor "$FLAVOR" \
         --target-platform android-arm64 \
         --build-name "$VERSION" \
@@ -269,22 +304,24 @@ log "目标版本: ${VERSION}+${BUILD_NUMBER}，flavor=${FLAVOR}，ABI=arm64-v8a
 log "JAVA_TOOL_OPTIONS=$JAVA_TOOL_OPTIONS_VALUE"
 log "GRADLE_OPTS=$GRADLE_OPTS_VALUE"
 
+stage=$SECONDS
 if [ "$RUN_CLEAN" -eq 1 ]; then
   log "执行 flutter clean"
   (cd "$APP_DIR" && flutter clean)
 fi
 
-log "执行 flutter pub get"
-(cd "$APP_DIR" && flutter pub get)
-
-if configure_and_prebuild_zxing; then
-  prebuild_status=0
+clean=$((SECONDS-stage))
+stage=$SECONDS
+config="$APP_DIR/.dart_tool/package_config.json"
+if [ "$RUN_CLEAN" = 1 ] || [ ! -f "$config" ] || [ ! -f "$APP_DIR/pubspec.lock" ] ||
+   [ "$APP_DIR/pubspec.lock" -nt "$config" ] || [ "$APP_DIR/pubspec.yaml" -nt "$config" ]; then
+  log "执行 flutter pub get"
+  (cd "$APP_DIR" && flutter pub get)
 else
-  prebuild_status=$?
+  log "复用 Flutter 依赖"
 fi
-if [ "$prebuild_status" -ne 0 ] && [ "$prebuild_status" -ne 2 ]; then
-  exit "$prebuild_status"
-fi
+pub_get=$((SECONDS-stage))
+stage=$SECONDS
 
 first_build_log="$(mktemp "${TMPDIR:-/tmp}/rcodex-android-build.XXXXXX.log")"
 second_build_log="$(mktemp "${TMPDIR:-/tmp}/rcodex-android-build-retry.XXXXXX.log")"
@@ -293,6 +330,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 预编译与 Flutter 构建共用一次 Clang 恢复机会。
+retried=0
+if configure_and_prebuild_zxing 2>&1 | tee "$first_build_log"; then
+  :
+else
+  prebuild_status=${PIPESTATUS[0]}
+  if [ "$prebuild_status" = 1 ] && is_known_zxing_clang_failure "$first_build_log"; then
+    retried=1
+    log "识别到 ZXing/Clang 预编译崩溃，串行恢复一次"
+    serial_build_zxing
+  elif [ "$prebuild_status" != 2 ]; then
+    exit 1
+  fi
+fi
+zxing=$((SECONDS-stage))
+stage=$SECONDS
 log "执行 Flutter arm64 release 构建"
 if run_flutter_build "$first_build_log"; then
   first_build_status=0
@@ -300,34 +353,17 @@ else
   first_build_status=$?
 fi
 
-if [ "$first_build_status" -eq 0 ]; then
-  verify_arm64_apk
-  log "Android arm64 APK 构建完成"
-  exit 0
+if [ "$first_build_status" -ne 0 ]; then
+  if [ "$retried" = 1 ] || ! is_known_zxing_clang_failure "$first_build_log"; then
+    exit "$first_build_status"
+  fi
+  log "识别到 ZXing/Clang arm64 构建崩溃，串行恢复后重试一次"
+  serial_build_zxing
+  run_flutter_build "$second_build_log"
 fi
 
-if ! is_known_zxing_clang_failure "$first_build_log"; then
-  exit "$first_build_status"
-fi
-
-log "识别到 ZXing/Clang arm64 构建崩溃，串行恢复后重试一次"
-if serial_build_zxing; then
-  recovery_status=0
-else
-  recovery_status=$?
-fi
-if [ "$recovery_status" -ne 0 ]; then
-  exit "$recovery_status"
-fi
-
-if run_flutter_build "$second_build_log"; then
-  second_build_status=0
-else
-  second_build_status=$?
-fi
-if [ "$second_build_status" -ne 0 ]; then
-  exit "$second_build_status"
-fi
-
+flutter_build=$((SECONDS-stage))
+stage=$SECONDS
 verify_arm64_apk
 log "Android arm64 APK 构建完成"
+log "timing: clean=${clean}s pub_get=${pub_get}s zxing=${zxing}s flutter_build=${flutter_build}s verify=$((SECONDS-stage))s total=$((SECONDS-START_TIME))s"

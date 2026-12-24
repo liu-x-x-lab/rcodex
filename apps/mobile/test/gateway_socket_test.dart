@@ -342,6 +342,13 @@ void main() {
 
     expect(streamDone, isFalse);
     expect(states, [false]);
+    expect(socket.hasActiveTarget, isFalse);
+
+    final sub = socket.connect(config()).listen((_) {});
+    expect(socket.hasActiveTarget, isTrue);
+    await socket.disconnect();
+    expect(socket.hasActiveTarget, isFalse);
+    await sub.cancel();
 
     await socket.dispose();
     await Future<void>.delayed(Duration.zero);

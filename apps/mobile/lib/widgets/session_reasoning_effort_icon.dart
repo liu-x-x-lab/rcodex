@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
+import '../l10n/domains/usage_text.dart';
 import '../theme/app_theme_tokens.dart';
 import 'session_runtime_control_panel.dart';
 
@@ -69,7 +70,7 @@ class SessionReasoningEffortIcon extends StatelessWidget {
 
     return Semantics(
       label:
-          '${context.tr('推理强度')}: ${AppText.reasoningEffortDisplayName(effort)}',
+          '${context.tr('推理强度')}: ${UsageText.reasoningEffortDisplayName(effort)}',
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -23,7 +23,7 @@ void main() {
   final themes = {
     'light': AppThemeFactory.professionalLight(),
     'dark': AppThemeFactory.developerDark(),
-    'paseo': AppThemeFactory.paseoLight(),
+    'warmPaper': AppThemeFactory.warmPaper(),
   };
   for (final locale in [AppLocalePreset.zh, AppLocalePreset.en]) {
     for (final theme in themes.entries) {
@@ -136,7 +136,7 @@ void main() {
                 expect(tester.takeException(), isNull);
                 if (page == 'settings') {
                   await tester.scrollUntilVisible(
-                    find.text(AppText.current('定时任务')),
+                    find.text(AppText.currentCompact('定时任务')),
                     220,
                     scrollable: find.byType(Scrollable).first,
                   );

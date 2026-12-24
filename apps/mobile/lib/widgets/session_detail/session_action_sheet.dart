@@ -5,6 +5,7 @@ import '../../theme/app_theme_tokens.dart';
 import '../../theme/app_settings_style.dart';
 
 enum SessionDetailAction {
+  browser,
   branch,
   branchSource,
   runtimeConfig,
@@ -17,6 +18,8 @@ enum SessionDetailAction {
 class SessionActionSheet extends StatelessWidget {
   const SessionActionSheet({
     super.key,
+    this.browser = false,
+    this.browserBadge,
     required this.canConfigureModel,
     this.supportsMemory = false,
     this.canConfigureMemory = false,
@@ -27,6 +30,8 @@ class SessionActionSheet extends StatelessWidget {
     this.hasBranchSource = false,
   });
 
+  final bool browser;
+  final String? browserBadge;
   final bool canConfigureModel;
   final bool supportsMemory;
   final bool canConfigureMemory;
@@ -74,6 +79,16 @@ class SessionActionSheet extends StatelessWidget {
                             spacing: 12,
                             runSpacing: 12,
                             children: [
+                              if (browser)
+                                _SessionActionTile(
+                                  width: tileWidth,
+                                  icon: Icons.language,
+                                  title: context.tr('浏览器'),
+                                  subtitle: browserBadge == null
+                                      ? ''
+                                      : context.tr(browserBadge!),
+                                  action: SessionDetailAction.browser,
+                                ),
                               if (supportsBranch)
                                 _SessionActionTile(
                                   width: tileWidth,
@@ -207,19 +222,21 @@ class _SessionActionTile extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: enabled
-                              ? tokens.textSecondary
-                              : colorScheme.onSurfaceVariant.withValues(
-                                  alpha: 0.38,
-                                ),
+                      if (subtitle.isNotEmpty) const SizedBox(height: 3),
+                      if (subtitle.isNotEmpty)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: enabled
+                                    ? tokens.textSecondary
+                                    : colorScheme.onSurfaceVariant.withValues(
+                                        alpha: 0.38,
+                                      ),
+                              ),
                         ),
-                      ),
                     ],
                   ),
                 ),

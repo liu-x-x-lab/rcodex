@@ -2,12 +2,16 @@ package com.liuwei.remote_vibecoding_mobile.gallery
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -68,6 +72,54 @@ class ImageGallerySaver(private val activity: Activity) {
         }
 
         saveValidated(source, mimeType, fileName, result)
+    }
+
+    fun share(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path")
+        val mimeType = normalizeMimeType(call.argument<String>("mimeType"))
+        val subject = call.argument<String>("subject")?.trim()?.takeIf { it.isNotEmpty() }
+        val source = validateSource(path, result) ?: return
+        if (mimeType == null) {
+            result.error("invalid_image", "Unsupported image type.", null)
+            return
+        }
+        try {
+            val cacheRoot = activity.cacheDir.canonicalFile
+            val shareFile = if (
+                source.path == cacheRoot.path ||
+                source.path.startsWith(cacheRoot.path + File.separator)
+            ) {
+                source
+            } else {
+                val directory = File(cacheRoot, "image-share")
+                if (!directory.exists()) directory.mkdirs()
+                val target = uniqueTarget(directory, source.name)
+                source.copyTo(target, overwrite = true)
+                target
+            }
+            val uri = FileProvider.getUriForFile(
+                activity,
+                "${activity.packageName}.fileprovider",
+                shareFile,
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                if (subject != null) {
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                }
+                clipData = ClipData.newRawUri(null, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, subject)
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startActivity(chooser)
+            result.success(true)
+        } catch (_: ActivityNotFoundException) {
+            result.error("share_unavailable", "No share target available.", null)
+        } catch (error: Exception) {
+            result.error("share_failed", error.message ?: "Failed to share image.", null)
+        }
     }
 
     fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {

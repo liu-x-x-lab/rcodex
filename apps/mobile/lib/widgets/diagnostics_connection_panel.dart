@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import '../features/settings/state/gateway_status_access.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
-import '../services/gateway_connection_quality.dart';
 import 'diagnostics_runtime_panel.dart';
 import 'settings_ui.dart';
 

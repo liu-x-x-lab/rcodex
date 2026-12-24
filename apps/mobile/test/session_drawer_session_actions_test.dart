@@ -176,7 +176,7 @@ Future<_Calls> _pump(
   });
   await tester.pumpWidget(
     MaterialApp(
-      theme: AppThemeFactory.paseoLight(),
+      theme: AppThemeFactory.warmPaper(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(
           context,

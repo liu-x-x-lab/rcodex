@@ -5,6 +5,8 @@ const MAX_RETAINED = 2 * 1024 * 1024;
 export function assistantResponseUsage(response: Record<string, any>) {
   const finite = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
   return { inputTokens: finite(response.usage?.input_tokens), outputTokens: finite(response.usage?.output_tokens),
+    ...(response.usage?.output_tokens_details?.reasoning_tokens != null
+      ? { reasoningTokens: finite(response.usage.output_tokens_details.reasoning_tokens) } : {}),
     cachedInputTokens: finite(response.usage?.input_tokens_details?.cached_tokens) };
 }
 

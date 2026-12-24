@@ -1,0 +1,4 @@
+<channel type="unix">
+  <source mode="bind" path="/run/rcodex-chrome/agent.sock"/>
+  <target type="virtio" name="org.rcodex.vm-agent"/>
+</channel>

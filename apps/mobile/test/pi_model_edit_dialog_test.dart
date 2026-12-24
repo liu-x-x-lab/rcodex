@@ -19,15 +19,17 @@ void main() {
           builder: (context) => Scaffold(
             body: TextButton(
               onPressed: () async {
-                applied = await showDialog<Map<String, dynamic>>(
-                  context: context,
-                  builder: (_) => PiModelEditDialog(
-                    id: 'custom',
-                    definition: const {'id': 'custom', 'reasoning': false},
-                    onTest: (draft) async {
-                      tested = draft;
-                      return '连接可用。';
-                    },
+                applied = await Navigator.push(
+                  context,
+                  MaterialPageRoute<Map<String, dynamic>>(
+                    builder: (_) => PiModelEditDialog(
+                      id: 'custom',
+                      definition: const {'id': 'custom', 'reasoning': false},
+                      onTest: (draft) async {
+                        tested = draft;
+                        return '连接可用。';
+                      },
+                    ),
                   ),
                 );
               },
@@ -228,9 +230,9 @@ Future<void> _open(
         builder: (context) => Scaffold(
           body: TextButton(
             onPressed: () async => onClose(
-              await showDialog<Map<String, dynamic>>(
-                context: context,
-                builder: dialog,
+              await Navigator.push(
+                context,
+                MaterialPageRoute<Map<String, dynamic>>(builder: dialog),
               ),
             ),
             child: const Text('open'),

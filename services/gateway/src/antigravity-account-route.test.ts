@@ -6,11 +6,18 @@ function createDeps(overrides: {
   providers?: Record<string, { type: string; enabled?: boolean }>;
   accountService?: Partial<{
     getStatus: (forceRefresh?: boolean) => Promise<{ installed: boolean; loggedIn: boolean; version?: string }>;
-    startLogin: () => Promise<{ loginId: string; verificationUrl: string; expiresAt: string }>;
+    startLogin: (options?: { mode?: "current" | "new"; accountId?: string; accountLabel?: string }) => Promise<{
+      loginId: string;
+      verificationUrl: string;
+      expiresAt: string;
+    }>;
     submitLoginCode: (loginId: string, code: string, accountLabel?: string) => Promise<{ ok: true; loggedIn: true }>;
-    setAccountLabel: (label: string) => string | undefined;
+    setAccountLabel: (label: string, accountId?: string) => string | undefined;
     cancelLogin: (loginId?: string) => Promise<void>;
-    logout: () => Promise<void>;
+    switchAccount: (accountId: string) => Promise<Record<string, unknown>>;
+    removeAccount: (accountId: string) => Promise<Record<string, unknown>>;
+    refreshQuotas: (accountId?: string) => Promise<Record<string, unknown>>;
+    logout: (accountId?: string) => Promise<void>;
   }>;
 } = {}) {
   const providers = overrides.providers ?? {
@@ -156,4 +163,132 @@ test("Antigravity 账号路由正确映射忙、未安装、超时与无效授�
   );
   assert.equal(timeout?.statusCode, 504);
   assert.equal(timeout?.body.error, "antigravity_account_timeout");
+});
+
+test("Antigravity 账号路由支持多槽位 login/label/switch/remove/refresh-quotas 及参数与错误码校验", async () => {
+  const calls: string[] = [];
+  const deps = createDeps({
+    accountService: {
+      startLogin: async (opts) => {
+        calls.push(`login:${opts?.mode ?? ""}:${opts?.accountLabel ?? ""}`);
+        return {
+          loginId: "login-new",
+          verificationUrl: "https://accounts.google.com/o/oauth2/auth?state=new",
+          expiresAt: "2026-12-05T08:30:00.000Z",
+        };
+      },
+      setAccountLabel: (label, accountId) => {
+        calls.push(`label:${accountId ?? ""}:${label}`);
+        return label.trim() || undefined;
+      },
+      switchAccount: async (accountId) => {
+        calls.push(`switch:${accountId}`);
+        return { installed: true, loggedIn: true, activeAccountId: accountId, accounts: [] };
+      },
+      removeAccount: async (accountId) => {
+        calls.push(`remove:${accountId}`);
+        return { installed: true, loggedIn: true, activeAccountId: "default", accounts: [] };
+      },
+      refreshQuotas: async (accountId) => {
+        calls.push(`refresh:${accountId ?? "all"}`);
+        return { installed: true, loggedIn: true, activeAccountId: "default", accounts: [] };
+      },
+    },
+  });
+
+  const newLogin = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/login",
+    readBody: async () => ({ mode: "new", accountLabel: "新工作号" }),
+  }, deps);
+  assert.equal(newLogin?.statusCode, 200);
+
+  const activeAliasLogin = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/login",
+    readBody: async () => ({ mode: "active" }),
+  }, deps);
+  assert.equal(activeAliasLogin?.statusCode, 200);
+
+  const labelTarget = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/label",
+    readBody: async () => ({ accountId: "acct-2", accountLabel: "二号" }),
+  }, deps);
+  assert.equal(labelTarget?.statusCode, 200);
+  assert.equal(labelTarget?.body.accountId, "acct-2");
+
+  const switched = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/switch",
+    readBody: async () => ({ accountId: "acct-2" }),
+  }, deps);
+  assert.equal(switched?.statusCode, 200);
+  assert.equal(switched?.body.activeAccountId, "acct-2");
+
+  const removed = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/remove",
+    readBody: async () => ({ accountId: "acct-2" }),
+  }, deps);
+  assert.equal(removed?.statusCode, 200);
+  assert.equal(removed?.body.activeAccountId, "default");
+
+  const refreshAll = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/refresh-quotas",
+  }, deps);
+  assert.equal(refreshAll?.statusCode, 200);
+
+  const refreshOne = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/refresh-quotas",
+    readBody: async () => ({ accountId: "acct-1" }),
+  }, deps);
+  assert.equal(refreshOne?.statusCode, 200);
+
+  // 非法参数与业务异常映射。
+  const invalidSwitch = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/switch",
+    readBody: async () => ({ accountId: "../bad" }),
+  }, deps);
+  assert.equal(invalidSwitch?.statusCode, 400);
+
+  const invalidRefresh = await handleAntigravityAccountRoute({
+    method: "POST",
+    pathname: "/providers/agy/antigravity-account/refresh-quotas",
+    readBody: async () => ({ accountId: "" }),
+  }, deps);
+  assert.equal(invalidRefresh?.statusCode, 400);
+
+  const busySwitch = await handleAntigravityAccountRoute(
+    {
+      method: "POST",
+      pathname: "/providers/agy/antigravity-account/switch",
+      readBody: async () => ({ accountId: "acct-1" }),
+    },
+    createDeps({ accountService: { switchAccount: async () => { throw new Error("antigravity_runtime_busy"); } } }),
+  );
+  assert.equal(busySwitch?.statusCode, 409);
+
+  const missingRemove = await handleAntigravityAccountRoute(
+    {
+      method: "POST",
+      pathname: "/providers/agy/antigravity-account/remove",
+      readBody: async () => ({ accountId: "missing-1" }),
+    },
+    createDeps({ accountService: { removeAccount: async () => { throw new Error("antigravity_account_not_found"); } } }),
+  );
+  assert.equal(missingRemove?.statusCode, 404);
+
+  assert.deepEqual(calls, [
+    "login:new:新工作号",
+    "login:current:",
+    "label:acct-2:二号",
+    "switch:acct-2",
+    "remove:acct-2",
+    "refresh:all",
+    "refresh:acct-1",
+  ]);
 });

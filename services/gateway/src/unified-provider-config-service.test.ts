@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { Readable } from "node:stream";
+import type http from "node:http";
 import { GatewayPersistence } from "./persistence.js";
+import { handleProviderRoutes } from "./routes/provider-routes.js";
+import type { GatewayRouteDeps } from "./routes/gateway-route-context.js";
 import { UnifiedProviderConfigService } from "./unified-provider-config-service.js";
 import { PiAgentRuntimeClient } from "./pi-agent-runtime-client.js";
 import type { GatewayConfig } from "./config.js";
@@ -428,6 +432,279 @@ test("统一 Provider 数量限制避免配置文件无界增长", () => {
       () => context.service.create({ type: "pi-agent" }),
       /provider_limit_reached/,
     );
+  } finally {
+    rmSync(context.directory, { recursive: true, force: true });
+  }
+});
+
+test("宿主机级 CLI（antigravity / deveco-code）禁止重复创建多个模型源但保留历史重复项，HTTP 返回 409", async () => {
+  const context = createService();
+  try {
+    // 1) 创建第 1 个 antigravity 与 deveco-code 成功，第 2 个抛出 provider_singleton_exists
+    const agy1 = context.service.create({ type: "antigravity", displayName: "Antigravity CLI" });
+    assert.equal(agy1.type, "antigravity");
+    assert.throws(
+      () => context.service.create({ type: "antigravity", displayName: "Antigravity CLI 2" }),
+      /provider_singleton_exists/,
+    );
+
+    const deveco1 = context.service.create({ type: "deveco-code", displayName: "DevEco Code" });
+    assert.equal(deveco1.type, "deveco-code");
+    assert.throws(
+      () => context.service.create({ type: "deveco-code", displayName: "DevEco Code 2" }),
+      /provider_singleton_exists/,
+    );
+
+    // 2) HTTP POST /providers 映射 provider_singleton_exists 为 409 中文提示
+    const req = Readable.from([JSON.stringify({ type: "antigravity", displayName: "重复 AGY" })]) as unknown as http.IncomingMessage;
+    let statusCode = 0;
+    let rawBody = "";
+    const res = {
+      writeHead(code: number) { statusCode = code; return this; },
+      end(chunk?: string) { if (chunk) rawBody += chunk; },
+      setHeader() {},
+    } as unknown as http.ServerResponse;
+    const handled = await handleProviderRoutes(
+      {
+        req,
+        res,
+        url: "/providers",
+        requestUrl: new URL("http://127.0.0.1:8787/providers"),
+        pathname: "/providers",
+        method: "POST",
+        authorizedAsUser: true,
+        authorizedAsAdmin: true,
+      },
+      {
+        unifiedProviderService: context.service,
+        config: { piAgentRuntimeDir: context.directory },
+      } as unknown as GatewayRouteDeps,
+    );
+    assert.equal(handled, true);
+    assert.equal(statusCode, 409);
+    const parsed = JSON.parse(rawBody) as { error?: string; message?: string };
+    assert.equal(parsed.error, "provider_singleton_exists");
+    assert.match(parsed.message ?? "", /仅支持添加一个模型源/);
+
+    // 3) 若历史配置文件已存在多条同类型记录，加载时不会强删，仍完整保留，但继续新增仍被拦截
+    const legacyDir = mkdtempSync(path.join(tmpdir(), "rcodex-singleton-legacy-"));
+    try {
+      const persistence = new GatewayPersistence(legacyDir);
+      persistence.saveProviderConfigs([
+        { id: "agy-legacy-1", type: "antigravity", displayName: "AGY 1", enabled: true, models: [], defaultModel: "", modelsSource: "manual", updatedAt: "2026-12-01T00:00:00.000Z", order: 0 },
+        { id: "agy-legacy-2", type: "antigravity", displayName: "AGY 2", enabled: true, models: [], defaultModel: "", modelsSource: "manual", updatedAt: "2026-12-02T00:00:00.000Z", order: 1 },
+      ]);
+      const reloaded = new UnifiedProviderConfigService(persistence);
+      assert.equal(reloaded.list().filter((p) => p.type === "antigravity").length, 2);
+      assert.throws(() => reloaded.create({ type: "antigravity" }), /provider_singleton_exists/);
+    } finally {
+      rmSync(legacyDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(context.directory, { recursive: true, force: true });
+  }
+});
+
+test("deveco-code 保存时可以带回模型列表与默认模型，但拒绝非法宿主字段", () => {
+  const context = createService();
+  try {
+    const created = context.service.create({
+      type: "deveco-code",
+      displayName: "DevEco Code",
+      enabled: true,
+    });
+    const saved = context.service.save(created.id, {
+      type: "deveco-code",
+      displayName: "DevEco Code",
+      models: ["deveco/DeepSeek-V4.1-Flash-1017", "deveco/GLM-5.3"],
+      defaultModel: "deveco/GLM-5.3",
+    });
+    assert.deepEqual(saved.models, ["deveco/DeepSeek-V4.1-Flash-1017", "deveco/GLM-5.3"]);
+    assert.equal(saved.defaultModel, "deveco/GLM-5.3");
+    assert.throws(
+      () => context.service.save(created.id, { baseUrl: "https://example.invalid/v1" }),
+      /deveco_code_config_field_unsupported/,
+    );
+  } finally {
+    rmSync(context.directory, { recursive: true, force: true });
+  }
+});
+
+test("antigravity 支持保存/刷新常用模型与默认模型（允许显式留空且不强填 models[0]），非法字段仍受限", async () => {
+  const context = createService();
+  try {
+    // 1) 创建 AGY 携带 models 但不传 defaultModel：defaultModel 保持 ""，绝不强行回填 models[0]
+    const agy = context.service.create({
+      type: "antigravity",
+      displayName: "Antigravity CLI",
+      models: ["gemini-2.5-pro", "claude-sonnet-4-5"],
+      modelsSource: "manual",
+    });
+    assert.deepEqual(agy.models, ["gemini-2.5-pro", "claude-sonnet-4-5"]);
+    assert.equal(agy.defaultModel, "");
+    assert.equal(agy.modelsSource, "manual");
+
+    // 重载持久化不回填 defaultModel
+    const reloadedAfterCreate = new UnifiedProviderConfigService(context.persistence);
+    assert.equal(reloadedAfterCreate.get(agy.id)?.defaultModel, "");
+    assert.deepEqual(reloadedAfterCreate.get(agy.id)?.models, ["gemini-2.5-pro", "claude-sonnet-4-5"]);
+
+    // 2) 非法宿主字段继续拒绝
+    for (const invalidInput of [
+      { baseUrl: "https://example.invalid/v1" },
+      { apiKey: "sk-secret" },
+      { clearApiKey: true },
+    ]) {
+      assert.throws(
+        () => context.service.save(agy.id, invalidInput),
+        /antigravity_config_field_unsupported/,
+      );
+    }
+
+    // 3) 设为明确默认并保存；随后允许显式传 "" 清空恢复跟随 CLI 默认，并支持同时裁剪列表
+    const withDefault = context.service.save(agy.id, { defaultModel: "claude-sonnet-4-5" });
+    assert.equal(withDefault.defaultModel, "claude-sonnet-4-5");
+    const cleared = context.service.save(agy.id, {
+      models: ["gemini-2.5-pro"],
+      defaultModel: "",
+    });
+    assert.deepEqual(cleared.models, ["gemini-2.5-pro"]);
+    assert.equal(cleared.defaultModel, "");
+
+    // 4) refreshModels 支持 AGY 并发去重，不覆盖用户清空的 defaultModel，且 CLI 异常不破坏旧配置
+    let discoverCalls = 0;
+    context.service.registerModelRefresher("antigravity", async () => {
+      discoverCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return ["gemini-2.5-pro", "gemini-2.5-flash", "claude-sonnet-4-5"];
+    });
+    const [r1, r2] = await Promise.all([
+      context.service.refreshModels(agy.id),
+      context.service.refreshModels(agy.id),
+    ]);
+    assert.equal(discoverCalls, 1);
+    assert.deepEqual(r1?.models, ["gemini-2.5-pro", "gemini-2.5-flash", "claude-sonnet-4-5"]);
+    assert.deepEqual(r2?.models, ["gemini-2.5-pro", "gemini-2.5-flash", "claude-sonnet-4-5"]);
+    assert.equal(r1?.defaultModel, "");
+    assert.equal(r1?.modelsSource, "remote");
+
+    // 设置默认后再刷新，仍保留已设默认
+    context.service.save(agy.id, { defaultModel: "claude-sonnet-4-5" });
+    context.service.registerModelRefresher("antigravity", async () => ["gemini-2.5-flash"]);
+    const afterExplicitDefaultRefresh = await context.service.refreshModels(agy.id);
+    assert.deepEqual(afterExplicitDefaultRefresh?.models, ["gemini-2.5-flash"]);
+    assert.equal(afterExplicitDefaultRefresh?.defaultModel, "claude-sonnet-4-5");
+
+    // 失败时明确抛错且不清空旧配置
+    context.service.registerModelRefresher("antigravity", async () => {
+      throw new Error("antigravity_not_logged_in");
+    });
+    await assert.rejects(
+      () => context.service.refreshModels(agy.id),
+      /antigravity_not_logged_in/,
+    );
+    assert.deepEqual(context.service.get(agy.id)?.models, ["gemini-2.5-flash"]);
+    assert.equal(context.service.get(agy.id)?.defaultModel, "claude-sonnet-4-5");
+
+    // HTTP POST /providers/:id/refresh-models 返回明确中文提示且 GET /providers 不触发探针
+    let routeDiscoverCalls = 0;
+    context.service.registerModelRefresher("antigravity", async () => {
+      routeDiscoverCalls += 1;
+      throw new Error("antigravity_not_installed");
+    });
+    let getStatusCode = 0;
+    let getBody = "";
+    await handleProviderRoutes(
+      {
+        req: { headers: {} } as http.IncomingMessage,
+        res: {
+          setHeader() {},
+          end(chunk?: string) {
+            getBody = String(chunk ?? "");
+          },
+          get statusCode() {
+            return getStatusCode;
+          },
+          set statusCode(code: number) {
+            getStatusCode = code;
+          },
+          writeHead(code: number) {
+            getStatusCode = code;
+          },
+        } as unknown as http.ServerResponse,
+        url: "/providers",
+        pathname: "/providers",
+        requestUrl: new URL("http://127.0.0.1/providers"),
+        method: "GET",
+        authorizedAsUser: true,
+        authorizedAsAdmin: true,
+      },
+      {
+        unifiedProviderService: context.service,
+        config: { piAgentRuntimeDir: context.directory },
+      } as unknown as GatewayRouteDeps,
+    );
+    assert.equal(getStatusCode, 200);
+    assert.equal(routeDiscoverCalls, 0);
+    assert.ok(JSON.parse(getBody));
+
+    let refreshStatus = 0;
+    let refreshBody = "";
+    await handleProviderRoutes(
+      {
+        req: { headers: {} } as http.IncomingMessage,
+        res: {
+          setHeader() {},
+          end(chunk?: string) {
+            refreshBody = String(chunk ?? "");
+          },
+          get statusCode() {
+            return refreshStatus;
+          },
+          set statusCode(code: number) {
+            refreshStatus = code;
+          },
+          writeHead(code: number) {
+            refreshStatus = code;
+          },
+        } as unknown as http.ServerResponse,
+        url: `/providers/${agy.id}/refresh-models`,
+        pathname: `/providers/${agy.id}/refresh-models`,
+        requestUrl: new URL(`http://127.0.0.1/providers/${agy.id}/refresh-models`),
+        method: "POST",
+        authorizedAsUser: true,
+        authorizedAsAdmin: true,
+      },
+      {
+        unifiedProviderService: context.service,
+        config: { piAgentRuntimeDir: context.directory },
+      } as unknown as GatewayRouteDeps,
+    );
+    assert.equal(routeDiscoverCalls, 1);
+    assert.equal(refreshStatus, 503);
+    assert.equal((JSON.parse(refreshBody) as { error?: string }).error, "antigravity_not_installed");
+  } finally {
+    rmSync(context.directory, { recursive: true, force: true });
+  }
+});
+
+test("Claude 官方模型经运行时刷新，自定义地址仍按地址读取，失败不改旧配置", async () => {
+  const context = createService({ fetch: async () => Response.json({ data: [{ id: "proxy-model" }] }) });
+  try {
+    let fail = false;
+    context.service.registerModelRefresher("claude-code", async () => {
+      if (fail) throw new Error("claude_models_timeout");
+      return ["claude-opus-5-5"];
+    });
+    const official = context.service.create({ type: "claude-code", displayName: "官方", enabled: true });
+    assert.deepEqual((await context.service.refreshModels(official.id))?.models, ["claude-opus-5-5"]);
+    fail = true;
+    await assert.rejects(context.service.refreshModels(official.id), /claude_models_timeout/);
+    assert.deepEqual(context.service.getStoredSnapshot(official.id)?.models, ["claude-opus-5-5"]);
+    const proxy = context.service.create({
+      type: "claude-code", displayName: "中转", enabled: true, baseUrl: "https://proxy.example.com",
+    });
+    assert.deepEqual((await context.service.refreshModels(proxy.id))?.models, ["proxy-model"]);
   } finally {
     rmSync(context.directory, { recursive: true, force: true });
   }

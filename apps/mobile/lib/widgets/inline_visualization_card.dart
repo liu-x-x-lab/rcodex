@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../routing/app_router.dart';
+import '../features/session_detail/state/preview_access.dart';
 import '../l10n/app_text.dart';
 import '../models/assistant_content_block.dart';
 import '../models/auth_config.dart';
 import '../screens/inline_visualization_screen.dart';
-import '../services/gateway_api.dart';
+import '../utils/navigation_guard.dart';
 
 class InlineVisualizationCard extends StatelessWidget {
   const InlineVisualizationCard({
@@ -22,28 +26,34 @@ class InlineVisualizationCard extends StatelessWidget {
   final GatewayApi gatewayApi;
   final Future<void> Function()? onOpen;
 
+  static final AsyncActionGate _navigationGate = AsyncActionGate();
+
   bool get _canOpen =>
       onOpen != null ||
       (config != null && (sessionId?.trim().isNotEmpty ?? false));
 
   Future<void> _open(BuildContext context) async {
-    if (!_canOpen) {
+    if (!_canOpen || !isCurrentRouteActive(context)) {
       return;
     }
-    if (onOpen != null) {
-      await onOpen!();
-      return;
-    }
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (context) => InlineVisualizationScreen(
-          config: config!,
-          sessionId: sessionId!,
-          block: block,
-          gatewayApi: gatewayApi,
+    await _navigationGate.run(() async {
+      if (!isCurrentRouteActive(context)) return;
+      if (onOpen != null) {
+        await onOpen!();
+        return;
+      }
+      unawaited(
+        AppRouter.pushPage<void>(
+          context,
+          (context) => InlineVisualizationScreen(
+            config: config!,
+            sessionId: sessionId!,
+            block: block,
+            gatewayApi: gatewayApi,
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 
   @override

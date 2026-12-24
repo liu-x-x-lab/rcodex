@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "thresholds": {
+    "maxFileLines": 500,
+    "softFileLines": 400,
+    "maxNewScreenSetState": 3
+  },
+  "summary": {
+    "totalFiles": 1026,
+    "totalLines": 183051,
+    "oversizedFileCount": 0,
+    "layerViolationCount": 0,
+    "singletonRefCount": 0,
+    "rawRouteRefCount": 0,
+    "screenSetStateCount": 0,
+    "frozenLines": 98
+  },
+  "oversizedFiles": {},
+  "layerViolations": {},
+  "singletonRefs": {},
+  "rawRouteRefs": {},
+  "screenSetState": {},
+  "frozenFiles": {
+    "apps/mobile/lib/l10n/app_text.dart": 98
+  },
+  "generatedAt": "2026-12-20T03:10:53.883Z",
+  "audit": []
+}

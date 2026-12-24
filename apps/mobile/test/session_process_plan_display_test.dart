@@ -362,10 +362,35 @@ void main() {
         'turn:turn-1:action:plan-turn-1',
       ]);
 
+      // 顶部计划浮窗显示进行中计划时，流水中隐藏同 ID 计划卡片，避免上下重复展示。
+      final deduplicatedRows = projection.project(
+        entries: [runningTurn],
+        isStageProcessExpanded: (_) => false,
+        hiddenPlanMessageId: 'plan-turn-1',
+      );
+      expect(deduplicatedRows.map((r) => r.id), [
+        'turn:turn-1:user:user-1',
+        'turn:turn-1:stage:cmd-1:process-header',
+      ]);
+
+      // 计划完成后或顶栏收起（hiddenPlanMessageId == null）时，计划卡片回到流水中呈现。
+      final completedPlan = plan.copyWith(
+        isComplete: true,
+        planSnapshot: const SessionPlanSnapshotModel(
+          sessionId: 'session-1',
+          threadId: '',
+          turnId: 'turn-1',
+          steps: [
+            SessionPlanStepModel(step: '修改代码', status: 'completed'),
+            SessionPlanStepModel(step: '验证投影', status: 'completed'),
+          ],
+          updatedAt: '2026-11-27T10:00:05Z',
+        ),
+      );
       final completedTurn =
           grouper
                   .group(
-                    messages: [user, command, reasoning, focus, plan, finalAnswer],
+                    messages: [user, command, reasoning, focus, completedPlan, finalAnswer],
                     events: const [],
                     sessionStatus: 'completed',
                     now: DateTime.utc(2026, 11, 27, 10, 0, 7),
@@ -373,7 +398,19 @@ void main() {
                   .single
               as SessionConversationTurnEntry;
       expect(completedTurn.finalAnswer, finalAnswer);
-      expect(completedTurn.actionMessages, [plan]);
+      expect(completedTurn.actionMessages, [completedPlan]);
+
+      final completedRows = projection.project(
+        entries: [completedTurn],
+        isStageProcessExpanded: (_) => false,
+        hiddenPlanMessageId: 'plan-turn-1',
+      );
+      expect(completedRows.map((r) => r.id), [
+        'turn:turn-1:user:user-1',
+        'turn:turn-1:stage:cmd-1:process-header',
+        'turn:turn-1:action:plan-turn-1',
+        'turn:turn-1:final:final-1',
+      ]);
     });
   });
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_floating_style.dart';
 import '../theme/app_layout_tokens.dart';
 import '../theme/app_theme_tokens.dart';
 
@@ -57,7 +58,6 @@ class AppToast {
 
     final entry = OverlayEntry(
       builder: (overlayContext) {
-        final colorScheme = Theme.of(overlayContext).colorScheme;
         final tokens = overlayContext.appThemeTokens;
         // Material 第三色不代表成功语义；状态色只用于图标，提示表面遵循 App 主题。
         final (toneIconColor, toneIcon) = switch (tone) {
@@ -69,92 +69,96 @@ class AppToast {
           AppToastTone.error => (tokens.danger, Icons.error_outline_rounded),
         };
         final quiet = presentation == AppToastPresentation.quiet;
-        final backgroundColor = quiet
-            ? colorScheme.surfaceContainerHigh
-            : tokens.surface;
-        final foregroundColor = quiet
-            ? colorScheme.onSurfaceVariant
-            : tokens.textPrimary;
+        final backgroundColor = quiet ? Colors.transparent : tokens.surface;
+        final foregroundColor = quiet ? tokens.textSecondary : tokens.textPrimary;
         final icon = leadingIcon ?? toneIcon;
         final shape = quiet
-            ? StadiumBorder(
-                side: BorderSide(
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.72),
-                ),
-              )
+            ? const StadiumBorder()
             : RoundedRectangleBorder(
                 borderRadius: AppLayoutTokens.panelRadius,
                 side: BorderSide(color: tokens.border.withValues(alpha: 0.6)),
               );
-        final toast = Semantics(
-          container: true,
-          liveRegion: true,
-          label: normalized,
-          child: Material(
-            key: const ValueKey('app-toast'),
-            color: backgroundColor,
-            surfaceTintColor: Colors.transparent,
-            elevation: quiet ? 0 : 2,
-            shadowColor: quiet
-                ? Colors.transparent
-                : tokens.shadow.withValues(alpha: 0.12),
-            shape: shape,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Padding(
-                padding: quiet
-                    ? EdgeInsets.fromLTRB(12, 8, hasAction ? 4 : 12, 8)
-                    : EdgeInsets.fromLTRB(14, 10, hasAction ? 6 : 14, 10),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      icon,
-                      size: quiet ? 16 : 19,
-                      color: quiet ? foregroundColor : toneIconColor,
-                    ),
-                    SizedBox(width: quiet ? 7 : 9),
-                    Flexible(
-                      child: Text(
-                        normalized,
-                        textAlign: TextAlign.start,
-                        style: TextStyle(
-                          color: foregroundColor,
-                          fontSize: quiet ? 13 : 14,
-                          fontWeight: FontWeight.w600,
-                          height: quiet ? 1.25 : 1.3,
-                        ),
+        final toastMaterial = Material(
+          key: const ValueKey('app-toast'),
+          color: backgroundColor,
+          surfaceTintColor: Colors.transparent,
+          elevation: quiet ? 0 : 2,
+          shadowColor: quiet
+              ? Colors.transparent
+              : tokens.shadow.withValues(alpha: 0.12),
+          shape: shape,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Padding(
+              padding: quiet
+                  ? EdgeInsets.fromLTRB(12, 7, hasAction ? 4 : 12, 7)
+                  : EdgeInsets.fromLTRB(14, 10, hasAction ? 6 : 14, 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: quiet ? 15 : 19,
+                    color: quiet ? tokens.primary : toneIconColor,
+                  ),
+                  SizedBox(width: quiet ? 6 : 9),
+                  Flexible(
+                    child: Text(
+                      normalized,
+                      textAlign: TextAlign.start,
+                      style: TextStyle(
+                        color: foregroundColor,
+                        fontSize: quiet ? 12.5 : 14,
+                        fontWeight: FontWeight.w600,
+                        height: quiet ? 1.25 : 1.3,
                       ),
                     ),
-                    if (hasAction) ...[
-                      const SizedBox(width: 8),
-                      TextButton(
-                        key: const ValueKey('app-toast-action'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: quiet
-                              ? foregroundColor
-                              : tokens.primary,
-                          minimumSize: const Size(44, 36),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: () {
-                          dismiss();
-                          onAction();
-                        },
-                        child: Text(normalizedActionLabel),
+                  ),
+                  if (hasAction) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      key: const ValueKey('app-toast-action'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: quiet
+                            ? foregroundColor
+                            : tokens.primary,
+                        minimumSize: const Size(44, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                    ],
+                      onPressed: () {
+                        dismiss();
+                        onAction();
+                      },
+                      child: Text(normalizedActionLabel),
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
           ),
         );
+        final toast = Semantics(
+          container: true,
+          liveRegion: true,
+          label: normalized,
+          child: quiet
+              ? DecoratedBox(
+                  key: const ValueKey('app-toast-quiet-surface'),
+                  decoration: AppFloatingStyle.floatingChip(tokens),
+                  child: toastMaterial,
+                )
+              : toastMaterial,
+        );
         return Positioned.fill(
           child: SafeArea(
             minimum: quiet
-                ? const EdgeInsets.fromLTRB(20, 10, 20, 0)
+                ? const EdgeInsets.fromLTRB(
+                    20,
+                    AppFloatingStyle.toolbarHeight + 8,
+                    20,
+                    0,
+                  )
                 : const EdgeInsets.fromLTRB(24, 12, 24, 0),
             child: Align(
               alignment: Alignment.topCenter,

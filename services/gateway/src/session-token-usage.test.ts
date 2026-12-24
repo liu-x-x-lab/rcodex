@@ -19,6 +19,7 @@ function tokenMessage(input: {
   last: Record<string, number | string>;
   mode?: string;
   turnUsage?: Record<string, number>;
+  turnSpeed?: Record<string, number>;
 }): ServerMessage {
   return {
     type: "session-output",
@@ -38,6 +39,7 @@ function tokenMessage(input: {
           total: input.total,
           last: input.last,
           ...(input.turnUsage ? { turnUsage: input.turnUsage } : {}),
+          ...(input.turnSpeed ? { turnSpeed: input.turnSpeed } : {}),
           modelContextWindow: 200000,
         },
       },
@@ -294,4 +296,92 @@ test("旧版 ACP 历史事件把 3M 整轮累计复制给 last 时，回放与�
   assert.equal(legacyStore.clearLegacyAcpContext([{ id: "s-agy", provider: "antigravity" }]), 0);
   assert.equal(legacyStore.getSession("s-agy")?.lastEventTokens, 0);
   assert.equal(legacyStore.getSession("s-agy")?.totalTokens, 3_000_000);
+});
+
+test("buildSessionTokenUsageSnapshot 在 absolute 模式 thread 重置后单调累加并更新上下文占用", () => {
+  const snapshot = buildSessionTokenUsageSnapshot([
+    entry(
+      tokenMessage({
+        timestamp: "2026-11-23T02:14:00.000Z",
+        turnId: "turn-1",
+        total: { totalTokens: 1_000_000, inputTokens: 900_000, cachedInputTokens: 700_000, outputTokens: 100_000 },
+        last: { totalTokens: 150_000, inputTokens: 140_000, cachedInputTokens: 100_000, outputTokens: 10_000 },
+      }),
+    ),
+    entry(
+      tokenMessage({
+        timestamp: "2026-11-23T03:00:00.000Z",
+        turnId: "turn-2",
+        total: { totalTokens: 40_000, inputTokens: 35_000, cachedInputTokens: 10_000, outputTokens: 5_000 },
+        last: { totalTokens: 40_000, inputTokens: 35_000, cachedInputTokens: 10_000, outputTokens: 5_000 },
+      }),
+    ),
+  ]);
+
+  assert.equal(snapshot?.totalTokens, 1_040_000);
+  assert.equal(snapshot?.totalInputTokens, 935_000);
+  assert.equal(snapshot?.totalCachedInputTokens, 710_000);
+  assert.equal(snapshot?.totalOutputTokens, 105_000);
+  assert.equal(snapshot?.lastTokens, 40_000);
+  assert.equal(snapshot?.lastEventTokens, 40_000);
+});
+
+test("SessionTokenUsageStore 持久化并在重启恢复后保留最近一轮 lastTurnSpeedTps", () => {
+  const store = new SessionTokenUsageStore();
+  store.recordTimelineEntry(
+    entry(
+      tokenMessage({
+        sessionId: "s-tps",
+        timestamp: "2026-12-09T05:00:00.000Z",
+        turnId: "turn-1",
+        total: { totalTokens: 500, inputTokens: 300, outputTokens: 200 },
+        last: { totalTokens: 500, inputTokens: 300, outputTokens: 200 },
+        turnSpeed: { tokensPerSecond: 42.36 },
+      }),
+    ),
+  );
+  assert.equal(store.getSession("s-tps")?.lastTurnSpeedTps, 42.4);
+
+  // 后续 contextOnly 更新或未带 turnSpeed 的中间事件不丢失已记录的 lastTurnSpeedTps
+  store.recordTimelineEntry(
+    entry({
+      type: "session-output",
+      sessionId: "s-tps",
+      timestamp: "2026-12-09T05:00:05.000Z",
+      payload: {
+        sessionId: "s-tps",
+        stream: "event",
+        chunk: "",
+        format: "jsonl",
+        eventType: "thread/contextUsage/updated",
+        jsonPayload: { contextUsage: { usedTokens: 480, modelContextWindow: 200000 } },
+      },
+    }),
+  );
+  assert.equal(store.getSession("s-tps")?.lastTurnSpeedTps, 42.4);
+
+  // 新一轮产生更新速率时覆盖旧值
+  store.recordTimelineEntry(
+    entry(
+      tokenMessage({
+        sessionId: "s-tps",
+        timestamp: "2026-12-09T05:01:00.000Z",
+        turnId: "turn-2",
+        total: { totalTokens: 900, inputTokens: 500, outputTokens: 400 },
+        last: { totalTokens: 400, inputTokens: 200, outputTokens: 200 },
+        turnSpeed: { tokensPerSecond: 61.82 },
+      }),
+    ),
+  );
+  assert.equal(store.getSession("s-tps")?.lastTurnSpeedTps, 61.8);
+
+  // 从磁盘快照重启恢复，正确保留正值并过滤非法值
+  const persisted = store.toSnapshot();
+  persisted.sessions["s-invalid"] = {
+    ...persisted.sessions["s-tps"]!,
+    lastTurnSpeedTps: -5,
+  };
+  const restored = new SessionTokenUsageStore(persisted);
+  assert.equal(restored.getSession("s-tps")?.lastTurnSpeedTps, 61.8);
+  assert.equal(restored.getSession("s-invalid")?.lastTurnSpeedTps, undefined);
 });

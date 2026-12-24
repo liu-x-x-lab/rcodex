@@ -1,5 +1,5 @@
 /**
- * rCodex ESP32 Cute Board 固件入口
+ * rCodex ESP32 Board 固件入口
  *
  * 这是从旧 VibeCoding Keyboard 重设后的专用桌面看板固件。
  * 保留旧项目验证过的显示、触摸、WiFi、音频和字体链路，
@@ -24,7 +24,7 @@ static const char *TAG = "main";
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "rCodex Cute Board starting...");
+    ESP_LOGI(TAG, "rCodex Board starting...");
 
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -54,7 +54,7 @@ void app_main(void)
     if (wifi_store_get_count() == 0) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(board_provisioning_start_initial_wifi_setup());
     } else {
-        board_ui_show_boot("小 Codex 已醒来", "等待 WiFi 与 Gateway 配对");
+        board_ui_show_boot("正在启动", "等待 WiFi 与 Gateway 配对");
     }
     ESP_LOGI(TAG, "System ready");
 }

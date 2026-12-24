@@ -2,10 +2,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:rcodex_protocol/models/group_generated_image.dart';
 
 import '../l10n/app_text.dart';
-import '../services/gateway_endpoint.dart';
+import 'package:rcodex_protocol/services/gateway_endpoint.dart';
+import 'package:rcodex_protocol/services/relay_e2ee_crypto.dart';
 import 'auth_config.dart';
+import 'session_attachment.dart';
 import 'generated_chat_image.dart';
 
 const maxInlineChatImageBytes = 10 * 1024 * 1024;
@@ -117,23 +120,49 @@ class ChatImageSourceModel {
     required this.originalSource,
     required this.displayLabel,
     required this.uri,
+    this.groupImageFallback,
     this.headers = const {},
     this.namespaceId,
     this.sessionId,
     this.sha256,
     this.mimeType,
     this.bytes,
+    this.revalidateWithEtag = false,
   });
 
   final String originalSource;
   final String displayLabel;
   final Uri? uri;
+  final Uri? groupImageFallback;
   final Map<String, String> headers;
   final String? namespaceId;
   final String? sessionId;
   final String? sha256;
   final String? mimeType;
   final Uint8List? bytes;
+  final bool revalidateWithEtag;
+
+  /// 为未显式传入 `namespaceId` 的请求推导稳定的网关隔离键，避免切网关或账号后串图。
+  static String resolveGatewayIsolationKey(
+    AuthConfig config, {
+    String? namespaceId,
+  }) {
+    final trimmedNs = namespaceId?.trim();
+    if (trimmedNs != null && trimmedNs.isNotEmpty) {
+      return trimmedNs;
+    }
+    final relayGatewayId = extractRelayGatewayIdFromBaseUrl(config.baseUrl);
+    if (relayGatewayId != null && relayGatewayId.isNotEmpty) {
+      return relayGatewayId;
+    }
+    String base;
+    try {
+      base = GatewayEndpoint.normalizeBaseUrl(config.baseUrl);
+    } on FormatException {
+      base = config.baseUrl.trim();
+    }
+    return 'gateway:$base|${config.username.trim()}';
+  }
 
   bool get cacheEligible =>
       namespaceId?.trim().isNotEmpty == true &&
@@ -142,6 +171,108 @@ class ChatImageSourceModel {
 
   bool get canPreview => uri != null || bytes != null || cacheEligible;
 
+  // 群消息仅允许读取本条消息的会话生成图，不把会话权限传给其他 Markdown 链接。
+  static ChatImageSourceModel? groupGenerated({
+    required String source,
+    required String? sessionId,
+    required String groupId,
+    required AuthConfig? config,
+    String? namespaceId,
+    String? label,
+  }) {
+    if (config == null) return null;
+    final image = groupGeneratedImage(config, groupId, sessionId, source);
+    if (image == null) return null;
+    final path = image.path;
+    final ns = resolveGatewayIsolationKey(config, namespaceId: namespaceId);
+    return ChatImageSourceModel(
+      originalSource: path,
+      displayLabel: label ?? AppText.current('生成图片'),
+      sessionId: sessionId,
+      namespaceId: '$ns:group:$groupId',
+      // 采集器的 10 位摘要来自路径和修改时间，仅 64 位文件名代表内容哈希。
+      sha256: image.hash,
+      mimeType: image.extension == 'jpg'
+          ? 'image/jpeg'
+          : 'image/${image.extension}',
+      headers: {'Authorization': 'Bearer ${config.token}'},
+      uri: image.uri,
+      groupImageFallback: GatewayEndpoint.buildHttpUri(
+        config,
+        '/botgroups/${Uri.encodeComponent(groupId)}/files/download',
+        queryParameters: {'scope': 'workspace', 'path': path, 'inline': '1'},
+      ),
+    );
+  }
+
+  static ChatImageSourceModel fromSessionAttachment({
+    required AuthConfig? config,
+    required String? sessionId,
+    required SessionAttachmentModel attachment,
+    String? namespaceId,
+  }) => fromSource(
+    source: attachment.relativePath,
+    displayLabel: attachment.originalName,
+    config: config,
+    sessionId: sessionId,
+    namespaceId: namespaceId,
+    revalidateWithEtag: false,
+  );
+
+  static ChatImageSourceModel fromBotGroupAttachment({
+    required AuthConfig config,
+    required String groupId,
+    required SessionAttachmentModel attachment,
+    String? namespaceId,
+  }) {
+    final cleanGroupId = groupId.trim();
+    final encodedGroupId = Uri.encodeComponent(cleanGroupId);
+    final encodedAttachmentId = Uri.encodeComponent(attachment.id);
+    return ChatImageSourceModel(
+      originalSource: 'botgroup-attachment://$cleanGroupId/${attachment.id}',
+      displayLabel: attachment.originalName,
+      uri: GatewayEndpoint.buildHttpUri(
+        config,
+        '/botgroups/$encodedGroupId/attachments/$encodedAttachmentId',
+      ),
+      headers: {'Authorization': 'Bearer ${config.token}'},
+      namespaceId: ChatImageSourceModel.resolveGatewayIsolationKey(
+        config,
+        namespaceId: namespaceId,
+      ),
+      sessionId: 'botgroup:$cleanGroupId',
+      mimeType: attachment.mimeType,
+      revalidateWithEtag: false,
+    );
+  }
+
+  static ChatImageSourceModel fromTaskBotAttachment({
+    required AuthConfig config,
+    required String botId,
+    required SessionAttachmentModel attachment,
+    String? namespaceId,
+  }) {
+    final cleanBotId = botId.trim();
+    final encodedBotId = Uri.encodeComponent(cleanBotId);
+    final encodedAttachmentId = Uri.encodeComponent(attachment.id);
+    return ChatImageSourceModel(
+      originalSource: 'taskbot-attachment://$cleanBotId/${attachment.id}',
+      displayLabel: attachment.originalName,
+      uri: GatewayEndpoint.buildHttpUri(
+        config,
+        '/taskbots/$encodedBotId/attachments/$encodedAttachmentId',
+      ),
+      headers: {'Authorization': 'Bearer ${config.token}'},
+      namespaceId: ChatImageSourceModel.resolveGatewayIsolationKey(
+        config,
+        namespaceId: namespaceId,
+      ),
+      sessionId: 'taskbot:$cleanBotId',
+      mimeType: attachment.mimeType,
+      revalidateWithEtag: false,
+    );
+  }
+
   static ChatImageSourceModel fromSource({
     required String source,
     String? displayLabel,
@@ -149,6 +280,7 @@ class ChatImageSourceModel {
     String? sessionId,
     String? namespaceId,
     String? worktreePath,
+    bool revalidateWithEtag = true,
   }) {
     final normalizedSource = source.trim();
     final label = displayLabel?.trim().isNotEmpty == true
@@ -217,8 +349,9 @@ class ChatImageSourceModel {
         },
       ),
       headers: {'Authorization': 'Bearer ${config.token}'},
-      namespaceId: namespaceId,
+      namespaceId: resolveGatewayIsolationKey(config, namespaceId: namespaceId),
       sessionId: sessionId,
+      revalidateWithEtag: revalidateWithEtag,
     );
   }
 

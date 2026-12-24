@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { sessionSubagentSnapshotFromEvents } from "./console-assets/console-utils.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 // 执行 Console 实际接线，避免仅测试底层 reducer 而漏掉展示层覆盖。
-const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-const projection = source.slice(source.indexOf("let sessionAgentDisplayCache;"), source.indexOf("\nfunction renderSessionAgentPanel()"));
+const source = readConsoleCoreJs();
+const projection = source.slice(source.indexOf("let sessionAgentDisplayCache;"), source.indexOf("\n  function renderSessionAgentPanel()"));
 const base = {
   id: "agent", name: "任务", status: "running", revision: 1,
   threadId: "child", turnId: "child-turn-1", parentTurnId: "parent", originToolCallId: "call",
@@ -17,8 +18,8 @@ const event = (agent: any) => ({ type: "session-subagents-updated", sessionId: "
 test("首次空会话正常渲染，重复渲染复用空结果缓存", () => {
   const state = { sessionEvents: [], sessionSubagentSnapshot: null };
   let replays = 0;
-  const project = new Function("state", "selectedSession", "sessionSubagentSnapshotFromEvents",
-    `${projection}; return sessionAgentDisplayAgents;`)(state, () => undefined, (...args: any[]) => {
+  const project = new Function("ctx", "state", "selectedSession", "sessionSubagentSnapshotFromEvents",
+    `${projection}; return sessionAgentDisplayAgents;`)({ selectedSession: () => undefined }, state, () => undefined, (...args: any[]) => {
       replays++;
       return (sessionSubagentSnapshotFromEvents as any)(...args);
     });
@@ -32,8 +33,8 @@ function harness(history: any[], latest: any[], provider = "claude-code") {
   const state = { sessionEvents: history, sessionSubagentSnapshot: { sessionId: "s", updatedAt: "2026-11-02T06:01:00Z", agents: latest } };
   const session = { id: "s", provider };
   let replays = 0;
-  const project = new Function("state", "selectedSession", "sessionSubagentSnapshotFromEvents",
-    `${projection}; return sessionAgentDisplayAgents;`)(state, () => session, (...args: any[]) => {
+  const project = new Function("ctx", "state", "selectedSession", "sessionSubagentSnapshotFromEvents",
+    `${projection}; return sessionAgentDisplayAgents;`)({ selectedSession: () => session }, state, () => session, (...args: any[]) => {
       replays++;
       return (sessionSubagentSnapshotFromEvents as any)(...args);
     });

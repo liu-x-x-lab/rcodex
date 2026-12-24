@@ -192,6 +192,76 @@ void main() {
     expect(find.text('未启用'), findsOneWidget);
     expect(find.text('暂不支持导入'), findsNothing);
   });
+
+  testWidgets('连点导入说明仅弹出单个说明弹窗', (tester) async {
+    await _pump(tester);
+    final infoBtn = find.byTooltip('导入说明');
+    await tester.tap(infoBtn);
+    await tester.tap(infoBtn, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('导入说明'), findsOneWidget);
+    expect(
+      find.text('来源是创建历史会话的 Agent，例如 Codex、Claude Code 或 Antigravity CLI。'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('导入来源包含 antigravity 时显示 Antigravity CLI 筛选药丸与状态', (tester) async {
+    final payload = ImportableThreadsPayload.fromJson({
+      'sources': [
+        {
+          'provider': 'codex',
+          'enabled': true,
+          'supported': true,
+          'status': 'empty',
+          'itemCount': 0,
+        },
+        {
+          'provider': 'antigravity',
+          'enabled': true,
+          'supported': true,
+          'status': 'available',
+          'itemCount': 1,
+        },
+      ],
+      'groups': [
+        {
+          'workspacePath': '/data/agy-ws',
+          'threads': [
+            _thread('agy-1', 'antigravity', 'AGY 历史会话', '/data/agy-ws'),
+          ],
+        },
+      ],
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemeFactory.warmPaper(),
+        home: Scaffold(
+          body: ImportableThreadsSheet(
+            groups: payload.groups,
+            sources: payload.sources,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('import-source-antigravity')), findsOneWidget);
+    expect(find.text('Antigravity CLI'), findsOneWidget);
+    expect(find.textContaining('AGY 历史会话'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('导入说明'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Antigravity CLI'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('可导入 · 1'), findsOneWidget);
+  });
 }
 
 Future<void> _pump(
@@ -257,7 +327,7 @@ Future<void> _pump(
   });
   await tester.pumpWidget(
     MaterialApp(
-      theme: AppThemeFactory.paseoLight(),
+      theme: AppThemeFactory.warmPaper(),
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(

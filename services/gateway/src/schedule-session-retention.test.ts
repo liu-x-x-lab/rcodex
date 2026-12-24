@@ -154,3 +154,23 @@ test("单次最多删除二十个并保护当前执行会话", () => {
   assert.equal(byId.has("session-44"), true);
   assert.equal(result.selectedCount, 20);
 });
+
+test("使用 internalOrigin=schedule 且未写 hiddenAt 的新定时任务会话仍受保留清理约束", () => {
+  const oldTimestamp = "2026-07-20T12:00:00.000Z";
+  const runs = [{ ...run(1), updatedAt: oldTimestamp, finishedAt: oldTimestamp }, run(2)];
+  const sessions = [
+    {
+      ...session(1, { hidden: false, timestamp: oldTimestamp }),
+      internalOrigin: "schedule" as const,
+    },
+    {
+      ...session(2, { hidden: false }),
+      internalOrigin: "schedule" as const,
+    },
+  ];
+  const { retention, deleted } = setup(sessions, runs);
+
+  retention.cleanup();
+
+  assert.deepEqual(deleted, ["session-1"]);
+});

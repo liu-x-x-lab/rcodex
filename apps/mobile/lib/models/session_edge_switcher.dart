@@ -63,7 +63,7 @@ List<SessionEdgeCandidate> buildSessionEdgeCandidates(
   final referenceNow = (now ?? DateTime.now()).toUtc();
   final candidates = <SessionEdgeCandidate>[];
   for (final session in sessions) {
-    if (session.isHidden) {
+    if (session.isInternalManaged || session.isHidden) {
       continue;
     }
 

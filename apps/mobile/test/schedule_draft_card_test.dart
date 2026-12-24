@@ -397,7 +397,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('完整正文'), findsOneWidget);
 
-    await tester.tap(find.text('查看执行会话'));
+    await tester.tap(find.text('查看会话'));
     expect(openedSessionId, 'execution-session');
   });
 }

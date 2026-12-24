@@ -1,3 +1,4 @@
+import '../theme/app_density_tokens.dart';
 import 'package:flutter/material.dart';
 
 import 'app_floating_app_bar.dart';
@@ -17,17 +18,25 @@ class AppFloatingScaffold extends StatelessWidget {
   final Widget? bottomNavigationBar;
   final Widget body;
   final bool scrollBodyBehindAppBar;
+  double _height(BuildContext context) =>
+      context.appDensityTokens.floatingToolbarHeight +
+      (appBar?.bottom?.preferredSize.height ?? 0);
 
   @override
   Widget build(BuildContext context) => Scaffold(
     extendBodyBehindAppBar: scrollBodyBehindAppBar && appBar != null,
     backgroundColor: backgroundColor,
     bottomNavigationBar: bottomNavigationBar,
-    appBar: appBar,
+    appBar: appBar == null
+        ? null
+        : PreferredSize(
+            preferredSize: Size.fromHeight(_height(context)),
+            child: appBar!,
+          ),
     body: AppFloatingBodyInsets(
       // 留白加在滚动内容上，让第一项可点击，之后正文仍能经过导航下方。
       topInset: scrollBodyBehindAppBar && appBar != null
-          ? MediaQuery.paddingOf(context).top + appBar!.preferredSize.height
+          ? MediaQuery.paddingOf(context).top + _height(context)
           : 0,
       child: body,
     ),

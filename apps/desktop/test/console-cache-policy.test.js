@@ -35,6 +35,14 @@ test("缓存策略只识别当前 Gateway 的 Console 静态资源", () => {
   ]) {
     assert.equal(isConsoleStaticResource(url, url.includes("relay") ? relay : direct), false, url);
   }
+
+  const localProxy = "http://127.0.0.1:48787/gw-1234567890abcdef";
+  assert.equal(isConsoleStaticResource(`${localProxy}/console`, localProxy), true);
+  assert.equal(isConsoleStaticResource(`${localProxy}/console/console.js?v=1`, localProxy), true);
+  assert.equal(
+    isConsoleStaticResource("http://127.0.0.1:48787/gw-fedcba0987654321/console/console.js", localProxy),
+    false,
+  );
 });
 
 test("长期缓存响应头保留 ETag 并移除冲突缓存字段", () => {

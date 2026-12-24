@@ -25,9 +25,14 @@ export interface BuildSessionTimelinePageInput {
   limit?: number;
   cursor?: string;
   beforeSequence?: number;
+  afterSequence?: number;
   latestSequence: number;
   loadLatest(limit: number): TimelineItem[];
   loadBefore(beforeSequence: number, limit: number): TimelineItem[];
+  loadAfter?(
+    afterSequence: number,
+    limit: number,
+  ): TimelineItem[] | { items: TimelineItem[]; hasMore: boolean };
   hasEarlier?(beforeSequence: number): boolean;
 }
 
@@ -42,6 +47,37 @@ export function buildSessionTimelinePage(
 ): SessionTimelinePage {
   const limit = normalizeLimit(input.limit);
   const currentSequence = nonNegativeInteger(input.latestSequence);
+  if (input.afterSequence !== undefined) {
+    if (input.cursor?.trim() || (input.beforeSequence !== undefined && input.beforeSequence > 0)) {
+      throw new SessionTimelineCursorError();
+    }
+    if (!Number.isInteger(input.afterSequence) || input.afterSequence < 0) {
+      throw new SessionTimelineCursorError();
+    }
+    if (currentSequence <= input.afterSequence) {
+      return {
+        items: [],
+        limit,
+        hasMore: false,
+        snapshotSequence: currentSequence,
+        latestSequence: currentSequence,
+      };
+    }
+    const rawLoaded = input.loadAfter
+      ? input.loadAfter(input.afterSequence, limit)
+      : input.loadLatest(limit + 1).filter((item) => item.lastSequence > input.afterSequence!);
+    const loadedItems = Array.isArray(rawLoaded) ? rawLoaded : rawLoaded.items;
+    const hasMore = Array.isArray(rawLoaded)
+      ? loadedItems.length > limit
+      : rawLoaded.hasMore || loadedItems.length > limit;
+    return {
+      items: loadedItems.slice(0, limit).map((item) => structuredClone(item)),
+      limit,
+      hasMore,
+      snapshotSequence: currentSequence,
+      latestSequence: currentSequence,
+    };
+  }
   const cursor = input.cursor?.trim()
     ? decodeCursor(input.cursor, input.sessionId, input.secret)
     : undefined;

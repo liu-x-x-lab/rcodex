@@ -2,9 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../features/session_detail/state/input_request_access.dart';
 import '../l10n/app_text.dart';
 import '../models/input_request.dart';
-import '../services/input_request_interaction_controller.dart';
 import 'input_request_question_field.dart';
 import 'app_sheet_content.dart';
 import 'session_detail/input_request_card.dart';

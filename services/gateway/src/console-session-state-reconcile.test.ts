@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { reconcileConsoleSessionSnapshot } from "./console-assets/console-session-state-reconcile.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 function fullSessionSnapshot(overrides: Record<string, unknown> = {}) {
   return {
@@ -122,10 +123,7 @@ test("Console 会话快照只有明确的新 turn 才能从终态进入运行态
 });
 
 test("Console 详情所有异步 session 写入口使用统一对账", () => {
-  const source = readFileSync(
-    new URL("./console-assets/console.js", import.meta.url),
-    "utf8",
-  );
+  const source = readConsoleCoreJs();
 
   assert.match(
     source,

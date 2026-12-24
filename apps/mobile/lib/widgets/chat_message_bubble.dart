@@ -1,14 +1,20 @@
+import '../features/session_detail/state/preview_access.dart';
+import '../theme/app_window_layout.dart';
 import 'package:flutter/material.dart';
+import 'message_reedit.dart';
+import 'session_attachment_file_card.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_text.dart';
+import '../l10n/domains/bot_memory_text.dart';
 import '../models/auth_config.dart';
 import '../models/chat_image.dart';
 import '../models/chat_message.dart';
 import '../models/memory_citation.dart';
 import '../models/session_turn_speed.dart';
+import '../theme/app_text_scale.dart';
 import '../theme/app_theme_tokens.dart';
-import '../services/gateway_api.dart';
+import '../utils/app_haptics.dart';
 import '../utils/interaction_time_formatter.dart';
 import 'assistant_message_content.dart';
 import 'app_toast.dart';
@@ -45,7 +51,7 @@ class ChatMessageBubble extends StatelessWidget {
     final foregroundColor = isUser ? tokens.textPrimary : colorScheme.onSurface;
     // 助手回复保持整行阅读宽度；用户消息用弱表面块区分，不再额外加外框。
     final contentMaxWidth = isUser
-        ? (MediaQuery.sizeOf(context).width * 0.82).clamp(280.0, 460.0)
+        ? (AppPaneMetricsScope.widthOf(context) * 0.82).clamp(0.0, 460.0)
         : double.infinity;
     final statusLabel = message.isComplete
         ? context.tr('已完成')
@@ -104,9 +110,23 @@ class ChatMessageBubble extends StatelessWidget {
                   namespaceId: namespaceId,
                   gatewayApi: gatewayApi,
                 )
+              else if (isUser &&
+                  message.text.trim().isNotEmpty &&
+                  !message.isTextTruncated &&
+                  MessageReeditScope.of(context) != null)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onLongPress: () => showReeditSheet(context, message.text),
+                  child: Text(
+                    message.text,
+                    textScaler: AppTextScale.bodyOf(context),
+                    style: TextStyle(color: foregroundColor, height: 1.44),
+                  ),
+                )
               else
                 SelectableText(
                   message.text,
+                  textScaler: AppTextScale.bodyOf(context),
                   style: TextStyle(color: foregroundColor, height: 1.44),
                 ),
               if (message.isAssistant && message.isTextTruncated) ...[
@@ -168,79 +188,41 @@ class ChatMessageBubble extends StatelessWidget {
                   ),
                 ),
               ],
-              if (message.generatedImages.isNotEmpty) ...[
+              if (message.generatedImages.isNotEmpty ||
+                  message.attachments.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                ...message.generatedImages.map(
-                  (image) => ChatImagePreview(
-                    source: ChatImageSourceModel.fromGeneratedImage(
-                      image: image,
-                      namespaceId: namespaceId,
-                      sessionId: sessionId ?? '',
-                      config: gatewayConfig,
-                    ),
-                  ),
-                ),
-              ],
-              if (message.attachments.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                ...message.attachments
-                    .where((attachment) => attachment.isImage)
-                    .map(
-                      (attachment) => ChatImagePreview(
-                        source: ChatImageSourceModel.fromSource(
-                          source: attachment.relativePath,
-                          displayLabel: attachment.originalName,
+                ChatImageGrid(
+                  alignEnd: isUser,
+                  sources: [
+                    for (final image in message.generatedImages)
+                      ChatImageSourceModel.fromGeneratedImage(
+                        image: image,
+                        namespaceId: namespaceId,
+                        sessionId: sessionId ?? '',
+                        config: gatewayConfig,
+                      ),
+                    for (final attachment in message.attachments)
+                      if (attachment.isImage)
+                        ChatImageSourceModel.fromSessionAttachment(
+                          attachment: attachment,
                           config: gatewayConfig,
                           sessionId: sessionId,
                           namespaceId: namespaceId,
                         ),
-                      ),
-                    ),
+                  ],
+                ),
                 ...message.attachments
                     .where((attachment) => !attachment.isImage)
                     .map(
                       (attachment) => Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: foregroundColor.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: foregroundColor.withValues(alpha: 0.18),
-                            ),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                attachment.isImage
-                                    ? Icons.image_outlined
-                                    : Icons.insert_drive_file_outlined,
-                                color: foregroundColor.withValues(alpha: 0.82),
-                                size: 16,
-                              ),
-                              const SizedBox(width: 7),
-                              Expanded(
-                                child: Text(
-                                  '${attachment.originalName} · ${attachment.readableSize}',
-                                  maxLines: 3,
-                                  softWrap: true,
-                                  style: TextStyle(
-                                    color: foregroundColor.withValues(
-                                      alpha: 0.86,
-                                    ),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    height: 1.25,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                        child: SessionAttachmentFileCard(
+                          attachment: attachment,
+                          gatewayApi: gatewayApi,
+                          gatewayConfig: gatewayConfig,
+                          sessionId: sessionId,
+                          namespaceId: namespaceId,
+                          foregroundColor: foregroundColor,
                         ),
                       ),
                     ),
@@ -325,6 +307,7 @@ class ChatMessageBubble extends StatelessWidget {
                             if (!context.mounted) {
                               return;
                             }
+                            AppHaptics.tick();
                             AppToast.showSuccess(
                               context,
                               context.tr('已复制消息内容'),
@@ -415,7 +398,7 @@ class _MemoryCitationView extends StatelessWidget {
           color: colorScheme.primary,
         ),
         title: Text(
-          AppText.memoryCitationSourceLabel(citation.sourceThreadCount),
+          BotMemoryText.memoryCitationSourceLabel(citation.sourceThreadCount),
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
             color: colorScheme.primary,
             fontWeight: FontWeight.w700,

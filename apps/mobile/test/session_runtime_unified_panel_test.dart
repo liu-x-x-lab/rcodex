@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_vibecoding_mobile/l10n/app_locale_preset.dart';
 import 'package:remote_vibecoding_mobile/l10n/app_text.dart';
@@ -65,6 +66,38 @@ void main() {
       ProviderIcon.resolveProviderKey(provider: 'codex', modelLabel: 'glm-5.3'),
       'zhipu',
     );
+    expect(ProviderIcon.hasKnownBrand('tokenz'), isFalse);
+    expect(ProviderIcon.hasKnownBrand('custom-relay'), isFalse);
+    expect(
+      ProviderIcon.resolveProviderKey(
+        provider: 'tokenz-vip',
+        modelLabel: 'claude-opus-4-6',
+      ),
+      'anthropic',
+    );
+  });
+
+  testWidgets('未内置第三方中转站品牌在亮暗模式下优雅回退默认字母图标', (
+    tester,
+  ) async {
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          home: const Scaffold(
+            body: Row(
+              children: [
+                ProviderIcon(providerKey: 'tokenz', size: 24),
+                ProviderIcon(providerKey: 'custom-relay', size: 24),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(SvgPicture), findsNothing);
+      expect(find.text('T'), findsOneWidget);
+      expect(find.text('C'), findsOneWidget);
+    }
   });
 
   testWidgets('一体化弹窗同屏展示品牌图标、模型列表、常驻星光滑轨与 Fast 胶囊，支持中英双语', (

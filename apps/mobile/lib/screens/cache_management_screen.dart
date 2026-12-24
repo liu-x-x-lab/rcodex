@@ -1,3 +1,6 @@
+import '../di/app_scope.dart';
+import '../features/settings/state/cache_management_controller.dart';
+import '../widgets/target_controller_state.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -5,8 +8,8 @@ import 'package:flutter/material.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/settings_scaffold.dart';
 import '../l10n/app_text.dart';
+import '../l10n/domains/usage_text.dart';
 import '../models/app_cache_usage.dart';
-import '../services/app_cache_management_service.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/settings_ui.dart';
 import '../widgets/settings_surface.dart';
@@ -25,55 +28,23 @@ class CacheManagementScreen extends StatefulWidget {
   State<CacheManagementScreen> createState() => _CacheManagementScreenState();
 }
 
-class _CacheManagementScreenState extends State<CacheManagementScreen> {
-  late final AppCacheManagement _cacheManagement;
-  AppCacheUsage? _usage;
-  bool _loading = true;
-  bool _clearing = false;
-  bool _loadFailed = false;
-
+class _CacheManagementScreenState extends State<CacheManagementScreen>
+    with
+        TargetControllerState<
+          CacheManagementScreen,
+          CacheManagementController
+        > {
   @override
-  void initState() {
-    super.initState();
-    _cacheManagement =
-        widget.cacheManagement ?? AppCacheManagementService.instance;
-    unawaited(_loadUsage());
-  }
-
-  Future<void> _loadUsage() async {
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _loadFailed = false;
-      });
-    }
-    try {
-      final usage = await _cacheManagement.loadUsage(
-        namespaceId: widget.namespaceId,
-      );
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _usage = usage;
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loadFailed = true;
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
-    }
-  }
-
+  Object identityOf(CacheManagementScreen page) =>
+      (page.namespaceId, page.cacheManagement);
+  @override
+  CacheManagementController createController() => CacheManagementController(
+    namespaceId: widget.namespaceId,
+    cache: widget.cacheManagement ?? AppScope.read(context).appCacheManagement,
+  );
   Future<void> _confirmClear({required bool all}) async {
-    if (_clearing) {
+    final controller = this.controller;
+    if (controller.clearing) {
       return;
     }
     final confirmed = await showSettingsConfirmDialog(
@@ -81,46 +52,28 @@ class _CacheManagementScreenState extends State<CacheManagementScreen> {
       title: context.tr(all ? '清理全部缓存' : '清理当前空间缓存'),
       message: context.tr(
         all
-            ? '将清理本机所有空间的生成图片缓存，不会删除 Gateway 会话、账号、设置、相册或下载文件。'
-            : '将清理当前空间的生成图片缓存，不会删除 Gateway 会话、账号、设置、相册或下载文件。',
+            ? '将清理本机所有空间的图片、附件、智能体头像与外链图标缓存，不会删除服务端会话、账号、设置、相册或下载文件。'
+            : '将清理当前空间的图片和附件缓存，不会删除服务端会话、账号、设置、相册或下载文件。',
       ),
       confirmLabel: context.tr('清理'),
       destructive: true,
       icon: all ? Icons.delete_forever_outlined : Icons.delete_sweep_outlined,
     );
-    if (!confirmed || !mounted) {
+
+    if (!confirmed || !mounted || !controller.active || controller.clearing) {
       return;
     }
-
-    setState(() {
-      _clearing = true;
-    });
-    try {
-      if (all) {
-        await _cacheManagement.clearAll();
-      } else {
-        await _cacheManagement.clearNamespace(widget.namespaceId);
-      }
-      await _loadUsage();
-      if (mounted) {
-        AppToast.showSuccess(context, context.tr('缓存已清理'));
-      }
-    } catch (_) {
-      if (mounted) {
-        AppToast.showError(context, context.tr('部分缓存未能清理，请重试'));
-        await _loadUsage();
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _clearing = false;
-        });
-      }
+    final success = await controller.clear(all: all);
+    if (!mounted || !controller.active) return;
+    if (success) {
+      AppToast.showSuccess(context, context.tr('缓存已清理'));
+    } else {
+      AppToast.showError(context, context.tr('部分缓存未能清理，请重试'));
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildPage(BuildContext context, CacheManagementController controller) {
     return SettingsScaffold(
       scrollBodyBehindAppBar: true,
       appBar: AppFloatingAppBar(
@@ -128,7 +81,9 @@ class _CacheManagementScreenState extends State<CacheManagementScreen> {
         actions: [
           IconButton(
             tooltip: context.tr('刷新'),
-            onPressed: _loading || _clearing ? null : _loadUsage,
+            onPressed: controller.loading || controller.clearing
+                ? null
+                : controller.loadUsage,
             icon: const Icon(Icons.refresh_rounded),
           ),
         ],
@@ -138,44 +93,29 @@ class _CacheManagementScreenState extends State<CacheManagementScreen> {
   }
 
   Widget _buildBody(BuildContext context) {
-    if (_loading && _usage == null) {
+    if (controller.loading && controller.usage == null) {
       return const SettingsLoadingState();
     }
-    if (_loadFailed && _usage == null) {
+    if (controller.loadFailed && controller.usage == null) {
       return SettingsErrorState(
         title: context.tr('无法读取缓存信息'),
-        onRetry: _loadUsage,
+        onRetry: controller.loadUsage,
         icon: Icons.storage_rounded,
       );
     }
 
-    final usage = _usage!;
+    final usage = controller.usage!;
     return SettingsPageBody(
-      onRefresh: _loadUsage,
+      onRefresh: controller.loadUsage,
       children: [
         SettingsSectionLabel(context.tr('存储概览')),
         KeyedSubtree(
           key: const ValueKey('cache-overview-section'),
           child: _CacheOverviewRow(
-            total: _formatBytes(usage.totalBytes),
-            currentNamespace: _formatBytes(usage.currentNamespaceBytes),
-          ),
-        ),
-        const SettingsSectionGap(),
-        SettingsSectionLabel(context.tr('当前空间')),
-        KeyedSubtree(
-          key: const ValueKey('cache-current-section'),
-          child: SettingsPanel(
-            children: [
-              SettingsInfoRow(
-                icon: Icons.image_outlined,
-                title: context.tr('生成图片'),
-                value: _formatBytes(usage.currentNamespaceImageBytes),
-                subtitle: AppText.cacheImageDetail(
-                  usage.currentNamespaceImageFileCount,
-                ),
-              ),
-            ],
+            total: AppCacheUsage.formatBytes(usage.totalBytes),
+            currentNamespace: AppCacheUsage.formatBytes(
+              usage.currentNamespaceBytes,
+            ),
           ),
         ),
         const SettingsSectionGap(),
@@ -187,8 +127,29 @@ class _CacheManagementScreenState extends State<CacheManagementScreen> {
               SettingsInfoRow(
                 icon: Icons.image_outlined,
                 title: context.tr('生成图片'),
-                value: _formatBytes(usage.imageBytes),
-                subtitle: AppText.cacheImageDetail(usage.imageFileCount),
+                value: AppCacheUsage.formatBytes(usage.imageBytes),
+                subtitle: UsageText.cacheImageDetail(usage.imageFileCount),
+              ),
+              const SettingsItemGap(),
+              SettingsInfoRow(
+                icon: Icons.attach_file_rounded,
+                title: context.tr('附件缓存'),
+                value: AppCacheUsage.formatBytes(usage.attachmentBytes),
+                subtitle: UsageText.cacheImageDetail(usage.attachmentFileCount),
+              ),
+              const SettingsItemGap(),
+              SettingsInfoRow(
+                icon: Icons.face_retouching_natural_outlined,
+                title: context.tr('智能体头像缓存'),
+                value: AppCacheUsage.formatBytes(usage.avatarBytes),
+                subtitle: UsageText.cacheImageDetail(usage.avatarFileCount),
+              ),
+              const SettingsItemGap(),
+              SettingsInfoRow(
+                icon: Icons.public_rounded,
+                title: context.tr('外链图标缓存'),
+                value: AppCacheUsage.formatBytes(usage.faviconBytes),
+                subtitle: UsageText.cacheImageDetail(usage.faviconFileCount),
               ),
               const SettingsItemGap(),
               SettingsInfoRow(
@@ -211,19 +172,17 @@ class _CacheManagementScreenState extends State<CacheManagementScreen> {
                 key: const ValueKey('cache-clear-current-action'),
                 icon: Icons.delete_sweep_outlined,
                 title: context.tr('清理当前空间缓存'),
-                subtitle: context.tr('只清理当前空间的生成图片缓存。'),
-                enabled: !_clearing,
+                enabled: !controller.clearing,
                 onTap: () => unawaited(_confirmClear(all: false)),
               ),
               const SettingsItemGap(),
               SettingsActionRow(
                 key: const ValueKey('cache-clear-all-action'),
                 icon: Icons.delete_forever_outlined,
-                title: context.tr(_clearing ? '正在清理...' : '清理全部缓存'),
-                subtitle: context.tr('清理本机所有空间的生成图片缓存。'),
-                enabled: !_clearing,
+                title: context.tr(controller.clearing ? '正在清理...' : '清理全部缓存'),
+                enabled: !controller.clearing,
                 destructive: true,
-                loading: _clearing,
+                loading: controller.clearing,
                 onTap: () => unawaited(_confirmClear(all: true)),
               ),
             ],
@@ -246,15 +205,11 @@ class _CacheOverviewRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final compact = MediaQuery.sizeOf(context).width <= 380;
     return SettingsSurface(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Row(
         children: [
-          Icon(
-            Icons.storage_rounded,
-            color: colorScheme.primary,
-            size: compact ? 24 : 28,
-          ),
+          Icon(Icons.storage_rounded, color: colorScheme.primary, size: 24),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -268,7 +223,7 @@ class _CacheOverviewRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  AppText.cacheTotalDetail(currentNamespace),
+                  UsageText.cacheTotalDetail(currentNamespace),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),
@@ -280,21 +235,6 @@ class _CacheOverviewRow extends StatelessWidget {
       ),
     );
   }
-}
-
-String _formatBytes(int bytes) {
-  if (bytes < 1024) {
-    return '$bytes B';
-  }
-  final kilobytes = bytes / 1024;
-  if (kilobytes < 1024) {
-    return '${kilobytes.toStringAsFixed(kilobytes >= 10 ? 0 : 1)} KB';
-  }
-  final megabytes = kilobytes / 1024;
-  if (megabytes < 1024) {
-    return '${megabytes.toStringAsFixed(megabytes >= 10 ? 1 : 2)} MB';
-  }
-  return '${(megabytes / 1024).toStringAsFixed(2)} GB';
 }
 
 String _formatDateTime(DateTime value) {

@@ -1,11 +1,14 @@
-const CACHE_TTL_MS = 15_000;
+import { createHash } from "node:crypto";
+import { QUOTA_CACHE_FRESH_MS, QUOTA_CACHE_SWR_MS, type QuotaCacheState } from "./quota-cache-policy.js";
+
+const UNSUPPORTED_CACHE_TTL_MS = 300_000;
 const REQUEST_TIMEOUT_MS = 3_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const LEGACY_UNLIMITED_LIMIT = 100_000_000;
 
 type ProviderUsageUnit = "USD" | "CNY" | "TOKENS" | "CUSTOM";
 
-export interface GatewayProviderUsage {
+export interface GatewayProviderUsage extends QuotaCacheState {
   supported: boolean;
   source?: "newapi";
   scope?: "provider_key";
@@ -67,31 +70,37 @@ export class NewApiProviderUsageService {
     private readonly options: NewApiProviderUsageServiceOptions = {},
   ) {}
 
-  async getSnapshot(forceRefresh = false): Promise<GatewayProviderUsage> {
+  /** 仅供部分汇总显示仍在有效期内的旧余额，不启动网络请求。 */
+  peekSnapshot(): GatewayProviderUsage | undefined {
+    const cached = this.cache;
+    if (!cached?.value.supported || cached.configKey !== providerConfigKey(this.getProviderConfig())
+      || (this.options.now?.() ?? Date.now()) >= cached.expiresAt + QUOTA_CACHE_SWR_MS) return undefined;
+    return { ...cached.value, stale: true, refreshing: true };
+  }
+
+  async getSnapshot(forceRefresh = false, waitForRefresh = false): Promise<GatewayProviderUsage> {
     const now = this.options.now?.() ?? Date.now();
     const config = this.getProviderConfig();
     const configKey = providerConfigKey(config);
-    if (
-      !forceRefresh
-      && this.cache?.configKey === configKey
-      && this.cache.expiresAt > now
-    ) {
-      return this.cache.value;
-    }
-    if (this.refreshInFlight?.configKey === configKey) {
-      return await this.refreshInFlight.promise;
+    const cached = this.cache?.configKey === configKey ? this.cache : undefined;
+    if (!forceRefresh && cached && cached.expiresAt > now
+      && !(waitForRefresh && this.refreshInFlight?.configKey === configKey)) {
+      return cached.value;
     }
 
-    const refresh = this.loadSnapshot(config, configKey, now);
-    const inFlight = { configKey, promise: refresh };
-    this.refreshInFlight = inFlight;
-    try {
-      return await refresh;
-    } finally {
-      if (this.refreshInFlight === inFlight) {
-        this.refreshInFlight = undefined;
-      }
+    let refresh = this.refreshInFlight?.configKey === configKey ? this.refreshInFlight.promise : undefined;
+    if (!refresh) {
+      const promise = this.loadSnapshot(config, configKey, now).finally(() => {
+        if (this.refreshInFlight?.promise === promise) this.refreshInFlight = undefined;
+      });
+      this.refreshInFlight = { configKey, promise };
+      refresh = promise;
     }
+    if (!waitForRefresh && !forceRefresh && cached?.value.supported && now < cached.expiresAt + QUOTA_CACHE_SWR_MS) {
+      void refresh.catch(() => undefined);
+      return { ...cached.value, stale: true, refreshing: true };
+    }
+    return refresh;
   }
 
   private async loadSnapshot(
@@ -101,7 +110,7 @@ export class NewApiProviderUsageService {
   ): Promise<GatewayProviderUsage> {
     const fetchedAt = new Date(now).toISOString();
     if (!config?.baseUrl.trim() || !config.apiKey?.trim()) {
-      return this.remember(configKey, now, {
+      return this.remember(configKey, {
         supported: false,
         providerName: config?.displayName || config?.providerName,
         fetchedAt,
@@ -112,7 +121,7 @@ export class NewApiProviderUsageService {
     try {
       origin = new URL(config.baseUrl).origin;
     } catch {
-      return this.remember(configKey, now, {
+      return this.remember(configKey, {
         supported: false,
         providerName: config.displayName || config.providerName,
         fetchedAt,
@@ -163,19 +172,25 @@ export class NewApiProviderUsageService {
       billingUsage: successfulPayload(billingUsage),
       status: successfulPayload(status),
     });
-    return this.remember(configKey, now, value);
+    // 超时、限流和服务端故障并不代表此源长期不支持余额查询。
+    const transientFailure = [tokenUsage, billingSubscription, billingUsage].some((result) => (
+      result !== undefined && (result.status === 0 || result.status === 408 || result.status === 429
+        || (result.status >= 500 && result.status !== 501))
+    ));
+    return this.remember(configKey, value, transientFailure);
   }
 
   private remember(
     configKey: string,
-    now: number,
     value: GatewayProviderUsage,
+    transientFailure = false,
   ): GatewayProviderUsage {
     // Provider 变更期间完成的旧请求不能覆盖新 Provider 已写入的缓存。
     if (providerConfigKey(this.getProviderConfig()) === configKey) {
       this.cache = {
         configKey,
-        expiresAt: now + CACHE_TTL_MS,
+        expiresAt: (this.options.now?.() ?? Date.now())
+          + (value.supported || transientFailure ? QUOTA_CACHE_FRESH_MS : UNSUPPORTED_CACHE_TTL_MS),
         value,
       };
     }
@@ -327,11 +342,13 @@ function providerConfigKey(
   config: NewApiProviderUsageConfig | undefined,
 ): string {
   if (!config) return "none";
+  const apiKey = config.apiKey?.trim();
   return JSON.stringify({
     providerName: config.providerName,
+    displayName: config.displayName,
     baseUrl: config.baseUrl,
     updatedAt: config.updatedAt,
-    hasApiKey: Boolean(config.apiKey?.trim()),
+    apiKeyFingerprint: apiKey ? createHash("sha256").update(apiKey).digest("hex") : undefined,
   });
 }
 

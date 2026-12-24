@@ -666,9 +666,9 @@ test("CodexProviderConfigService enables update_plan for built-in Codex login", 
       readFileSync(configPath, "utf8"),
       /\[tools\.update_plan\]\nenabled = true/,
     );
-    assert.match(
-      readFileSync(path.join(dataDir, "codex-provider-config.json"), "utf8"),
-      /"providerName": "rcodex_app"/,
+    assert.equal(
+      JSON.parse(readFileSync(path.join(dataDir, "codex-provider-config.json"), "utf8")).providerName,
+      "rcodex_app",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1051,7 +1051,7 @@ test("CodexProviderConfigService caches and avoids rewriting unchanged model cat
 
     assert.equal(catalogLoads, 1);
     assert.equal(catalogBuilds, 1);
-    assert.deepEqual(buildOptions, { useResponsesLite: false });
+    assert.deepEqual(buildOptions, { useResponsesLite: false, functionToolsOnly: true });
     assert.equal(statSync(catalogPath).mtimeMs, unchangedTimestamp.getTime());
   } finally {
     rmSync(dir, { recursive: true, force: true });

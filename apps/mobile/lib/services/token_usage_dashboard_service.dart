@@ -10,12 +10,21 @@ class TokenUsageDashboardService {
   static const cacheDuration = Duration(seconds: 60);
   final Map<String, _CachedUsage> _cache = {};
 
+  // 只允许同一查询最后发出的请求回填；刷新定价时已有请求全部失效。
+  final _pending = <String, Object>{};
+  _CachedUsage? _touch(String key) {
+    final entry = _cache.remove(key);
+    if (entry != null) _cache[key] = entry;
+    return entry;
+  }
+
   TokenUsageDashboardModel? peek(
     String namespaceId,
     AuthConfig config,
-    TokenUsagePeriod period,
-  ) {
-    return _cache[_key(namespaceId, config, period)]?.value;
+    TokenUsagePeriod period, {
+    String? selectedDate,
+  }) {
+    return _touch(_key(namespaceId, config, period, selectedDate))?.value;
   }
 
   Future<TokenUsageDashboardModel> load(
@@ -23,25 +32,54 @@ class TokenUsageDashboardService {
     AuthConfig config,
     TokenUsagePeriod period, {
     bool forceRefresh = false,
+    String? selectedDate,
   }) async {
-    final key = _key(namespaceId, config, period);
-    final cached = _cache[key];
+    final key = _key(namespaceId, config, period, selectedDate);
+    final cached = _touch(key);
     if (!forceRefresh &&
         cached != null &&
         DateTime.now().difference(cached.loadedAt) < cacheDuration) {
       return cached.value;
     }
-    final value = await _api.fetchTokenUsageDashboard(config, period);
-    _cache[key] = _CachedUsage(value: value, loadedAt: DateTime.now());
-    return value;
+    final ticket = _pending[key] = Object();
+    try {
+      final value = await _api.fetchTokenUsageDashboard(
+        config,
+        period,
+        selectedDate: selectedDate,
+      );
+      if (_pending[key] == ticket && !value.isPeriodFallback) {
+        _cache.remove(key);
+        _cache[key] = _CachedUsage(value: value, loadedAt: DateTime.now());
+        if (_cache.length > 24) _cache.remove(_cache.keys.first);
+      }
+      return value;
+    } finally {
+      if (_pending[key] == ticket) _pending.remove(key);
+    }
   }
 
-  String _key(String namespaceId, AuthConfig config, TokenUsagePeriod period) {
+  Future<int> refreshPricing(AuthConfig config) async {
+    final count = await _api.refreshUsagePricing(config);
+    _pending.clear();
+    _cache.clear();
+    return count;
+  }
+
+  String _key(
+    String namespaceId,
+    AuthConfig config,
+    TokenUsagePeriod period,
+    String? selectedDate,
+  ) {
     final normalizedNamespaceId = namespaceId.trim();
     final identity = normalizedNamespaceId.isEmpty
         ? '${config.baseUrl}|${config.username}'
         : normalizedNamespaceId;
-    return '$identity|${period.apiValue}';
+    final suffix = period == TokenUsagePeriod.date
+        ? '|${selectedDate ?? ''}'
+        : '';
+    return '$identity|${period.apiValue}$suffix';
   }
 }
 

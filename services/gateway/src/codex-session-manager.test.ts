@@ -52,6 +52,7 @@ function createAssistantManager(rootPath: string, options: {
   codexConfig?: Record<string, unknown>;
   providerResolver?: SessionProviderResolver;
   piClient?: PiAgentRuntimeClient;
+  acpClient?: import("./antigravity-runtime-client.js").AntigravityRuntimeClient & import("./deveco-code-runtime-client.js").DevecoCodeRuntimeClient;
   claudeClient?: ClaudeCodeRuntimeClient;
   allowedPaths?: string;
   deepseekClient?: DeepSeekHarnessRuntimeClient;
@@ -158,7 +159,7 @@ function createAssistantManager(rootPath: string, options: {
     collectNewImages: () => [],
   };
   const manager = new CodexSessionManager(
-    loadGatewayConfig({ GATEWAY_ASSISTANT_DATA_DIR: rootPath, GATEWAY_ALLOWED_PATHS: options.allowedPaths }),
+    loadGatewayConfig({ GATEWAY_DATA_DIR: rootPath, GATEWAY_ASSISTANT_DATA_DIR: rootPath, GATEWAY_ALLOWED_PATHS: options.allowedPaths }),
     sessionStore,
     approvalStore,
     new InputRequestStore(),
@@ -181,6 +182,7 @@ function createAssistantManager(rootPath: string, options: {
     undefined,
     options.runtimeModelCapabilities ?? { supportsServiceTier: async () => true },
     {
+      antigravityClient: options.acpClient, devecoCodeClient: options.acpClient,
       capability: options.assistantCapability ?? {
         supported: true,
         reason: null,
@@ -196,6 +198,7 @@ function createAssistantManager(rootPath: string, options: {
   );
   return {
     manager,
+    appServerClient,
     sessionStore,
     approvalStore,
     threadCalls,
@@ -1909,7 +1912,9 @@ test("助手最终消息会自动追加本轮生成图片 Markdown", async () =>
   assert.equal(item?.text, `图片已经生成。\n\n![生成图片 1](.rcodex/generated-images/${session.id}/generated.png)`);
 });
 
-test("助手长回复会完整写入实时事件和历史且命令输出仍保持有界", async () => {
+test("助手长回复会完整写入实时事件和历史且命令输出仍保持有界", async t => {
+  const workspacePath = await fs.mkdtemp(path.join(os.tmpdir(), "long-reply-"));
+  t.after(() => fs.rm(workspacePath, { recursive: true, force: true }));
   let notificationListener: (message: {
     method: string;
     params?: Record<string, unknown>;
@@ -1925,7 +1930,7 @@ test("助手长回复会完整写入实时事件和历史且命令输出仍保�
     startTurn: async () => "turn-long-message",
   } as const;
   const manager = new CodexSessionManager(
-    loadGatewayConfig({}),
+    loadGatewayConfig({ GATEWAY_ALLOWED_PATHS: workspacePath }),
     new SessionStore([]),
     new ApprovalStore(),
     new InputRequestStore(),
@@ -1935,7 +1940,7 @@ test("助手长回复会完整写入实时事件和历史且命令输出仍保�
   manager.onSessionEvent((event) => emittedEvents.push(event));
 
   const session = await manager.startSession({
-    workspacePath: "/data/project",
+    workspacePath,
     prompt: "生成一份长报告",
   });
   const longText = `报告开始\n${"正文内容🙂".repeat(2500)}\n真实结尾`;
@@ -5256,6 +5261,8 @@ test("可导入 Codex 会话包含本地 jsonl 归档", async () => {
     undefined,
     importService as never,
     claudeImportService as never,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { antigravityImportService: { listImportableThreads: async () => [] } as never },
   );
 
   const threads = await manager.listImportableThreads();
@@ -5313,6 +5320,8 @@ test("app-server thread 与本地归档同 id 时合并为一条", async () => {
     undefined,
     importService as never,
     claudeImportService as never,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { antigravityImportService: { listImportableThreads: async () => [] } as never },
   );
 
   const threads = await manager.listImportableThreads();
@@ -5369,6 +5378,8 @@ test("app-server 低质量摘要不覆盖本地有效标题和预览", async () 
     undefined,
     importService as never,
     claudeImportService as never,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { antigravityImportService: { listImportableThreads: async () => [] } as never },
   );
 
   const threads = await manager.listImportableThreads();
@@ -5959,6 +5970,8 @@ test("Codex app-server 不可用时导入列表仍返回 Claude 历史", async (
     undefined,
     importService as never,
     claudeImportService as never,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { antigravityImportService: { listImportableThreads: async () => [] } as never },
   );
 
   const threads = await manager.listImportableThreads();
@@ -5966,6 +5979,7 @@ test("Codex app-server 不可用时导入列表仍返回 Claude 历史", async (
   assert.deepEqual(threads, [
     {
       id: "claude-session-1",
+      threadId: "claude-session-1",
       title: "Claude 历史",
       preview: "历史内容",
       cwd: "/data/remote_vibecoding_app",
@@ -6881,6 +6895,128 @@ test("列出授权时会清理终态会话里的过期待处理项", () => {
 
   assert.equal(approvals[0]?.status, "rejected");
   assert.equal(approvals[0]?.decisionNote, "stale-session-not-waiting");
+});
+
+test("浏览器人工接管审批仅在活跃 waiting_user 时豁免，僵尸与重启残留自动结算清理", async () => {
+  const sessionStore = new SessionStore([
+    createCompletedCodexSession({
+      id: "gateway-session-1",
+      status: "completed",
+      computerUseSessionId: "cu-session-1",
+      computerUse: {
+        sessionId: "cu-session-1",
+        status: "waiting_user",
+        control: "none",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        sensitiveInput: false,
+      },
+    }),
+  ]);
+  const approvalStore = new ApprovalStore([
+    {
+      id: "approval-cu-1",
+      sessionId: "gateway-session-1",
+      itemId: "cu-session-1",
+      requestMethod: "computer-use-human-input",
+      sourceEventType: "computer-use-human-input",
+      status: "pending",
+      summary: "浏览器任务需要人工接管",
+      reason: "需要登录",
+      source: "event",
+      createdAt: "2026-05-25T00:00:00.000Z",
+    },
+    {
+      id: "approval-cu-zombie",
+      sessionId: "gateway-session-1",
+      itemId: "cu-session-dead",
+      requestMethod: "computer-use-human-input",
+      sourceEventType: "computer-use-human-input",
+      status: "pending",
+      summary: "浏览器任务需要人工接管",
+      reason: "需要登录",
+      source: "event",
+      createdAt: "2026-05-25T00:00:00.000Z",
+    },
+    {
+      id: "approval-stale-1",
+      sessionId: "gateway-session-1",
+      backendRequestId: 0,
+      status: "pending",
+      summary: "旧工具授权",
+      reason: "测试",
+      source: "event",
+      createdAt: "2026-05-25T00:00:00.000Z",
+    },
+  ]);
+  let waitingAlive = true;
+  const manager = new CodexSessionManager(
+    loadGatewayConfig({}),
+    sessionStore,
+    approvalStore,
+    new InputRequestStore(),
+    new SessionHistoryStore(),
+    {
+      onNotification: (_listener: (message: ServerMessage) => void) => {},
+      onServerRequest: (_listener: (message: unknown) => void) => {},
+      respond: async () => {},
+    } as never,
+  );
+  manager.setComputerUseApprovalWaitingCheck(
+    (gatewaySessionId, computerSessionId) =>
+      waitingAlive && gatewaySessionId === "gateway-session-1" && computerSessionId === "cu-session-1",
+  );
+
+  // 1) 活跃且处于 waiting_user 的审批保留 pending；对应任务已不存在的僵尸审批立即清理
+  const firstRead = manager.listApprovals("gateway-session-1");
+  assert.equal(firstRead.find((item) => item.id === "approval-cu-1")?.status, "pending");
+  assert.equal(firstRead.find((item) => item.id === "approval-cu-zombie")?.status, "rejected");
+  assert.equal(firstRead.find((item) => item.id === "approval-cu-zombie")?.decisionNote, "stale-session-not-waiting");
+  assert.equal(firstRead.find((item) => item.id === "approval-stale-1")?.status, "rejected");
+
+  // 2) 当浏览器任务销毁/离开 waiting_user，或宿主会话恢复为活跃态时，再次 listApprovals 也必须清扫僵尸审批
+  waitingAlive = false;
+  sessionStore.updateSession("gateway-session-1", (current) => ({ ...current, status: "running" }));
+  const secondRead = manager.listApprovals("gateway-session-1");
+  assert.equal(secondRead.find((item) => item.id === "approval-cu-1")?.status, "rejected");
+  assert.equal(secondRead.find((item) => item.id === "approval-cu-1")?.decisionNote, "stale-session-not-waiting");
+
+  // 3) Gateway 重启 restorePersistedSessions() 立即清理磁盘残留的待接管审批
+  const restartSessionStore = new SessionStore([
+    createCompletedCodexSession({
+      id: "gateway-restart-1",
+      status: "completed",
+      provider: "claude-code",
+    }),
+  ]);
+  const restartApprovalStore = new ApprovalStore([
+    {
+      id: "approval-restart-cu",
+      sessionId: "gateway-restart-1",
+      itemId: "cu-session-lost",
+      requestMethod: "computer-use-human-input",
+      sourceEventType: "computer-use-human-input",
+      status: "pending",
+      summary: "浏览器任务需要人工接管",
+      reason: "需要登录",
+      source: "event",
+      createdAt: "2026-05-25T00:00:00.000Z",
+    },
+  ]);
+  const restartManager = new CodexSessionManager(
+    loadGatewayConfig({}),
+    restartSessionStore,
+    restartApprovalStore,
+    new InputRequestStore(),
+    new SessionHistoryStore(),
+    {
+      onNotification: (_listener: (message: ServerMessage) => void) => {},
+      onServerRequest: (_listener: (message: unknown) => void) => {},
+      respond: async () => {},
+    } as never,
+  );
+  await restartManager.restorePersistedSessions();
+  assert.equal(restartApprovalStore.getApprovalById("approval-restart-cu")?.status, "rejected");
+  assert.equal(restartApprovalStore.getApprovalById("approval-restart-cu")?.decisionNote, "stale-session-not-waiting");
 });
 
 test("会话不在等待输入状态时拒绝提交输入回答", async () => {
@@ -8515,3 +8651,475 @@ for (const runtime of ["claude-code", "pi-agent", "deepseek-harness"] as const) 
     assert.equal(observed.length, 2);
   });
 }
+
+test("兼容 Provider 原生搜索被拒后同线程续聊自动换用免费工具", async t => {
+  const root = await fs.mkdtemp(path.join(process.cwd(), ".web-session-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const config = {
+    id: "web-provider", enabled: true, type: "openai-compatible", providerName: "web_provider",
+    displayName: "Web", baseUrl: "https://example.invalid/v1", apiKey: "dummy",
+    models: ["model"], defaultModel: "model", modelsSource: "manual", updatedAt: "", order: 0,
+  };
+  const { createHash } = await import("node:crypto");
+  const key = config.id + ":" + createHash("sha256").update(config.baseUrl + config.defaultModel).digest("hex");
+  await fs.writeFile(path.join(root, "provider-capability-cache.json"),
+    JSON.stringify({ [key]: { state: "supported", expires: Date.now() + 60000 } }));
+  const resolve = () => ({ sessionProvider: "codex", displayName: "Web", config });
+  const providerResolver = { resolveForStart: resolve, resolveBound: resolve,
+    resolveForExistingSession: resolve } as unknown as SessionProviderResolver;
+  const f = createAssistantManager(root, { providerResolver });
+  const session = await f.manager.startSession({ workspacePath: root, prompt: "检索",
+    provider: "codex", providerConfigId: config.id });
+  const initial = f.threadCalls[0].config as any;
+  assert.equal(initial.web_search, "live");
+  assert.deepEqual(initial.mcp_servers.rcodex_web.enabled_tools, ["web_fetch"]);
+  f.emitNotification({ method: "turn/completed", params: { threadId: session.providerSessionId,
+    turn: { id: session.activeTurnId, status: "failed", error: { message: "400 unsupported tool: web_search" } } } });
+  await f.manager.continueSession({ sessionId: session.id, prompt: "再查" });
+  const resumed = f.threadCalls[1].config as any;
+  assert.equal(resumed.web_search, "disabled");
+  assert.deepEqual(resumed.mcp_servers.rcodex_web.enabled_tools, ["web_search", "web_fetch"]);
+});
+
+test("MCP 工具请求逐次进入审批列表，原生撤回和拒绝不结束整轮", async t => {
+  const root = await fs.mkdtemp(path.join(process.cwd(), ".mcp-approval-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const f = createAssistantManager(root);
+  const s = await f.manager.startSession({ workspacePath: root, prompt: "测试工具审批" });
+  const events: string[] = [];
+  f.manager.onSessionEvent(event => events.push(event.type));
+  const request = (id: number, patch = {}) => f.emitServerRequest({
+    id, method: "mcpServer/elicitation/request",
+    params: {
+      threadId: s.providerSessionId, turnId: s.activeTurnId, mode: "form", serverName: "rcodex_botgroup",
+      _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "botgroup_delegate", tool_params: { key: "private-marker" } },
+      requestedSchema: { type: "object", properties: {} }, ...patch,
+    },
+  });
+  const pending = () => f.manager.listApprovals(s.id).filter(a => a.status === "pending");
+  request(0);
+  request(0);
+  assert.equal(pending().length, 1);
+  const a = pending()[0];
+  assert.match(a.summary, /rcodex_botgroup.*botgroup_delegate/);
+  assert.ok(!JSON.stringify(a).includes("private-marker"));
+  assert.ok(events.includes("approval-requested"));
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "waiting-approval");
+  const { Readable } = await import("node:stream");
+  const { handleSessionControlRoutes } = await import("./routes/session-control-routes.js");
+  let status = 0;
+  let code = "";
+  await handleSessionControlRoutes({
+    method: "POST", url: `/sessions/${s.id}/approvals/${a.id}/resolve`,
+    req: Readable.from(['{"decision":"always"}']),
+    res: {
+      writeHead(value: number) { status = value; },
+      end(body: Buffer) { code = JSON.parse(body.toString()).error; },
+    },
+  } as never, { sessionManager: f.manager } as never);
+  assert.equal(status, 409);
+  assert.equal(code, "approval_decision_not_supported");
+  assert.equal(pending().length, 1);
+  assert.equal(f.responses.length, 0);
+  await Promise.all([f.manager.resolveApproval(s.id, a.id, "approved"), f.manager.resolveApproval(s.id, a.id, "approved")]);
+  assert.deepEqual(f.responses, [{ id: 0, result: { action: "accept", content: {}, _meta: null } }]);
+  request(1);
+  assert.equal(pending().length, 1);
+  await f.manager.resolveApproval(s.id, pending()[0].id, "rejected");
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "running");
+  assert.deepEqual(f.responses[1], { id: 1, result: { action: "decline", content: null, _meta: null } });
+  request(2);
+  request(6);
+  f.emitNotification({ method: "serverRequest/resolved", params: { threadId: s.providerSessionId, requestId: 2 } });
+  assert.equal(pending().length, 1);
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "waiting-approval");
+  f.emitNotification({ method: "serverRequest/resolved", params: { threadId: s.providerSessionId, requestId: 6 } });
+  assert.equal(pending().length, 0);
+  request(3, { mode: "url" });
+  request(4, { threadId: "unknown" });
+  request(7, { threadId: undefined });
+  request(5, { requestedSchema: { type: "object", properties: { name: { type: "string" } } } });
+  assert.deepEqual(f.responses.slice(2).map(r => r.result.action), ["decline", "decline", "decline", "decline"]);
+  assert.equal(pending().length, 0);
+});
+
+test("MCP 工具请求在途撤回后回包失败也要清卡，未撤回的失败可重试", async t => {
+  const root = await fs.mkdtemp(path.join(process.cwd(), ".mcp-approval-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const f = createAssistantManager(root);
+  const s = await f.manager.startSession({ workspacePath: root, prompt: "测试撤回" });
+  const resolved: string[] = [];
+  f.manager.onSessionEvent(event => {
+    if (event.type === "approval-resolved") resolved.push(event.payload.approval.id);
+  });
+  const request = (id: number) => {
+    f.emitServerRequest({ id, method: "mcpServer/elicitation/request", params: {
+      threadId: s.providerSessionId, turnId: s.activeTurnId, mode: "form", serverName: "fixture",
+      _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "hello" },
+      requestedSchema: { type: "object", properties: {} },
+    } });
+  };
+  request(1);
+  request(2);
+  const [first, second] = f.manager.listApprovals(s.id);
+  f.appServerClient.respond = async () => { throw new Error("disconnected"); };
+  await assert.rejects(f.manager.resolveApproval(s.id, first.id, "approved"), /disconnected/);
+  assert.equal(f.approvalStore.getApprovalById(first.id)?.status, "pending");
+  f.appServerClient.respond = async requestId => {
+    f.emitNotification({ method: "serverRequest/resolved", params: { threadId: s.providerSessionId, requestId } });
+    if (requestId !== second.backendRequestId) throw new Error("disconnected");
+  };
+  await assert.rejects(f.manager.resolveApproval(s.id, first.id, "approved"), /disconnected/);
+  assert.equal(f.approvalStore.getApprovalById(first.id)?.status, "rejected");
+  assert.equal(f.approvalStore.getApprovalById(first.id)?.decisionNote, "native-request-closed");
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "waiting-approval");
+  await f.manager.resolveApproval(s.id, second.id, "approved");
+  assert.equal(f.approvalStore.getApprovalById(second.id)?.status, "approved");
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "running");
+  request(3);
+  const last = f.manager.listApprovals(s.id).find(a => a.status === "pending")!;
+  await assert.rejects(f.manager.resolveApproval(s.id, last.id, "approved"), /disconnected/);
+  assert.equal(f.approvalStore.getApprovalById(last.id)?.status, "rejected");
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "running");
+  assert.deepEqual(resolved, [first.id, second.id, last.id]);
+});
+
+import { isVisibleUserSession, isUserArchivedSession } from "./session.js";
+import { parseStartSessionBody } from "./session-create-request.js";
+import { validateAttachmentsForSession } from "./routes/session-attachment-helpers.js";
+import { holdAttachmentUpload } from "./attachment-chunked-upload.js";
+import { createSessionTitle } from "./session/session-runtime-config.js";
+
+async function draftImage(session: RemoteSession) {
+  const relativePath = ".rcodex/attachments/" + session.id + "/a.png";
+  const absolutePath = path.join(session.assistantWorkspacePath || session.workspacePath, relativePath);
+  await fs.mkdir(path.dirname(absolutePath), {recursive:true});
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+  await fs.writeFile(absolutePath, bytes);
+  return {id:"a",kind:"image" as const,originalName:"报价.png",absolutePath,relativePath,size:bytes.length,mimeType:"image/png"};
+}
+
+test("暂存首轮：同键复用、隐身、并发互斥、失败保图、跨会话拒绝和重试", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),"draft-"));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const options = {allowedPaths:root,startTurnError:new Error("startup-error") as Error|undefined};
+  const {manager,threadCalls,turnCalls} = createAssistantManager(root,options);
+  const events: ServerMessage[] = [];
+  manager.onSessionEvent(e=>events.push(e));
+  assert.throws(()=>parseStartSessionBody({workspacePath:root,prompt:""}),/prompt_required/);
+  const request = parseStartSessionBody({workspacePath:root,clientRequestId:"one",deferFirstTurn:true,hasAttachments:true});
+  const [draft, same] = await Promise.all([manager.startSession(request), manager.startSession(request)]);
+  assert.equal(same.id,draft.id);
+  assert.equal(threadCalls.length,0);
+  assert.ok(!isVisibleUserSession(draft) && !isUserArchivedSession(draft));
+  const image = await draftImage(draft);
+  assert.throws(()=>validateAttachmentsForSession({...draft,id:"other"},[image],null as never),/attachment/);
+  const input = {sessionId:draft.id,prompt:"",attachments:[image]};
+  await assert.rejects(manager.continueSession(input),/startup-error/);
+  assert.equal(manager.getSessionById(draft.id)?.status,"idle");
+  assert.equal(events.length,0);
+  await fs.access(image.absolutePath);
+  options.startTurnError = undefined;
+  const started = manager.continueSession(input);
+  await assert.rejects(manager.continueSession(input),SessionBusyError);
+  const live = await started;
+  assert.equal(live?.id,draft.id);
+  assert.equal(live?.title,"图片 · 报价");
+  assert.equal(live?.pendingFirstTurn,undefined);
+  assert.deepEqual(turnCalls.at(-1)?.attachments,[image]);
+  assert.equal(events.filter(e=>e.type==="session-started").length,1);
+  assert.deepEqual(events.filter(e=>e.type==="session-user-input").map(e=>e.payload),[input]);
+  assert.equal(createSessionTitle({...input,attachments:[image,image]}),"图片对话（2 张）");
+  assert.equal(createSessionTitle({...input,attachments:[{...image,originalName:"IMG_123.png"}]}),"图片对话");
+  assert.equal(createSessionTitle({...input,prompt:"分析"}),"分析");
+});
+
+test("暂存首轮：容量淘汰、切换工作区、恢复过期清理保护上传",async t=>{
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),"draft-"));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const {manager,sessionStore}=createAssistantManager(root,{allowedPaths:root});
+  const req={workspacePath:root,prompt:"",deferFirstTurn:true,clientRequestId:"same"};
+  await assert.rejects(manager.startSession({...req,workspacePath:path.dirname(root)}),/workspace_not_allowed/);
+  const first=await manager.startSession(req);
+  const second=await manager.startSession({...req,workspacePath:path.join(root,"b")});
+  assert.notEqual(first.id,second.id);
+  assert.equal(manager.getSessionById(first.id),undefined);
+  const release=holdAttachmentUpload(second.id);
+  t.after(release);
+  sessionStore.updateSession(second.id,s=>({...s,draftExpiresAt:new Date(0).toISOString()}));
+  for(let i=0;i<21;i++) await manager.startSession({...req,clientRequestId:String(i)});
+  assert.equal(sessionStore.listSessions().length,20);
+  assert.equal(manager.listSessions().length,0);
+  assert.ok(manager.getSessionById(second.id));
+  release();
+  await manager.restorePersistedSessions();
+  assert.equal(manager.getSessionById(second.id),undefined);
+  assert.equal(sessionStore.listSessions().length,19);
+});
+
+for (const provider of ["claude-code","pi-agent","deepseek-harness","antigravity","deveco-code","openai-compatible"] as const) {
+  test("暂存首轮：固定 ID 与真实图片 "+provider,async t=>{
+    const root = await fs.mkdtemp(path.join(os.tmpdir(),"draft-"));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const api = provider === "openai-compatible";
+    const config = {id:"test-provider",type:provider,enabled:true,displayName:provider,models:["test"],defaultModel:"test",
+      baseUrl:"https://provider.invalid/v1", apiKey:"test"};
+    const resolved = {config,displayName:provider,sessionProvider:api?"codex":provider};
+    const calls: any[] = [];
+    const client = {onEvent:()=>()=>{},labelForModel:()=>undefined,deleteSession:()=>{},
+      startTurn:async (input:any)=>{
+        calls.push(input);
+        const turn={activeTurnId:"one",turnId:"one",providerSessionId:"native"};
+        await input.onBind?.(turn);
+        input.onReady?.(turn);
+        return turn;
+      }};
+    const {manager}=createAssistantManager(root,{
+      allowedPaths:root,piClient:client as never,claudeClient:client as never,deepseekClient:client as never,
+      acpClient:client as never,
+      providerResolver:{resolveForStart:()=>resolved,resolveBound:()=>resolved,resolveForExistingSession:()=>resolved} as never,
+      assistantApiFetch:async(_url,init)=>{
+        calls.push(init?.body);
+        return new Response('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n');
+      },
+    });
+    const events:ServerMessage[]=[];
+    manager.onSessionEvent(e=>events.push(e));
+    const draft=await manager.startSession({prompt:"",deferFirstTurn:true,workspacePath:root,
+      sessionType:api?"assistant":"development",providerConfigId:config.id});
+    assert.equal(calls.length,0);
+    const image=await draftImage(draft);
+    const input={sessionId:draft.id,prompt:"",attachments:[image]};
+    const live=await manager.continueSession(input);
+    assert.equal(live?.id,draft.id);
+    assert.equal(live?.title,"图片 · 报价");
+    if(api) await manager.waitForSessionTerminal(draft.id,2000);
+    assert.equal(calls.length,1);
+    if(api) assert.match(calls[0],/input_image/);
+    else if(provider==="claude-code") assert.match(calls[0].prompt,/a\.png/);
+    else if(provider==="deepseek-harness") assert.equal(calls[0].content[1].type,"image");
+    else assert.deepEqual(calls[0].attachments,[image]);
+    assert.deepEqual(events.filter(e=>e.type==="session-user-input").map(e=>e.payload),[input]);
+    assert.equal(events.filter(e=>e.type==="session-started").length,1);
+  });
+}
+
+test("暂存首轮：路由拦截空输入和非法操作，分片落盘图片可直接激活",async t=>{
+  const {Readable}=await import("node:stream");
+  const {handleSessionActionRoutes}=await import("./routes/session-action-routes.js");
+  const {ChunkedAttachmentUploadStore,hasAttachmentUpload}=await import("./attachment-chunked-upload.js");
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),"draft-http-"));
+  const store=new ChunkedAttachmentUploadStore();
+  t.after(async()=>{await store.dispose();await fs.rm(root,{recursive:true,force:true});});
+  const {manager,turnCalls}=createAssistantManager(root,{allowedPaths:root});
+  const post=async(url:string,body:unknown)=>{
+    let status=0;
+    let data:any;
+    const res={writeHead(code:number){status=code;},end(buf:Buffer){data=JSON.parse(buf.toString());}};
+    await handleSessionActionRoutes({req:Readable.from([JSON.stringify(body)]),res,url,method:"POST"} as never,
+      {sessionManager:manager,allowedFilesystemRoots:[root]} as never);
+    return {status,...data};
+  };
+  const args={deferFirstTurn:true,workspacePath:root,clientRequestId:"repeat"};
+  assert.equal((await post("/sessions",{...args,clientRequestId:"a".repeat(129)})).status,400);
+  const {session}=await post("/sessions",args);
+  const prefix="/sessions/"+session.id+"/";
+  for(const action of ["interrupt","steer","branch","fork"]) {
+    assert.equal((await post(prefix+action,{})).error,"session_pending_first_turn");
+  }
+  assert.equal((await post(prefix+"turns",{prompt:""})).error,"prompt_required");
+  const chunk=Buffer.from("89504e470d0a1a0a","hex");
+  const {uploadId}=await store.initUpload({session,fileName:"clipboard.png",size:chunk.length,mimeType:"image/png",
+    directory:path.join(root,".rcodex","attachments",session.id)});
+  assert.ok(hasAttachmentUpload(session.id));
+  await store.writeChunk({sessionId:session.id,uploadId,index:0,chunk});
+  const file=await store.completeUpload({sessionId:session.id,uploadId});
+  assert.equal(hasAttachmentUpload(session.id),false);
+  const updated=await post("/sessions",{...args,title:"指定标题"});
+  assert.equal(updated.session.id,session.id);
+  const response=await post(prefix+"turns",{prompt:"",attachments:[file]});
+  assert.equal(response.status,200,JSON.stringify(response));
+  assert.equal(response.session.title,"指定标题");
+  assert.equal(turnCalls.length,1);
+});
+
+test("助手通用文件：首轮、插话、续聊传递附件路径，仍拒绝跨会话和工作区引用", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "assistant-doc-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const {manager, sessionStore, turnCalls, steerCalls} = createAssistantManager(root);
+  const draft = await manager.startSession({sessionType:"assistant", deferFirstTurn:true, prompt:""});
+  const runtime = new AssistantSessionRuntime(root);
+  const relativePath = ".rcodex/attachments/" + draft.id + "/notes.txt";
+  const absolutePath = path.join(await runtime.ensureAttachmentDirectory(draft.id), "notes.txt");
+  await fs.writeFile(absolutePath, "abc");
+  const file = {kind:"file" as const, id:"doc", originalName:"notes.txt", size:3, mimeType:"text/plain", absolutePath, relativePath};
+  const input = {sessionId:draft.id, prompt:"", attachments:[file]};
+  assert.throws(() => validateAttachmentsForSession({...draft,id:"other"}, [file], runtime), /attachment/);
+  assert.throws(() => validateAttachmentsForSession(draft, [{...file, extractedTextAbsolutePath:path.join(root,"bad"),
+    extractedTextRelativePath:"../bad"}], runtime), /attachment|path/);
+  const refs = [{name:"a",path:"a",size:1,modifiedAt:new Date().toISOString()}];
+  await assert.rejects(manager.continueSession({...input,workspaceFileRefs:refs}), /assistant_workspace_reference_unsupported/);
+  await manager.continueSession(input);
+  assert.ok(String(turnCalls[0]?.prompt).includes(relativePath));
+  await assert.rejects(manager.steerSession({...input,prompt:"检查",workspaceFileRefs:refs}), /assistant_workspace_reference_unsupported/);
+  await manager.steerSession({...input,prompt:"检查"});
+  assert.ok(String(steerCalls[0]?.[2]).includes(relativePath));
+  sessionStore.updateSession(draft.id, s => ({...s,status:"completed",activeTurnId:undefined}));
+  await manager.continueSession({...input,prompt:"继续"});
+  assert.ok(String(turnCalls[1]?.prompt).includes(relativePath));
+});
+
+test("PATROL-40：非 mcp_tool_call 的 elicitation 表单/URL 映射为 input-request 并可提交；未知 serverRequest 显式拒绝", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "patrol40-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const f = createAssistantManager(root);
+  const s = await f.manager.startSession({ workspacePath: root, prompt: "测试提问映射" });
+  const events: string[] = [];
+  f.manager.onSessionEvent((e) => events.push(e.type));
+
+  // 1. 普通非空表单 elicitation/request -> input-requested
+  f.emitServerRequest({
+    id: 101,
+    method: "mcpServer/elicitation/request",
+    params: {
+      threadId: s.providerSessionId,
+      turnId: s.activeTurnId,
+      mode: "form",
+      message: "请选择目标环境",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          env: { type: "string", title: "环境", oneOf: [{ const: "prod", title: "生产" }, { const: "staging", title: "预发" }] },
+        },
+        required: ["env"],
+      },
+    },
+  });
+  const formReq = f.manager.listInputRequests(s.id).find((r) => r.backendRequestId === 101);
+  assert.ok(formReq, "非空表单 elicitation 必须生成 input-request");
+  assert.equal(formReq.transport, "codex-elicitation");
+  assert.ok(events.includes("input-requested"));
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "waiting-approval");
+
+  await f.manager.resolveInputRequest(s.id, formReq.id, { [formReq.questions[0]!.id]: ["生产"] });
+  assert.deepEqual(f.responses.at(-1), { id: 101, result: { action: "accept", content: { env: "prod" }, _meta: null } });
+  assert.equal(f.sessionStore.getSessionById(s.id)?.status, "running");
+
+  // 2. 普通 URL elicitation/request -> input-requested，取消回 decline
+  f.emitServerRequest({
+    id: 102,
+    method: "mcpServer/elicitation/request",
+    params: {
+      threadId: s.providerSessionId,
+      turnId: s.activeTurnId,
+      mode: "url",
+      url: "https://example.com/auth",
+      message: "请完成授权",
+    },
+  });
+  const urlReq = f.manager.listInputRequests(s.id).find((r) => r.backendRequestId === 102);
+  assert.ok(urlReq, "URL elicitation 必须生成 input-request");
+  await f.manager.resolveInputRequest(s.id, urlReq.id, {}, { cancel: true });
+  assert.deepEqual(f.responses.at(-1), { id: 102, result: { action: "decline", content: null, _meta: null } });
+
+  // 3. 未知 serverRequest（已知会话 & 未知会话）必须显式回包拒绝，严禁静默挂死
+  f.emitServerRequest({ id: 103, method: "item/futureUnknown/ask", params: { threadId: s.providerSessionId } });
+  f.emitServerRequest({ id: 104, method: "item/futureUnknown/ask", params: { threadId: "unknown-thread" } });
+  assert.deepEqual(f.responses.slice(-2), [
+    { id: 103, result: { decision: "decline" } },
+    { id: 104, result: { decision: "decline" } },
+  ]);
+});
+
+test("PATROL-51：listImportableThreads 兼容返回 threadId；/sessions/import 兼容 id/threadId trim 与 async", async () => {
+  const manager = new CodexSessionManager(
+    loadGatewayConfig({}),
+    new SessionStore([]),
+    new ApprovalStore(),
+    new InputRequestStore(),
+    new SessionHistoryStore(),
+    {
+      listThreads: async () => [],
+      onNotification: () => () => {},
+      onServerRequest: () => () => {},
+      onReset: () => () => {},
+      onStatus: () => () => {},
+      onDisconnected: () => () => {},
+      onServerExit: () => () => {},
+    } as never,
+    undefined,
+    undefined,
+    undefined,
+    {
+      listLocalArchiveThreads: async () => [
+        {
+          id: "thread-codex-1",
+          provider: "codex",
+          title: "历史会话",
+          preview: "内容",
+          workspacePath: "/work/demo",
+          createdAt: "2026-12-23T00:00:00.000Z",
+          updatedAt: "2026-12-23T01:00:00.000Z",
+          hasReplayableHistory: true,
+        },
+      ],
+      listImportableThreads: async () => [],
+    } as never,
+    { listImportableThreads: async () => [] } as never,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { antigravityImportService: { listImportableThreads: async () => [] } as never },
+  );
+  const listed = await manager.listImportableThreads();
+  assert.equal(listed[0]?.id, "thread-codex-1");
+  assert.equal(listed[0]?.threadId, "thread-codex-1");
+
+  const { Readable } = await import("node:stream");
+  const { handleSessionActionRoutes } = await import("./routes/session-action-routes.js");
+  const importedCalls: Array<{ threadId: string; provider: string }> = [];
+  const asyncCalls: Array<{ threadId: string; provider: string }> = [];
+  const callRoute = async (body: unknown) => {
+    let statusCode = 0;
+    let payload: Record<string, unknown> = {};
+    const res = {
+      setHeader() {},
+      writeHead(code: number) { statusCode = code; },
+      end(chunk: Buffer) { payload = JSON.parse(chunk.toString("utf8")); },
+    };
+    await handleSessionActionRoutes(
+      {
+        req: Readable.from([JSON.stringify(body)]),
+        res,
+        method: "POST",
+        url: "/sessions/import",
+      } as never,
+      {
+        sessionManager: {
+          importSession: async (input: { threadId: string; provider: string }) => {
+            importedCalls.push(input);
+            return { id: input.threadId };
+          },
+        },
+        sessionImportJobService: {
+          create: (input: { threadId: string; provider: string }) => {
+            asyncCalls.push(input);
+            return { id: "job-1", threadId: input.threadId };
+          },
+        },
+        allowedFilesystemRoots: ["/work"],
+      } as never,
+    );
+    return { statusCode, payload };
+  };
+
+  const badBlank = await callRoute({ threadId: "   ", provider: "codex" });
+  assert.equal(badBlank.statusCode, 400);
+  assert.equal(badBlank.payload.message, "需要提供 threadId");
+
+  const byId = await callRoute({ id: "  thread-from-id  ", provider: "codex" });
+  assert.equal(byId.statusCode, 200);
+  assert.deepEqual(importedCalls.at(-1)?.threadId, "thread-from-id");
+
+  const byAsync = await callRoute({ id: "thread-async-1", provider: "codex", async: true });
+  assert.equal(byAsync.statusCode, 202);
+  assert.equal(asyncCalls.at(-1)?.threadId, "thread-async-1");
+});

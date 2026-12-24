@@ -158,6 +158,24 @@ test("Console session 只允许当前活动 Gateway 同源剪贴板写入", () =
     handlers.check(null, "clipboard-sanitized-write", "https://relay.rcodex.org"),
     true,
   );
+
+  activeOrigin = "http://127.0.0.1:48787/gw-1234567890abcdef";
+  assert.equal(
+    handlers.check(
+      { getURL: () => "http://127.0.0.1:48787/gw-1234567890abcdef/console" },
+      "clipboard-sanitized-write",
+      "http://127.0.0.1:48787/",
+    ),
+    true,
+  );
+  assert.equal(
+    handlers.check(
+      { getURL: () => "http://127.0.0.1:48787/gw-fedcba0987654321/console" },
+      "clipboard-sanitized-write",
+      "http://127.0.0.1:48787/",
+    ),
+    false,
+  );
 });
 
 test("证书错误始终拒绝", () => {

@@ -11,6 +11,69 @@ import 'package:remote_vibecoding_mobile/services/local_storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('Codex 新增与指定账号操作通过已有请求通道准确传递目标', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Object>[];
+    server.listen((request) async {
+      requests.add([
+        request.method,
+        request.uri.path,
+        jsonDecode(await utf8.decoder.bind(request).join()),
+      ]);
+      await _writeJson(request, HttpStatus.ok, {'ok': true});
+    });
+    final config = AuthConfig(
+      baseUrl: 'http://${server.address.address}:${server.port}',
+      username: 'tester',
+      token: 'token',
+      connectionMode: GatewayConnectionMode.primaryOnly,
+    );
+    final repo = AgentProviderRepository();
+    await repo.codexAccountAction(config, 'p', 'login');
+    for (final action in ['login', 'label', 'logout', 'remove']) {
+      await repo.codexAccountAction(
+        config,
+        'p',
+        action,
+        accountId: 'work',
+        label: '工作',
+      );
+    }
+    await expectLater(
+      repo.codexAccountAction(config, 'p', 'logout', accountId: ''),
+      throwsArgumentError,
+    );
+    const base = '/providers/p/codex-account';
+    expect(requests, [
+      [
+        'POST',
+        '$base/login',
+        {'mode': 'new'},
+      ],
+      [
+        'POST',
+        '$base/login',
+        {'mode': 'active', 'accountId': 'work'},
+      ],
+      [
+        'POST',
+        '$base/label',
+        {'accountId': 'work', 'accountLabel': '工作'},
+      ],
+      [
+        'POST',
+        '$base/logout',
+        {'accountId': 'work'},
+      ],
+      [
+        'POST',
+        '$base/remove',
+        {'accountId': 'work'},
+      ],
+    ]);
+  });
+
   test('Provider 目录含未知类型时报告数据异常而不是配置缺失', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
@@ -317,6 +380,153 @@ void main() {
     final refreshed = await repo2.loadModelCatalog(config, forceRefresh: true);
     expect(fetchCount, 2);
     expect(refreshed.providers.single.models.single.id, 'gpt-5.7-nova');
+  });
+
+  test('loadModelCatalog 支持 30 秒 TTL 过期自动刷新，且 invalidate 与写操作同步清理内存及磁盘缓存', () async {
+    SharedPreferences.setMockInitialValues({});
+    var fetchCount = 0;
+    var putCalls = 0;
+    var postCalls = 0;
+    var deleteCalls = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      if (request.method == 'GET' && request.uri.path == '/models') {
+        fetchCount += 1;
+        await _writeJson(request, HttpStatus.ok, {
+          'providers': [
+            {
+              'id': 'codex-1',
+              'provider': 'codex',
+              'label': 'Codex',
+              'capabilities': {
+                'runtimeConfig': {
+                  'model': true,
+                  'reasoningEffort': true,
+                  'serviceTier': true,
+                  'permissionModes': ['ask'],
+                },
+              },
+              'models': [
+                {
+                  'id': 'model-v$fetchCount',
+                  'label': 'Model v$fetchCount',
+                  'source': 'codex',
+                },
+              ],
+            },
+          ],
+        });
+        return;
+      }
+      if (request.method == 'POST' && request.uri.path == '/providers') {
+        postCalls += 1;
+        await _writeJson(request, HttpStatus.created, {
+          'config': _providerJson(postCalls),
+        });
+        return;
+      }
+      if (request.method == 'PUT' && request.uri.path == '/providers/p1') {
+        putCalls += 1;
+        await _writeJson(request, HttpStatus.ok, {'config': _providerJson(putCalls + 1)});
+        return;
+      }
+      if (request.method == 'POST' &&
+          request.uri.path == '/providers/p1/refresh-models') {
+        await _writeJson(request, HttpStatus.ok, {'config': _providerJson(9)});
+        return;
+      }
+      if (request.method == 'DELETE' && request.uri.path == '/providers/p1') {
+        deleteCalls += 1;
+        await _writeJson(request, HttpStatus.ok, {'ok': true});
+        return;
+      }
+      await _writeJson(request, HttpStatus.notFound, {'error': 'not_found'});
+    });
+    addTearDown(() => server.close(force: true));
+
+    var now = DateTime.utc(2026, 9, 8, 12, 0, 0);
+    final config = AuthConfig(
+      baseUrl: 'http://${server.address.address}:${server.port}',
+      username: 'tester',
+      token: 'token',
+      connectionMode: GatewayConnectionMode.primaryOnly,
+    );
+    final storage = LocalStorageService();
+    final repo = AgentProviderRepository(
+      api: const GatewayApi(requestTimeout: Duration(seconds: 1)),
+      storage: storage,
+      now: () => now,
+    );
+
+    // 首次拉取并记录 loadedAt。
+    final first = await repo.loadModelCatalog(config);
+    expect(fetchCount, 1);
+    expect(first.providers.single.models.single.id, 'model-v1');
+    expect(repo.peekModelCatalog(config, freshOnly: true), isNotNull);
+
+    // 29 秒内命中 30s TTL 内存缓存。
+    now = now.add(const Duration(seconds: 29));
+    final withinTtl = await repo.loadModelCatalog(config);
+    expect(fetchCount, 1);
+    expect(withinTtl.providers.single.models.single.id, 'model-v1');
+
+    // 达到 30 秒后内存与磁盘 TTL 均失效，自动刷新网络。
+    now = now.add(const Duration(seconds: 2));
+    expect(repo.peekModelCatalog(config, freshOnly: true), isNull);
+    final afterTtl = await repo.loadModelCatalog(config);
+    expect(fetchCount, 2);
+    expect(afterTtl.providers.single.models.single.id, 'model-v2');
+
+    // invalidate() 同步清理 _modelCatalogCache 与磁盘缓存，新实例也不命中旧磁盘缓存。
+    repo.invalidate('ns-1', config);
+    expect(repo.peekModelCatalog(config), isNull);
+    final repoAfterInvalidate = AgentProviderRepository(
+      api: const GatewayApi(requestTimeout: Duration(seconds: 1)),
+      storage: storage,
+      now: () => now,
+    );
+    final afterInvalidate = await repoAfterInvalidate.loadModelCatalog(config);
+    expect(fetchCount, 3);
+    expect(afterInvalidate.providers.single.models.single.id, 'model-v3');
+    // 让 repo 也缓存 v3，后续逐项验证增删改/刷新模型都会清掉 modelCatalog 内存与磁盘缓存。
+    final v3InRepo = await repo.loadModelCatalog(config);
+    expect(v3InRepo.providers.single.models.single.id, 'model-v3');
+    expect(fetchCount, 3);
+
+    const draft = AgentProviderConfigDraft(
+      type: AgentProviderType.openAiCompatible,
+      displayName: 'Provider Next',
+      providerName: 'provider_next',
+      baseUrl: 'https://example.com/v1',
+    );
+    await repo.create('ns-1', config, draft);
+    expect(postCalls, 1);
+    expect(repo.peekModelCatalog(config), isNull);
+    expect(await storage.loadCachedRuntimeModelCatalog(config), isNull);
+    final afterCreate = await repo.loadModelCatalog(config);
+    expect(fetchCount, 4);
+    expect(afterCreate.providers.single.models.single.id, 'model-v4');
+
+    await repo.update('ns-1', config, 'p1', draft);
+    expect(putCalls, 1);
+    expect(repo.peekModelCatalog(config), isNull);
+    expect(await storage.loadCachedRuntimeModelCatalog(config), isNull);
+    await repo.loadModelCatalog(config);
+    expect(fetchCount, 5);
+
+    await repo.refreshModels('ns-1', config, 'p1');
+    expect(repo.peekModelCatalog(config), isNull);
+    expect(await storage.loadCachedRuntimeModelCatalog(config), isNull);
+    await repo.loadModelCatalog(config);
+    expect(fetchCount, 6);
+
+    await repo.delete('ns-1', config, 'p1');
+    expect(deleteCalls, 1);
+    expect(repo.peekModelCatalog(config), isNull);
+    expect(await storage.loadCachedRuntimeModelCatalog(config), isNull);
+    final finalCatalog = await repo.loadModelCatalog(config);
+    expect(fetchCount, 7);
+    expect(finalCatalog.providers.single.models.single.id, 'model-v7');
   });
 }
 

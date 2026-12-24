@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <!-- Android 12+ SplashScreen API 安全区居中（288dp 画布中心保留 72dp 品牌网格） -->
+    <group
+        android:translateX="108"
+        android:translateY="108"
+        android:scaleX="1.125"
+        android:scaleY="1.125">
+        <path
+            android:fillColor="#141413"
+            android:pathData="M 15.9 49 V 28 A 16.1 16.1 0 0 1 32 11.9 H 44 A 4.1 4.1 0 0 1 44 20.1 H 32 A 7.9 7.9 0 0 0 24.1 28 V 49 A 4.1 4.1 0 0 1 15.9 49 Z" />
+        <path
+            android:fillColor="#D94E2A"
+            android:pathData="M 47.2 40 A 7.2 7.2 0 1 0 32.8 40 A 7.2 7.2 0 1 0 47.2 40 Z" />
+    </group>
+</vector>

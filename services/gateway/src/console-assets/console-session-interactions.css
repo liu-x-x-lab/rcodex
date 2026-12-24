@@ -22,31 +22,111 @@
   box-shadow: 0 3px 12px rgb(15 23 42 / 9%);
 }
 .session-plan-toggle {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px auto minmax(0, 1fr) auto 16px;
   align-items: center;
   gap: 8px;
   width: 100%;
   min-width: 0;
-  min-height: 38px;
-  padding: 7px 10px;
+  min-height: 40px;
+  padding: 8px 14px;
   border: 0;
-  border-radius: inherit;
+  border-radius: 0;
   background: transparent;
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  transition: background-color 140ms ease;
 }
-.session-plan-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.session-plan-toggle svg { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
-.session-plan-current-marker { flex: 0 0 14px; width: 14px; height: 14px; border: 4px solid var(--blue); border-radius: 50%; }
-.session-plan-active-step { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-content); line-height: var(--line-height-content); }
-.session-plan-toggle strong { flex: 0 0 auto; color: var(--text-muted); font-size: var(--font-size-meta); line-height: var(--line-height-meta); font-weight: 400; font-variant-numeric: tabular-nums; }
-.session-plan-panel .session-plan-progress-track { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-.session-plan-panel .session-plan-steps { min-height: 0; padding: 0 6px 6px; max-height: min(240px, 35vh); }
+.session-plan-toggle:hover,
+.session-plan-toggle:focus-visible {
+  background: var(--surface-subtle);
+}
+.session-plan-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.session-plan-toggle svg {
+  width: 15px;
+  height: 15px;
+  justify-self: end;
+  color: var(--text-muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.session-plan-current-marker {
+  width: 8px;
+  height: 8px;
+  justify-self: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent);
+}
+.session-plan-title {
+  color: var(--text);
+  font-size: var(--font-size-control);
+  font-weight: var(--weight-title);
+  line-height: var(--line-height-control);
+  white-space: nowrap;
+}
+.session-plan-active-step {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  transition: opacity 140ms ease;
+}
+/* 展开列表后头部隐藏重复的当前步骤文本，仅保留清晰标题与右侧计数。 */
+.session-plan-panel.is-expanded .session-plan-active-step {
+  opacity: 0;
+}
+.session-plan-toggle strong {
+  flex: 0 0 auto;
+  margin-left: auto;
+  justify-self: end;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--blue) 10%, var(--surface-subtle));
+  color: var(--blue-text);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  font-weight: var(--weight-title);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.session-plan-panel .session-plan-progress-track {
+  position: static;
+  width: 100%;
+  height: 2px;
+  clip-path: none;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--surface-section);
+}
+.session-plan-panel .session-plan-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 0;
+  background: var(--blue);
+  transition: width 220ms ease;
+}
+.session-plan-panel .session-plan-steps {
+  min-height: 0;
+  padding: 8px 10px 10px;
+  gap: 3px;
+  max-height: min(240px, 34vh);
+}
 .session-plan-steps:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 8px; }
 .session-plan-panel.is-expanded { width: min(440px, calc(100% - 28px)); }
 @media (prefers-reduced-motion: reduce) {
-  .session-plan-toggle svg { transition: none; }
+  .session-plan-toggle svg,
+  .session-plan-panel .session-plan-progress-track > span { transition: none; }
 }
 
 /* 图片绑定流水区域绝对定位，不参与网格尺寸计算，也不为正文添加占位。 */
@@ -87,12 +167,14 @@
   .session-quick-prompts .session-quick-chip { flex: 0 0 auto; }
 }
 
-/* 消息流内的结构化执行计划卡片：已完成轮次与历史会话中也清晰可见。 */
+/* 消息流内的结构化执行计划卡片：已完成轮次与历史会话中也清晰可见，左右与消息流完全对齐。 */
 .session-message.plan {
-  max-width: min(760px, 100%);
+  max-width: 100%;
   width: 100%;
+  justify-items: stretch;
 }
 .session-plan-card {
+  width: 100%;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
@@ -100,7 +182,7 @@
 }
 .session-plan-card-toggle {
   display: grid;
-  grid-template-columns: 16px auto minmax(0, 1fr) auto 14px;
+  grid-template-columns: 16px auto minmax(0, 1fr) auto 16px;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -130,6 +212,7 @@
   color: var(--blue-text);
 }
 .session-plan-card-chevron {
+  justify-self: end;
   color: var(--text-muted);
   transition: transform 160ms ease;
 }
@@ -153,6 +236,8 @@
   line-height: var(--line-height-meta);
 }
 .session-plan-card-count {
+  justify-self: end;
+  text-align: right;
   color: var(--text-muted);
   font-size: var(--font-size-meta);
   font-weight: var(--weight-label);
@@ -194,20 +279,72 @@
 .session-plan-card .session-plan-steps {
   max-height: 280px;
 }
+.session-plan-card .session-plan-step,
+.session-plan-panel .session-plan-step {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.session-plan-card .session-plan-step.in-progress,
+.session-plan-panel .session-plan-step.in-progress {
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+}
+.session-plan-card .session-plan-step-marker,
+.session-plan-panel .session-plan-step-marker {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  margin-top: 0;
+  justify-self: center;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.session-plan-card .session-plan-step.pending .session-plan-step-marker,
+.session-plan-panel .session-plan-step.pending .session-plan-step-marker {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid color-mix(in srgb, var(--text-muted) 48%, transparent);
+  background: transparent;
+}
+.session-plan-card .session-plan-step.in-progress .session-plan-step-marker,
+.session-plan-panel .session-plan-step.in-progress .session-plan-step-marker {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  background: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent);
+}
+.session-plan-card .session-plan-step.completed .session-plan-step-marker,
+.session-plan-panel .session-plan-step.completed .session-plan-step-marker {
+  border: 0;
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+}
+.session-plan-card .session-plan-step.completed .session-plan-step-marker::after,
+.session-plan-panel .session-plan-step.completed .session-plan-step-marker::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 2.5px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--green-text);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+.session-plan-card .session-plan-step-status,
+.session-plan-panel .session-plan-step-status {
+  justify-self: end;
+  text-align: right;
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.session-plan-card .session-plan-step.in-progress .session-plan-step-status,
+.session-plan-panel .session-plan-step.in-progress .session-plan-step-status {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
 
-/* 折叠阶段标题中的过程焦点/思考摘要预览。 */
-.session-stage-toggle.has-preview {
-  grid-template-columns: 18px auto minmax(0, 1fr) auto 16px;
-}
-.session-stage-preview {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-  line-height: var(--line-height-meta);
-}
 @media (prefers-reduced-motion: reduce) {
   .session-plan-card-chevron,
   .session-plan-card-progress-bar {

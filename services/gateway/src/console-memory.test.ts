@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { buildMemoryConfigInput, buildMemoryEntryInput, buildMemoryQuery, createConsoleMemoryController, memoryJobErrorLabel, memoryTokenLabel } from "./console-assets/console-memory.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 const settings = { revision: 3, mode: "manual", providerId: "api-1", model: "model-1", maxContextTokens: 1200, maxSessionTokens: 4000, monthlyTokenBudget: 300000, maxInputTokens: 6000, maxOutputTokens: 1200 };
 const options = { providers: [{ id: "api-1", displayName: "Organizer", models: ["model-1"], defaultModel: "model-1" }], recallProviders: [{ id: "codex-1", displayName: "Codex" }], projects: [{ id: "p-1", name: "Project", workspacePaths: [] }] };
 const entry = { id: "entry-1", version: 2, subject: "<img src=x onerror=alert(1)>", text: "记忆正文\n第二行", kind: "preference", scope: "personal", aliases: [], projectId: null, useCount: 7, source: { role: "manual", excerpt: "原始依据" } };
@@ -96,7 +97,7 @@ test("编辑冲突保留草稿并在提交中携带旧版本", async () => {
   form.dispatchEvent(new Event("submit", { cancelable: true })); await flush(); assert.ok(text.isConnected); assert.equal(text.value, "用户尚未保存的修正"); assert.ok(form.all().some((e) => e.textContent.includes("当前输入已保留"))); assert.equal(JSON.parse(f.calls.find((c) => c.input?.method === "PUT")!.input.body).version, 2);
 });
 test("记忆导航使用惰性加载、生命周期清理和窄屏样式", () => {
-  const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8"); const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8"); const css = readFileSync(new URL("./console-assets/console-memory.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8"); const source = readConsoleCoreJs(); const css = readFileSync(new URL("./console-assets/console-memory.css", import.meta.url), "utf8");
   assert.match(html, /data-view="memory"/); assert.match(html, /id="view-memory"/); assert.match(source, /exportName: "createConsoleMemoryController"/); assert.match(source, /memoryFeatureLoader\.reset\(\)/); assert.match(css, /@media \(max-width: 760px\)/);
 });
 

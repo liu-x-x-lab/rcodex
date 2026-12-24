@@ -43,13 +43,14 @@ List<String> importableThreadFilterProviders(
   final available = {
     for (final source in sources)
       if (source.enabled && source.supported) source.provider,
-    // 旧 Gateway 没有来源状态时，实际历史仍可用；最多展示四种已知来源。
+    // 旧 Gateway 没有来源状态时，实际历史仍可用；按已知导入来源固定顺序展示。
     for (final group in groups)
       for (final thread in group.threads) thread.provider,
   };
   return [
     'codex',
     'claude-code',
+    'antigravity',
     'deepseek-harness',
     'pi-agent',
   ].where(available.contains).toList(growable: false);

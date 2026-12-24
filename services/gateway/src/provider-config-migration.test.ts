@@ -8,7 +8,7 @@ import { migrateToUnifiedProviders } from "./provider-config-migration.js";
 import { UnifiedProviderConfigService } from "./unified-provider-config-service.js";
 import { resolveCodexArchiveProviderId } from "./provider-config.js";
 
-test("旧 Codex 自定义配置迁移为 OpenAI Compatible 并保留密钥", () => {
+test("旧 Codex 自定义配置迁移为 OpenAI Compatible 并保留密钥", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "rcodex-provider-migration-"));
   try {
     const persistence = new GatewayPersistence(directory);
@@ -47,12 +47,13 @@ test("旧 Codex 自定义配置迁移为 OpenAI Compatible 并保留密钥", () 
     assert.equal(first[1]?.apiKey, "claude-secret");
     assert.deepEqual(first.map((provider) => provider.enabled), [true, true]);
     assert.deepEqual(first.map((provider) => provider.order), [0, 1]);
+    await persistence.flushPendingWrites();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("已存在空统一配置文件时仍从有效旧配置自愈", () => {
+test("已存在空统一配置文件时仍从有效旧配置自愈", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "rcodex-provider-existing-"));
   try {
     const persistence = new GatewayPersistence(directory);
@@ -71,6 +72,7 @@ test("已存在空统一配置文件时仍从有效旧配置自愈", () => {
     assert.equal(migrated[0]?.type, "openai-compatible");
     assert.equal(migrated[0]?.providerName, "legacy");
     assert.equal(migrated[0]?.baseUrl, "https://api.example.com/v1");
+    await persistence.flushPendingWrites();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -115,7 +117,7 @@ test("统一配置中的旧 Codex 自定义项原地改型并保留绑定 ID", (
   }
 });
 
-test("已存在可用兼容配置时不重复导入旧配置且重复启动不写入", () => {
+test("已存在可用兼容配置时不重复导入旧配置且重复启动不写入", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "rcodex-provider-idempotent-"));
   try {
     const persistence = new GatewayPersistence(directory);
@@ -156,6 +158,7 @@ test("已存在可用兼容配置时不重复导入旧配置且重复启动不�
     assert.deepEqual(first, stored);
     assert.deepEqual(second, stored);
     assert.equal(writes, 0);
+    await persistence.flushPendingWrites();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -188,7 +191,7 @@ test("统一配置为旧 Provider 补齐持久化启停状态", () => {
   }
 });
 
-test("空官方占位配置不会生成虚假的兼容 Provider", () => {
+test("空官方占位配置不会生成虚假的兼容 Provider", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "rcodex-provider-placeholder-"));
   try {
     const persistence = new GatewayPersistence(directory);
@@ -203,6 +206,7 @@ test("空官方占位配置不会生成虚假的兼容 Provider", () => {
     });
 
     assert.deepEqual(migrateToUnifiedProviders(persistence), []);
+    await persistence.flushPendingWrites();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

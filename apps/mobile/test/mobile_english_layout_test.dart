@@ -24,8 +24,14 @@ void main() {
     AppText.setLocalePreset(AppLocalePreset.zh);
   });
 
+  // 仅指定字体会把视口覆盖成零尺寸，输入栏会误入矮屏滚动布局。
+  const smallView = MediaQueryData(
+    size: Size(375, 812),
+    textScaler: TextScaler.linear(1.4),
+  );
+
   Future<void> useSmallLargeTextView(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(375, 812);
+    tester.view.physicalSize = smallView.size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -39,7 +45,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: MediaQuery(
-          data: const MediaQueryData(textScaler: TextScaler.linear(1.4)),
+          data: smallView,
           child: Scaffold(
             body: SessionInputBar(
               controller: controller,
@@ -71,14 +77,14 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(
         home: MediaQuery(
-          data: MediaQueryData(textScaler: TextScaler.linear(1.4)),
+          data: smallView,
           child: ExperiencePreferencesScreen(),
         ),
       ),
     );
     await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.text('Experience preferences'), findsOneWidget);
+    expect(find.text('Appearance & Display'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -88,7 +94,7 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(
         home: MediaQuery(
-          data: MediaQueryData(textScaler: TextScaler.linear(1.4)),
+          data: smallView,
           child: Scaffold(body: SessionAddSheet(canAttach: true)),
         ),
       ),
@@ -96,7 +102,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('File references'), findsOneWidget);
-    expect(find.text('Upload attachment'), findsOneWidget);
+    expect(find.text('Camera'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

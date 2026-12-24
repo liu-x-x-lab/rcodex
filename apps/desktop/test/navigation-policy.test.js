@@ -77,3 +77,33 @@ test("危险协议和非法地址被拒绝", () => {
     );
   }
 });
+
+test("本地 P2P 代理导航严格隔离 /gw-<id> 前缀并拦截越权 Relay 地址", () => {
+  const proxyOrigin = "http://127.0.0.1:48787/gw-1234567890abcdef";
+  const relayOrigin = "https://relay.rcodex.org/gw-1234567890abcdef";
+
+  assert.equal(
+    classifyNavigation(`${proxyOrigin}/console/sessions`, proxyOrigin, { relayOrigin }),
+    NAVIGATION_ACTION.ALLOW,
+  );
+  assert.equal(
+    classifyNavigation("http://127.0.0.1:48787/gw-fedcba0987654321/console", proxyOrigin, { relayOrigin }),
+    NAVIGATION_ACTION.DENY,
+  );
+  assert.equal(
+    classifyNavigation("http://127.0.0.1:48787/admin", proxyOrigin, { relayOrigin }),
+    NAVIGATION_ACTION.DENY,
+  );
+  assert.equal(
+    classifyNavigation(`${proxyOrigin}%2Fadmin`, proxyOrigin, { relayOrigin }),
+    NAVIGATION_ACTION.DENY,
+  );
+  assert.equal(
+    classifyNavigation("https://relay.rcodex.org/gw-fedcba0987654321/console", proxyOrigin, { relayOrigin }),
+    NAVIGATION_ACTION.DENY,
+  );
+  assert.equal(
+    classifyNavigation("https://docs.example.com/help", proxyOrigin, { relayOrigin }),
+    NAVIGATION_ACTION.EXTERNAL,
+  );
+});

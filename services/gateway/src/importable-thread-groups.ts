@@ -111,6 +111,7 @@ const IMPORT_SOURCE_ORDER: readonly SessionProvider[] = [
   "claude-code",
   "deepseek-harness",
   "pi-agent",
+  "antigravity",
 ];
 
 function buildImportableThreadSourceStatuses(
@@ -126,7 +127,11 @@ function buildImportableThreadSourceStatuses(
 
   const itemCounts = new Map<SessionProvider, number>();
   for (const thread of threads) {
-    if (thread.provider !== "codex" && thread.provider !== "claude-code") {
+    if (
+      thread.provider !== "codex"
+      && thread.provider !== "claude-code"
+      && thread.provider !== "antigravity"
+    ) {
       continue;
     }
     itemCounts.set(thread.provider, (itemCounts.get(thread.provider) ?? 0) + 1);
@@ -135,7 +140,10 @@ function buildImportableThreadSourceStatuses(
   }
 
   return IMPORT_SOURCE_ORDER.map((provider) => {
-    const supported = provider === "codex" || provider === "claude-code";
+    const supported =
+      provider === "codex"
+      || provider === "claude-code"
+      || provider === "antigravity";
     const enabled = enabledProviders.has(provider);
     const itemCount = supported ? itemCounts.get(provider) ?? 0 : 0;
     if (!enabled) {

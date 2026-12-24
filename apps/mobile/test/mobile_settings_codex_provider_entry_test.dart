@@ -2,22 +2,28 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+String _settingsSource() => [
+  'lib/screens/settings_screen.dart',
+  'lib/features/settings/ui/settings_home_sections.dart',
+].map((path) => File(path).readAsStringSync()).join('\n');
+
 void main() {
   test('移动端设置页提供统一 Agent Provider 入口', () {
-    final source = File('lib/screens/settings_screen.dart').readAsStringSync();
+    final source = _settingsSource();
 
     expect(source, contains("import 'agent_provider_list_screen.dart';"));
-    expect(source, contains("title: AppText.current('Agent Provider')"));
-    expect(source, contains("subtitle: AppText.current('管理会话使用的模型与运行时')"));
+    expect(source, contains("title: context.tr('模型服务')"));
+    expect(
+      source,
+      isNot(contains("subtitle: AppText.current('管理会话使用的模型与运行时')")),
+    );
     expect(source, contains('_openAgentProviders'));
     expect(source, contains('AgentProviderListScreen('));
-    expect(source, contains('namespaceId: _namespace.id'));
+    expect(source, contains('namespaceId: _c.namespace.id'));
   });
 
   test('会话记忆归属具体 Provider 设置', () {
-    final settings = File(
-      'lib/screens/settings_screen.dart',
-    ).readAsStringSync();
+    final settings = _settingsSource();
     final provider = File(
       'lib/screens/agent_provider_edit_screen.dart',
     ).readAsStringSync();
@@ -28,7 +34,7 @@ void main() {
   });
 
   test('移动端设置页暂时隐藏额度入口，官方登录与 Token 统计独立保留', () {
-    final source = File('lib/screens/settings_screen.dart').readAsStringSync();
+    final source = _settingsSource();
 
     expect(
       source,
@@ -50,10 +56,10 @@ void main() {
   });
 
   test('移动端设置页使用 Runtime 无关的扩展入口文案', () {
-    final source = File('lib/screens/settings_screen.dart').readAsStringSync();
+    final source = _settingsSource();
 
-    expect(source, contains("title: context.tr('扩展')"));
-    expect(source, contains("subtitle: context.tr('查看并管理各运行时的扩展能力')"));
+    expect(source, contains("title: context.tr('扩展能力')"));
+    expect(source, isNot(contains("subtitle: context.tr('管理各运行时的扩展能力')")));
     expect(source, isNot(contains("title: context.tr('Codex 扩展')")));
   });
 }

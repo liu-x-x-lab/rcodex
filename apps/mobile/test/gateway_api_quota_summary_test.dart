@@ -40,6 +40,7 @@ void main() {
       config,
       refresh: true,
     );
+    expect(requestUri?.queryParameters['partial'], '1');
     expect(requestUri?.path, '/providers/usage-summary');
     expect(requestUri?.queryParameters['refresh'], '1');
     expect(result.items.single.balance?.unlimited, isTrue);

@@ -39,6 +39,17 @@ export interface ScheduleTokenUsageReader {
   getSession(sessionId: string): SessionTokenUsageSnapshot | undefined;
 }
 
+export interface ScheduleExternalTargetResult {
+  status: "succeeded" | "failed" | "cancelled" | "skipped_busy" | "needs_attention";
+  sessionId?: string;
+  provider?: string;
+  providerConfigId?: string;
+  providerDisplayName?: string;
+  model?: string;
+  answer?: string;
+  errorCode?: string;
+}
+
 export interface ScheduleExecutorOptions {
   saveRunOutput?: (runId: string, content: string) => void;
   now?: () => Date;
@@ -46,6 +57,20 @@ export interface ScheduleExecutorOptions {
   tokenUsage?: ScheduleTokenUsageReader;
   retention?: ScheduleSessionRetention;
   prepareExecution?: (schedule: ScheduleDefinition) => Promise<ScheduleDefinition>;
+  /** 执行绑定小助手的定时任务。 */
+  executeTaskBotSchedule?: (input: {
+    botId: string;
+    schedule: ScheduleDefinition;
+    run: ScheduleRun;
+    timeoutMs: number;
+  }) => Promise<ScheduleExternalTargetResult>;
+  /** 执行绑定协作群的定时任务。 */
+  executeBotGroupSchedule?: (input: {
+    groupId: string;
+    schedule: ScheduleDefinition;
+    run: ScheduleRun;
+    timeoutMs: number;
+  }) => Promise<ScheduleExternalTargetResult>;
 }
 
 function errorCodeOf(error: unknown): string {
@@ -90,6 +115,8 @@ export class ScheduleExecutor {
   private readonly retention: ScheduleSessionRetention;
   private readonly prepareExecution?: ScheduleExecutorOptions["prepareExecution"];
   private readonly saveRunOutput?: ScheduleExecutorOptions["saveRunOutput"];
+  private readonly executeTaskBotSchedule?: ScheduleExecutorOptions["executeTaskBotSchedule"];
+  private readonly executeBotGroupSchedule?: ScheduleExecutorOptions["executeBotGroupSchedule"];
   private activeCount = 0;
   private readonly waiters: Array<() => void> = [];
   private readonly inFlight = new Map<string, Promise<ScheduleRun>>();
@@ -103,6 +130,8 @@ export class ScheduleExecutor {
     this.tokenUsage = options.tokenUsage;
     this.prepareExecution = options.prepareExecution;
     this.saveRunOutput = options.saveRunOutput;
+    this.executeTaskBotSchedule = options.executeTaskBotSchedule;
+    this.executeBotGroupSchedule = options.executeBotGroupSchedule;
     this.retention = options.retention ?? new ScheduleSessionRetention(
       store,
       sessions,
@@ -164,6 +193,13 @@ export class ScheduleExecutor {
       }
       if (run.status !== "running") {
         return run;
+      }
+      if (schedule.executionMode === "taskbot" || schedule.executionMode === "botgroup") {
+        // 进程重启后无法续接已中断的小助手/协作群外部调用，明确标记待处理避免重复触发副作用。
+        return this.completeRun(run, schedule, "needs_attention", {
+          sessionId: run.sessionId,
+          errorCode: "schedule_recovery_interrupted",
+        });
       }
       const session = run.sessionId ? this.sessions.getSessionById(run.sessionId) : undefined;
       const reason = scheduleRecoveryReason(run, schedule, session);
@@ -232,6 +268,12 @@ export class ScheduleExecutor {
       if (schedule.executionMode === "heartbeat") {
         return await this.executeHeartbeat(run, schedule);
       }
+      if (schedule.executionMode === "taskbot") {
+        return await this.executeTaskBot(run, schedule);
+      }
+      if (schedule.executionMode === "botgroup") {
+        return await this.executeBotGroup(run, schedule);
+      }
       if (schedule.executionMode === "assistant") {
         return await this.executeAssistant(run, schedule);
       }
@@ -250,7 +292,7 @@ export class ScheduleExecutor {
     }
     const needsAttention = errorCode.includes("skill") || errorCode.includes("approval")
       || errorCode.includes("not_resumable") || errorCode === "schedule_recovery_limit"
-      || /^schedule_(provider|model|notification|heartbeat_provider|reasoning|service_tier)/.test(errorCode);
+      || /^schedule_(provider|model|notification|heartbeat_provider|reasoning|service_tier|target_bot|target_group)/.test(errorCode);
     if (needsAttention && schedule) this.pauseForAttention(schedule);
     return this.completeRun(run, schedule, needsAttention ? "needs_attention" : "failed", { sessionId, errorCode });
   }
@@ -271,6 +313,7 @@ export class ScheduleExecutor {
       return {
         sessionType: "development",
         scheduleToolsEnabled: false,
+        approvalDelegationPolicy: "bot-delegated",
         workspacePath: schedule.workspacePath,
         prompt: schedule.prompt,
         title: schedule.name,
@@ -280,7 +323,7 @@ export class ScheduleExecutor {
         skillName: schedule.skillName,
         scheduleId: schedule.id,
         scheduleRunId: run.id,
-        hiddenAt: this.now().toISOString(),
+        internalOrigin: "schedule",
       };
     }
     return {
@@ -293,8 +336,85 @@ export class ScheduleExecutor {
       runtimeConfig,
       scheduleId: schedule.id,
       scheduleRunId: run.id,
-      hiddenAt: this.now().toISOString(),
+      internalOrigin: "schedule",
     };
+  }
+
+  private async executeTaskBot(
+    run: ScheduleRun,
+    schedule: ScheduleDefinition,
+  ): Promise<ScheduleRun> {
+    const botId = schedule.targetBotId?.trim();
+    if (!botId) {
+      this.pauseForAttention(schedule);
+      return this.completeRun(run, schedule, "needs_attention", {
+        errorCode: "schedule_target_bot_required",
+      });
+    }
+    if (!this.executeTaskBotSchedule) {
+      this.pauseForAttention(schedule);
+      return this.completeRun(run, schedule, "needs_attention", {
+        errorCode: "schedule_taskbot_executor_unavailable",
+      });
+    }
+    const result = await this.executeTaskBotSchedule({
+      botId,
+      schedule,
+      run: this.store.getRun(run.id) ?? run,
+      timeoutMs: schedule.maxRuntimeSeconds * 1_000,
+    });
+    if (result.provider || result.providerConfigId || result.model || result.sessionId) {
+      this.store.updateRun(run.id, (current) => ({
+        ...current,
+        sessionId: result.sessionId ?? current.sessionId,
+        provider: result.provider ?? current.provider,
+        providerConfigId: result.providerConfigId ?? current.providerConfigId,
+        providerDisplayName: result.providerDisplayName ?? current.providerDisplayName,
+        model: result.model ?? current.model,
+        updatedAt: this.now().toISOString(),
+      }));
+    }
+    if (result.status === "needs_attention") {
+      this.pauseForAttention(schedule);
+    }
+    return this.completeRun(run, schedule, result.status, {
+      sessionId: result.sessionId,
+      errorCode: result.errorCode,
+      directAnswer: result.answer,
+    });
+  }
+
+  private async executeBotGroup(
+    run: ScheduleRun,
+    schedule: ScheduleDefinition,
+  ): Promise<ScheduleRun> {
+    const groupId = schedule.targetGroupId?.trim();
+    if (!groupId) {
+      this.pauseForAttention(schedule);
+      return this.completeRun(run, schedule, "needs_attention", {
+        errorCode: "schedule_target_group_required",
+      });
+    }
+    if (!this.executeBotGroupSchedule) {
+      this.pauseForAttention(schedule);
+      return this.completeRun(run, schedule, "needs_attention", {
+        errorCode: "schedule_botgroup_executor_unavailable",
+      });
+    }
+    const result = await this.executeBotGroupSchedule({
+      groupId,
+      schedule,
+      run: this.store.getRun(run.id) ?? run,
+      timeoutMs: schedule.maxRuntimeSeconds * 1_000,
+    });
+    if (result.status === "needs_attention") {
+      this.pauseForAttention(schedule);
+    }
+    return this.completeRun(run, schedule, result.status, {
+      sessionId: result.sessionId,
+      errorCode: result.errorCode,
+      directAnswer: result.answer,
+    });
   }
 
   private async executeAssistant(
@@ -515,14 +635,15 @@ export class ScheduleExecutor {
     originalRun: ScheduleRun,
     schedule: ScheduleDefinition | undefined,
     status: ScheduleRunStatus,
-    input: { sessionId?: string; errorCode?: string },
+    input: { sessionId?: string; errorCode?: string; directAnswer?: string },
   ): ScheduleRun {
     const now = this.now().toISOString();
     const entries = input.sessionId
       ? this.sessions.listRecentSessionEvents(input.sessionId, 200)
       : [];
     const currentRun = this.store.getRun(originalRun.id) ?? originalRun;
-    const answer = finalAnswerForScheduleRun({ ...currentRun, sessionId: input.sessionId ?? currentRun.sessionId }, entries);
+    const answer = input.directAnswer?.trim()
+      || finalAnswerForScheduleRun({ ...currentRun, sessionId: input.sessionId ?? currentRun.sessionId }, entries);
     if (answer) {
       try { this.saveRunOutput?.(originalRun.id, answer); }
       catch { console.warn("[schedule-result] 本次结果留存失败，仍可从执行会话查看", { runId: originalRun.id }); }
@@ -582,7 +703,9 @@ export class ScheduleExecutor {
       for (const channelId of schedule.notificationChannelIds) {
         const title = status === "succeeded" ? `${schedule.name}：执行成功` : `${schedule.name}：需要处理`;
         const fullContent = answer ?? summary;
-        const isIlink = this.store.getChannel(channelId)?.type === "ilink";
+        const channelType = this.store.getChannel(channelId)?.type;
+        const isIlink = channelType === "ilink";
+        const isFeishu = channelType === "feishu";
         const tooLong = isIlink && Buffer.byteLength(`${title}\n\n${fullContent}`, "utf8") > MAX_ILINK_CONTENT_BYTES;
         this.store.enqueueNotification({
           scheduleRunId: completed.id,
@@ -590,8 +713,8 @@ export class ScheduleExecutor {
           channelId,
           title,
           summary: truncate(summary, schedule.notificationSummaryMaxChars),
-          // 微信发送完整结果；超出通知预算明确失败，不把省略号后的内容悄悄丢掉。
-          content: isIlink && !tooLong ? fullContent : undefined,
+          // 微信与飞书均透传完整正文：微信按保守分片发送且超总预算明确失败，飞书在 24 KiB 内单条直发。
+          content: (isIlink && !tooLong) || isFeishu ? fullContent : undefined,
           preparationErrorCode: tooLong ? "ilink_message_too_long" : undefined,
           sessionId: sourceSessionId || completed.sessionId,
           now,

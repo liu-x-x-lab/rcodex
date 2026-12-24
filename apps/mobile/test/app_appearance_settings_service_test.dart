@@ -1,14 +1,29 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/services/app_appearance_settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('旧主题升级保留原选择，新旧存储值均可恢复', () async {
+    for (final (old, preset) in [
+      ('paseoLight', AppThemePreset.warmPaper),
+      ('paseoDark', AppThemePreset.warmCharcoal),
+    ]) {
+      SharedPreferences.setMockInitialValues({'app_theme_preset': old});
+      final service = ServiceRegistry.appAppearanceSettings;
+      expect(await service.loadThemePreset(), preset);
+      expect(AppThemePreset.fromStorageValue(' $old '), preset);
+      expect(AppThemePreset.fromStorageValue(preset.storageValue), preset);
+      expect(preset.storageValue, preset.name);
+    }
+  });
+
   test('新用户默认主题跟随系统', () async {
     SharedPreferences.setMockInitialValues({});
 
-    final preset = await AppAppearanceSettingsService.instance
+    final preset = await ServiceRegistry.appAppearanceSettings
         .loadThemePreset();
 
     expect(preset, AppThemePreset.system);
@@ -18,7 +33,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'app_theme_preset': 'professionalLight',
     });
-    final service = AppAppearanceSettingsService.instance;
+    final service = ServiceRegistry.appAppearanceSettings;
 
     expect(await service.loadThemePreset(), AppThemePreset.professionalLight);
 
@@ -31,7 +46,7 @@ void main() {
   test('旧深色主题值会迁移到开发者深色', () async {
     SharedPreferences.setMockInitialValues({'app_theme_style': 'midnight'});
 
-    final preset = await AppAppearanceSettingsService.instance
+    final preset = await ServiceRegistry.appAppearanceSettings
         .loadThemePreset();
 
     expect(preset, AppThemePreset.developerDark);
@@ -41,7 +56,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'app_theme_preset': 'professionalLight',
     });
-    final service = AppAppearanceSettingsService.instance;
+    final service = ServiceRegistry.appAppearanceSettings;
     await service.initialize();
     var notifyCount = 0;
     void listener() {
@@ -62,7 +77,7 @@ void main() {
   test('默认字体档位是标准', () async {
     SharedPreferences.setMockInitialValues({});
 
-    final preset = await AppAppearanceSettingsService.instance
+    final preset = await ServiceRegistry.appAppearanceSettings
         .loadTextScalePreset();
 
     expect(preset, AppTextScalePreset.standard);
@@ -73,7 +88,7 @@ void main() {
       'app_text_scale_preset': 'unexpected',
     });
 
-    final preset = await AppAppearanceSettingsService.instance
+    final preset = await ServiceRegistry.appAppearanceSettings
         .loadTextScalePreset();
 
     expect(preset, AppTextScalePreset.standard);
@@ -83,7 +98,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'app_theme_preset': 'professionalLight',
     });
-    final service = AppAppearanceSettingsService.instance;
+    final service = ServiceRegistry.appAppearanceSettings;
     await service.initialize();
     var notifyCount = 0;
     void listener() {
@@ -106,7 +121,7 @@ void main() {
       'app_theme_preset': 'professionalLight',
       'app_text_scale_preset': 'small',
     });
-    final service = AppAppearanceSettingsService.instance;
+    final service = ServiceRegistry.appAppearanceSettings;
     await service.initialize();
     var notifyCount = 0;
     void listener() {

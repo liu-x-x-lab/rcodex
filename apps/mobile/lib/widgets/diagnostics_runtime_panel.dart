@@ -49,13 +49,13 @@ class DiagnosticsRuntimePanel extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       const SettingsSectionGap(),
-      SettingsSectionLabel(AppText.current('网关运行与存储')),
+      SettingsSectionLabel(AppText.current('服务端运行与存储')),
       SettingsPanel(
         children: [
           _row('主机 CPU', _percent(health?.cpuUsagePercent)),
           _row('主机内存占用', _percent(health?.memoryUsedPercent)),
-          _row('Gateway 进程内存', formatDiagnosticsBytes(health?.processRssBytes)),
-          _row('Gateway 运行时长', _uptime(health?.processUptimeSeconds)),
+          _row('服务端进程内存', formatDiagnosticsBytes(health?.processRssBytes)),
+          _row('服务端运行时长', _uptime(health?.processUptimeSeconds)),
           _row('资源采样时间', formatDiagnosticsTime(health?.sampledAt)),
           if (health?.disks.isEmpty ?? true)
             _row('磁盘余量', AppText.current('无法读取')),
@@ -67,13 +67,13 @@ class DiagnosticsRuntimePanel extends StatelessWidget {
                   : AppText.current('无法读取'),
             ),
           SettingsFormBlock(
-            child: Text(AppText.current('磁盘显示剩余 / 总容量；以上为网关主机资源。')),
+            child: Text(AppText.current('磁盘显示剩余 / 总容量；以上为服务端主机资源。')),
           ),
           if (onOpenImageCache != null)
-            TextButton.icon(
-              onPressed: onOpenImageCache,
-              icon: const Icon(Icons.image_outlined),
-              label: Text(AppText.current('查看手机生成图片缓存')),
+            SettingsActionRow(
+              icon: Icons.image_outlined,
+              title: AppText.current('查看手机生成图片缓存'),
+              onTap: onOpenImageCache,
             ),
         ],
       ),

@@ -81,3 +81,20 @@ test("Console 构建预压缩只保留有收益的文本旁路文件", async () 
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test("预压缩重复运行保留新侧车，独立重建缺失及过期版本", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "console-compress-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "chunk.js");
+  await fs.writeFile(file, "let hello = 1;\n".repeat(500));
+  const report = await compressConsoleAssets(dir);
+  const before = await fs.stat(file + ".br");
+  await fs.rm(file + ".gz");
+  assert.deepEqual(await compressConsoleAssets(dir), report);
+  assert.equal((await fs.stat(file + ".br")).mtimeMs, before.mtimeMs);
+  await fs.utimes(file + ".br", 1, 1);
+  await fs.writeFile(path.join(dir, "orphan.js.gz"), "stale");
+  await compressConsoleAssets(dir);
+  assert.ok((await fs.stat(file + ".br")).mtimeMs > 1000);
+  await assert.rejects(fs.stat(path.join(dir, "orphan.js.gz")), { code: "ENOENT" });
+});

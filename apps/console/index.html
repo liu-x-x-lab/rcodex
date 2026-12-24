@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f7f8" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: light)" href="./favicon.svg" />
+    <link rel="icon" media="(prefers-color-scheme: dark)" href="./favicon-dark.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <title>rCodex Console</title>
+    <meta name="rcodex-console-build" content="__CONSOLE_BUILD_ID__" />
+    <script>
+      // 入口模块或其静态依赖不可用时，React 和应用样式可能都还没加载。
+      (function () {
+        var build = document.querySelector('meta[name="rcodex-console-build"]').content;
+        var key = "rcodex:console-boot-retry:" + build;
+        var ready = false, failed = false, retryTimer, english = false;
+        try { english = /^en/i.test(localStorage.getItem("rcodexConsoleLocale:" + location.origin) || navigator.language); } catch (e) {}
+        function hasDraft() {
+          return document.querySelector('[data-unsaved="true"]') ||
+            Array.from(document.querySelectorAll('textarea,input:not([type=hidden],[type=button],[type=submit],[type=reset],[type=checkbox],[type=radio],[type=range],[type=color])'))
+              .some(function (field) { return field.value.length > 0; }) ||
+            Array.from(document.querySelectorAll('[contenteditable]:not([contenteditable="false"])'))
+              .some(function (field) { return field.textContent; });
+        }
+        function paint(reason) {
+          var card = document.getElementById("console-startup");
+          if (ready || !card || hasDraft()) return;
+          var button = card.querySelector("button");
+          var title = card.querySelector("strong");
+          button.hidden = !reason;
+          card.hidden = false;
+          if (!reason) {
+            title.textContent = english ? "Retrying connection…" : "正在重新连接…";
+            return;
+          }
+          title.textContent = english ? "Network unstable or relay busy. Please refresh." : "网络不稳定或中继繁忙，请刷新重试。";
+          button.textContent = english ? "Refresh now" : "立即刷新";
+          button.onclick = function () { location.reload(); };
+          var entry = document.querySelector('script[type="module"][src*="assets/index-"]');
+          var asset = entry && entry.getAttribute("src").match(/assets\/index-[A-Za-z0-9_-]{8}\.js$/);
+          card.querySelector("code").textContent = [build, reason, asset ? asset[0] : "entry"].join(" · ");
+        }
+        function show(reason) {
+          if (ready || failed) return;
+          if (!document.getElementById("console-startup")) {
+            document.addEventListener("DOMContentLoaded", function () { show(reason); }, { once: true });
+            return;
+          }
+          failed = true;
+          clearTimeout(timer);
+          if (hasDraft()) return;
+          // 存储不可写或计数异常时停止自动刷新，避免循环。
+          try {
+            var count = sessionStorage.getItem(key);
+            if (count === null || count === "1") {
+              var next = count === null ? "1" : "2";
+              sessionStorage.setItem(key, next);
+              if (sessionStorage.getItem(key) === next) {
+                paint();
+                retryTimer = setTimeout(function () {
+                  if (!ready && !hasDraft()) location.reload();
+                }, next === "1" ? 800 : 2000);
+                return;
+              }
+            }
+          } catch (e) {}
+          paint(reason);
+        }
+        document.addEventListener("rcodex:startup-mounted", function () {
+          try { if (!failed && sessionStorage.getItem(key)) paint(); } catch (e) {}
+        }, { once: true });
+        function onError(event) {
+          if (event.target instanceof HTMLScriptElement && event.target.type === "module") show("ModuleError");
+        }
+        window.addEventListener("error", onError, true);
+        var timer = setTimeout(function () { show("StartupTimeout"); }, 8000);
+        window.addEventListener("rcodex:console-ready", function () {
+          ready = true;
+          clearTimeout(timer);
+          clearTimeout(retryTimer);
+          try { sessionStorage.removeItem(key); } catch (e) {}
+          window.removeEventListener("error", onError, true);
+          document.getElementById("console-startup").hidden = true;
+        }, { once: true });
+      })();
+    </script>
+    <script>
+      !(function () {
+        // 在主题存储读取之前确定字族，排除桌面模式下报告 MacIntel 的 iPad。
+        var platform = navigator.userAgentData?.platform || navigator.platform || "";
+        if (/^Mac/i.test(platform) && !(navigator.maxTouchPoints > 1) &&
+            !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+          document.documentElement.dataset.platform = "mac";
+        }
+        try {
+          var m = localStorage.getItem("rcodexConsoleTheme") || "system";
+          if (m !== "light" && m !== "dark" && m !== "system") m = "system";
+          var dark =
+            m === "dark" ||
+            (m === "system" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var r = document.documentElement;
+          r.classList.toggle("dark", dark);
+          r.style.colorScheme = dark ? "dark" : "light";
+          r.dataset.themeMode = m;
+          r.dataset.resolvedTheme = dark ? "dark" : "light";
+          var a = localStorage.getItem("rcodexConsoleAccent");
+          if (a === "custom") {
+            var raw = (localStorage.getItem("rcodexConsoleCustomAccent") || "").trim();
+            var h = raw.charAt(0) === "#" ? raw.slice(1) : raw;
+            if (/^[0-9a-fA-F]{3}$/.test(h)) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+            if (!/^[0-9a-fA-F]{6}$/.test(h)) h = "D94E2A";
+            var cr = parseInt(h.slice(0, 2), 16), cg = parseInt(h.slice(2, 4), 16), cb = parseInt(h.slice(4, 6), 16);
+            var lin = function (v) { var c = v / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+            var lum = function (x, y, z) { return 0.2126 * lin(x) + 0.7152 * lin(y) + 0.0722 * lin(z); };
+            var toHsl = function (x, y, z) {
+              var rn = x / 255, gn = y / 255, bn = z / 255;
+              var mx = Math.max(rn, gn, bn), mn = Math.min(rn, gn, bn), l = (mx + mn) / 2;
+              if (mx === mn) return [0, 0, l];
+              var d = mx - mn, s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn), hh = 0;
+              if (mx === rn) hh = (gn - bn) / d + (gn < bn ? 6 : 0);
+              else if (mx === gn) hh = (bn - rn) / d + 2;
+              else hh = (rn - gn) / d + 4;
+              return [hh * 60, s, l];
+            };
+            var toRgb = function (hh, s, l) {
+              if (s === 0) { var g = Math.round(l * 255); return [g, g, g]; }
+              var q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+              var fn = function (t) {
+                if (t < 0) t += 1; if (t > 1) t -= 1;
+                if (t < 1 / 6) return p + (q - p) * 6 * t;
+                if (t < 1 / 2) return q;
+                if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+                return p;
+              };
+              var hn = hh / 360;
+              return [Math.round(fn(hn + 1 / 3) * 255), Math.round(fn(hn) * 255), Math.round(fn(hn - 1 / 3) * 255)];
+            };
+            var curLum = lum(cr, cg, cb), hsl = toHsl(cr, cg, cb), adj = [cr, cg, cb];
+            if (dark && curLum < 0.23) {
+              var lo = hsl[2], hi = 0.92;
+              for (var i = 0; i < 14; i++) {
+                var mid = (lo + hi) / 2, probe = toRgb(hsl[0], hsl[1], mid);
+                if (lum(probe[0], probe[1], probe[2]) < 0.23) lo = mid; else hi = mid;
+              }
+              adj = toRgb(hsl[0], hsl[1], hi);
+            } else if (!dark && curLum > 0.3) {
+              var loL = 0.12, hiL = hsl[2];
+              for (var j = 0; j < 14; j++) {
+                var midL = (loL + hiL) / 2, probeL = toRgb(hsl[0], hsl[1], midL);
+                if (lum(probeL[0], probeL[1], probeL[2]) > 0.3) hiL = midL; else loL = midL;
+              }
+              adj = toRgb(hsl[0], hsl[1], loL);
+            }
+            var hex2 = function (n) { return ("0" + Math.max(0, Math.min(255, n)).toString(16).toUpperCase()).slice(-2); };
+            var primary = "#" + hex2(adj[0]) + hex2(adj[1]) + hex2(adj[2]);
+            var fLum = lum(adj[0], adj[1], adj[2]);
+            var fg = (1.05 / (fLum + 0.05)) >= ((fLum + 0.05) / 0.0579) ? "#FFFFFF" : "#141413";
+            r.dataset.accent = "custom";
+            r.style.setProperty("--primary", primary);
+            r.style.setProperty("--primary-foreground", fg);
+            r.style.setProperty("--ring", primary);
+            r.style.setProperty("--sidebar-primary", primary);
+            r.style.setProperty("--sidebar-primary-foreground", fg);
+            r.style.setProperty("--sidebar-ring", primary);
+            r.style.setProperty("--brand-dot", primary);
+          } else if (a && a !== "graphite") {
+            r.dataset.accent = a;
+          }
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", dark ? "#0e1015" : "#f7f7f8");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <style>
+      #root:not(:empty) ~ #console-startup { display: none; }
+      #console-startup { font: 16px system-ui; }
+      :root[data-platform="mac"] #console-startup {
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "PingFang TC", "PingFang HK", "Hiragino Sans GB", sans-serif;
+        font-synthesis-weight: none;
+        -webkit-font-smoothing: antialiased;
+      }
+      :root[data-platform="mac"] #console-startup button { font-family: inherit; }
+      :root[data-platform="mac"] #console-startup code {
+        font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, "PingFang SC", "PingFang TC", "Hiragino Sans GB", monospace;
+      }
+    </style>
+    <section id="console-startup" hidden role="alert" style="position:fixed;inset:0;z-index:9999;padding:20vh 1rem 1rem;overflow:auto;color-scheme:light dark;background:Canvas;color:CanvasText;text-align:center">
+      <strong></strong>
+      <code style="display:block;margin:1rem auto;font-size:12px;overflow-wrap:anywhere"></code>
+      <button type="button" style="padding:.55rem 1rem;border:1px solid;border-radius:.5rem;cursor:pointer"></button>
+    </section>
+    <script>
+      // 重载后依赖图仍在下载，不能等到 DOMContentLoaded 才恢复提示。
+      document.dispatchEvent(new Event("rcodex:startup-mounted"));
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

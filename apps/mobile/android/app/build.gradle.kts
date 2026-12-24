@@ -65,7 +65,15 @@ android {
                 keyPassword = keystoreProperties.getProperty("keyPassword")
                 storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
+                // 显式同时启用 v1（JAR）与 v2 签名，避免一加等系统安装器因缺少 META-INF 签名文件报解析失败。
+                enableV1Signing = true
+                enableV2Signing = true
             }
+        }
+
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 

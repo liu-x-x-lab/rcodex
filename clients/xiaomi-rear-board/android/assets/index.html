@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>rCodex RearBoard</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --text: #ffffff;
+      --muted: #7f8ea6;
+      --dim: #475569;
+      --hairline: rgba(255, 255, 255, 0.11);
+      --accent: #2dd4bf;
+      --accent-glow: rgba(45, 212, 191, 0.22);
+      --cutout-px: 296px;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      color: var(--text);
+      font-family: "MiSans", "SF Pro Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      background: #000000;
+      overflow: hidden;
+    }
+
+    #stage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 976px;
+      height: 596px;
+      background: #000000;
+      overflow: hidden;
+      transform-origin: 0 0;
+    }
+
+    /* Left camera island (0..296px physical) stays pure OLED black */
+    #cutout-zone {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: var(--cutout-px);
+      height: 596px;
+      background: #000000;
+      pointer-events: none;
+    }
+
+    /* Optional lens preview guides for PC browser preview only */
+    body.preview-mode #stage {
+      border-radius: 101px;
+      box-shadow: 0 0 0 2px #1e293b, 0 28px 70px rgba(0, 0, 0, 0.78);
+    }
+    body.preview-mode #cutout-zone::before,
+    body.preview-mode #cutout-zone::after {
+      content: "";
+      position: absolute;
+      left: 42px;
+      width: 212px;
+      height: 212px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 38% 35%, #1e293b 0%, #090d16 58%, #020617 100%);
+      border: 4px solid #263348;
+    }
+    body.preview-mode #cutout-zone::before { top: 52px; }
+    body.preview-mode #cutout-zone::after { bottom: 52px; }
+
+    /* Pure OLED safe canvas: 680 x 596 with generous corner breathing room */
+    #face {
+      position: absolute;
+      left: var(--cutout-px);
+      top: 0;
+      right: 0;
+      height: 596px;
+      padding: 40px 48px 38px 34px;
+      display: grid;
+      grid-template-rows: 48px 1fr 74px;
+      background:
+        radial-gradient(460px 260px at 56% 44%, var(--accent-glow) 0%, rgba(0, 0, 0, 0) 74%),
+        #000000;
+      cursor: pointer;
+      transition: transform 1.4s ease;
+    }
+
+    /* Top Row: Quiet status pet + clock */
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .status-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .mini-pet {
+      position: relative;
+      width: 42px;
+      height: 38px;
+      border-radius: 13px;
+      background: var(--accent);
+      box-shadow: 0 0 22px var(--accent-glow);
+      flex-shrink: 0;
+      transition: background 0.35s ease;
+      animation: floatPet 3.6s ease-in-out infinite;
+    }
+
+    @keyframes floatPet {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-3px); }
+    }
+
+    .mini-eye {
+      position: absolute;
+      top: 11px;
+      width: 7px;
+      height: 9px;
+      border-radius: 999px;
+      background: #000000;
+      transition: height 0.09s ease, top 0.09s ease;
+    }
+    .mini-eye.l { left: 10px; }
+    .mini-eye.r { right: 10px; }
+    .mini-pet.blink .mini-eye {
+      height: 2px;
+      top: 15px;
+    }
+
+    .mini-mouth {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 5px;
+      text-align: center;
+      color: #000000;
+      font-size: 11px;
+      font-weight: 900;
+      line-height: 1;
+    }
+
+    .status-text {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .state-label {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 1.6px;
+      color: var(--accent);
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .state-meta {
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .clock {
+      font-size: 26px;
+      font-weight: 600;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.5px;
+      flex-shrink: 0;
+    }
+
+    /* Center Stage */
+    .center {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 0;
+    }
+
+    /* View 1: Hero Token Watch-Face */
+    .eyebrow {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 2.8px;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+
+    .hero-line {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      line-height: 0.94;
+    }
+
+    .hero-num {
+      font-size: 146px;
+      font-weight: 800;
+      letter-spacing: -5px;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hero-unit {
+      font-size: 74px;
+      font-weight: 700;
+      letter-spacing: -1px;
+      color: var(--accent);
+    }
+
+    /* Minimal 12-hour sparkline rhythm */
+    .spark-wrap {
+      margin-top: 30px;
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      height: 58px;
+    }
+
+    .spark-bar {
+      flex: 1;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      min-height: 7px;
+      transition: height 0.45s ease, background 0.35s ease;
+    }
+
+    .spark-bar.warm { background: rgba(56, 189, 248, 0.65); }
+    .spark-bar.hot { background: #f59e0b; }
+    .spark-bar.now {
+      background: var(--accent);
+      box-shadow: 0 0 18px var(--accent-glow);
+    }
+
+    /* View 2: Focus Detail Face (on single tap) */
+    .focus-title {
+      font-size: 40px;
+      font-weight: 800;
+      line-height: 1.24;
+      color: #ffffff;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .focus-sub {
+      margin-top: 18px;
+      font-size: 22px;
+      font-weight: 500;
+      line-height: 1.45;
+      color: var(--muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* Bottom Strip */
+    .bottom {
+      border-top: 1px solid var(--hairline);
+      padding-top: 18px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .metric-pair {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .m-k {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 1.6px;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
+
+    .m-v {
+      font-size: 36px;
+      font-weight: 800;
+      color: #e2e8f0;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.8px;
+    }
+
+    .wait-banner {
+      width: 100%;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1.5px solid rgba(245, 158, 11, 0.72);
+      padding: 12px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #fbbf24;
+      font-size: 22px;
+      font-weight: 800;
+    }
+
+    .page-dots {
+      position: absolute;
+      right: 22px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .page-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+      transition: all 0.25s ease;
+    }
+
+    .page-dot.active {
+      height: 18px;
+      background: var(--accent);
+    }
+
+    /* Hidden long-press quick menu */
+    #quick-menu {
+      position: absolute;
+      inset: 0;
+      left: var(--cutout-px);
+      background: rgba(0, 0, 0, 0.90);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 40px;
+      z-index: 20;
+    }
+    #quick-menu.open { display: flex; }
+
+    .qm-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 1.5px;
+    }
+
+    .qm-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .qm-btn {
+      border: 1.5px solid rgba(255, 255, 255, 0.18);
+      background: #0f172a;
+      color: #ffffff;
+      border-radius: 999px;
+      padding: 12px 22px;
+      font-size: 18px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .qm-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-glow);
+      color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <div id="cutout-zone"></div>
+
+      <div id="face">
+        <div class="top">
+          <div class="status-group">
+            <div class="mini-pet" id="pet">
+              <div class="mini-eye l"></div>
+              <div class="mini-eye r"></div>
+              <div class="mini-mouth" id="pet-mouth">-</div>
+            </div>
+            <div class="status-text">
+              <span class="state-label" id="state-label">SYNC</span>
+              <span class="state-meta" id="state-meta"></span>
+            </div>
+          </div>
+          <div class="clock" id="clock">--:--</div>
+        </div>
+
+        <div class="center" id="center"></div>
+        <div class="bottom" id="bottom"></div>
+
+        <div class="page-dots">
+          <span class="page-dot active" id="dot-0"></span>
+          <span class="page-dot" id="dot-1"></span>
+        </div>
+      </div>
+
+      <div id="quick-menu">
+        <div class="qm-title">背屏微调（长按呼出）</div>
+        <div class="qm-row">
+          <button class="qm-btn" data-cutout="296">避让 296</button>
+          <button class="qm-btn" data-cutout="330">避让 330</button>
+          <button class="qm-btn" data-cutout="360">避让 360</button>
+        </div>
+        <div class="qm-row">
+          <button class="qm-btn" id="qm-refresh">立即刷新</button>
+          <button class="qm-btn" id="qm-settings">修改配置</button>
+          <button class="qm-btn" id="qm-close">返回看板</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    if (params.get("preview") === "1") {
+      document.body.classList.add("preview-mode");
+    }
+
+    const TOKEN_HOUR_WARM = 10_000_000;
+    const TOKEN_HOUR_HOT = 20_000_000;
+
+    let viewIndex = 0; // 0 = Hero Token Face, 1 = Active Focus Face
+    let snapshot = null;
+    let cutoutPx = Number(localStorage.getItem("rb_cutout") || 296);
+
+    function applyCutout() {
+      document.documentElement.style.setProperty("--cutout-px", `${cutoutPx}px`);
+      document.querySelectorAll("[data-cutout]").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.cutout) === cutoutPx);
+      });
+    }
+
+    function fitStage() {
+      const stage = document.getElementById("stage");
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = document.documentElement.clientHeight || window.innerHeight;
+      const scale = Math.min(vw / 976, vh / 596);
+      const dx = Math.max(0, (vw - 976 * scale) / 2);
+      const dy = Math.max(0, (vh - 596 * scale) / 2);
+      stage.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
+    }
+    window.fitStage = fitStage;
+    window.addEventListener("resize", fitStage);
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(fitStage).observe(document.documentElement);
+    }
+    fitStage();
+    applyCutout();
+
+    function splitTokens(n) {
+      if (!Number.isFinite(n) || n <= 0) return { num: "0", unit: "" };
+      if (n >= 1e9) {
+        const v = String(Number((n / 1e9).toFixed(n >= 1e10 ? 1 : 2)));
+        return { num: v, unit: "B" };
+      }
+      if (n >= 1e6) {
+        const v = String(Number((n / 1e6).toFixed(n >= 1e8 ? 0 : n >= 1e7 ? 1 : 2)));
+        return { num: v, unit: "M" };
+      }
+      if (n >= 1e4) return { num: String(Math.round(n / 1e3)), unit: "K" };
+      if (n >= 1e3) return { num: String(Number((n / 1e3).toFixed(1))), unit: "K" };
+      return { num: String(Math.round(n)), unit: "" };
+    }
+
+    function fmtTokens(n) {
+      const p = splitTokens(n);
+      return p.num + p.unit;
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[m]);
+    }
+
+    function computeState(snap) {
+      if (!snap) return { label: "SYNC", color: "#2dd4bf", glow: "rgba(45,212,191,0.18)", mouth: "-", waiting: 0, running: 0 };
+      if (!snap.ok || !snap.widget) {
+        return { label: "OFFLINE", color: "#fb7185", glow: "rgba(251,113,133,0.22)", mouth: "x", waiting: 0, running: 0 };
+      }
+      const w = snap.widget;
+      const c = w.counts || {};
+      const g = w.groupSummary || {};
+      const b = w.botSummary || {};
+      const waiting = (c.waitingApproval || 0) + (c.pendingInput || 0) + (g.pendingAskCount || 0) + (g.waitingApprovalCount || 0);
+      const running = (c.running || 0) + (b.running || 0) + (g.activeWorkers || 0);
+      if (waiting > 0) return { label: "WAITING", color: "#f59e0b", glow: "rgba(245,158,11,0.26)", mouth: "o", waiting, running };
+      if (running > 0) return { label: "RUNNING", color: "#38bdf8", glow: "rgba(56,189,248,0.24)", mouth: "w", waiting, running };
+      if ((c.completed || 0) > 0 || (b.todayTasks || 0) > 0) return { label: "READY", color: "#34d399", glow: "rgba(52,211,153,0.18)", mouth: "v", waiting, running };
+      return { label: "IDLE", color: "#2dd4bf", glow: "rgba(45,212,191,0.18)", mouth: "-", waiting, running };
+    }
+
+    function updateClock() {
+      const el = document.getElementById("clock");
+      if (snapshot?.ok && snapshot.widget?.clock?.localTime) {
+        el.textContent = snapshot.widget.clock.localTime;
+      } else {
+        const now = new Date();
+        el.textContent = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      }
+    }
+
+    function render() {
+      const st = computeState(snapshot);
+      document.documentElement.style.setProperty("--accent", st.color);
+      document.documentElement.style.setProperty("--accent-glow", st.glow);
+      document.getElementById("pet-mouth").textContent = st.mouth;
+      document.getElementById("state-label").textContent = st.label;
+      updateClock();
+
+      const w = snapshot?.widget || {};
+      const trend = w.tokenTrend || {};
+      const counts = w.counts || {};
+      const g = w.groupSummary || {};
+      const b = w.botSummary || {};
+      const focus = w.primaryFocus || null;
+      const primary = w.primarySession || null;
+      const usageToday = snapshot?.usageToday || null;
+
+      const todayTokens = Math.max(trend.todayTokens || 0, usageToday?.totalTokens || 0);
+      const lastHourTokens = trend.lastHourTokens || 0;
+      const sevenDayTokens = trend.sevenDayTokens || 0;
+
+      // Quiet meta next to state label
+      const metaEl = document.getElementById("state-meta");
+      if (snapshot && !snapshot.ok) {
+        metaEl.textContent = snapshot.error === "unauthorized" ? "检查 Token" : "重连中";
+      } else if (st.waiting > 0) {
+        metaEl.textContent = `${st.waiting} 项待确认`;
+      } else if (st.running > 0) {
+        metaEl.textContent = `${st.running} 任务执行中`;
+      } else {
+        metaEl.textContent = w.clock?.dateLabel || "";
+      }
+
+      document.getElementById("dot-0").classList.toggle("active", viewIndex === 0);
+      document.getElementById("dot-1").classList.toggle("active", viewIndex === 1);
+
+      const center = document.getElementById("center");
+      const bottom = document.getElementById("bottom");
+
+      if (viewIndex === 0) {
+        const hero = splitTokens(todayTokens);
+        const rawPoints = Array.isArray(trend.points) ? trend.points.slice(-12) : [];
+        while (rawPoints.length < 12) rawPoints.unshift({ tokens: 0 });
+        const maxPt = Math.max(1, ...rawPoints.map((p) => p.tokens || 0));
+
+        const sparkHtml = rawPoints.map((p, idx) => {
+          const v = p.tokens || 0;
+          const h = v > 0 ? Math.max(16, Math.round((v / maxPt) * 100)) : 12;
+          const cls = idx === 11 && v > 0
+            ? "now"
+            : v >= TOKEN_HOUR_HOT
+              ? "hot"
+              : v >= TOKEN_HOUR_WARM
+                ? "warm"
+                : "";
+          return `<div class="spark-bar ${cls}" style="height:${h}%"></div>`;
+        }).join("");
+
+        center.innerHTML = `
+          <div class="eyebrow">TODAY TOKENS</div>
+          <div class="hero-line">
+            <span class="hero-num">${hero.num}</span>
+            <span class="hero-unit">${hero.unit}</span>
+          </div>
+          <div class="spark-wrap">${sparkHtml}</div>
+        `;
+
+        if (st.waiting > 0) {
+          bottom.style.borderTop = "none";
+          bottom.style.paddingTop = "6px";
+          bottom.innerHTML = `
+            <div class="wait-banner">
+              <span>● ${st.waiting} 项等你确认</span>
+              <span style="font-size:16px;opacity:0.85;">轻点查看 ›</span>
+            </div>
+          `;
+        } else {
+          bottom.style.borderTop = "1px solid var(--hairline)";
+          bottom.style.paddingTop = "18px";
+          bottom.innerHTML = `
+            <div class="metric-pair">
+              <span class="m-k">1H</span>
+              <span class="m-v">${fmtTokens(lastHourTokens)}</span>
+            </div>
+            <div class="metric-pair">
+              <span class="m-k">7D</span>
+              <span class="m-v">${fmtTokens(sevenDayTokens)}</span>
+            </div>
+          `;
+        }
+      } else {
+        const title = focus?.title || primary?.title || (st.running > 0 ? "AI 团队执行中" : "当前空闲待命");
+        const detail = focus?.summary || primary?.activitySummary || primary?.activity ||
+          (snapshot && !snapshot.ok ? (snapshot.message || "无法连接 Gateway") : `今日已完成 ${b.todayTasks || counts.completed || 0} 项任务`);
+        center.innerHTML = `
+          <div class="eyebrow">ACTIVE FOCUS</div>
+          <div class="focus-title">${escapeHtml(title)}</div>
+          <div class="focus-sub">${escapeHtml(detail)}</div>
+        `;
+        bottom.style.borderTop = "1px solid var(--hairline)";
+        bottom.style.paddingTop = "18px";
+        bottom.innerHTML = `
+          <div class="metric-pair">
+            <span class="m-k">RUN</span>
+            <span class="m-v">${st.running}</span>
+          </div>
+          <div class="metric-pair">
+            <span class="m-k">WAIT</span>
+            <span class="m-v" style="color:${st.waiting > 0 ? '#fbbf24' : '#e2e8f0'}">${st.waiting}</span>
+          </div>
+          <div class="metric-pair">
+            <span class="m-k">DONE</span>
+            <span class="m-v">${counts.completed || 0}</span>
+          </div>
+        `;
+      }
+    }
+
+    // Single tap flips between Token Hero <-> Focus; long-press opens minimal calibration menu
+    const face = document.getElementById("face");
+    const qm = document.getElementById("quick-menu");
+    let pressTimer = null;
+    let longPressed = false;
+
+    face.addEventListener("pointerdown", () => {
+      longPressed = false;
+      pressTimer = setTimeout(() => {
+        longPressed = true;
+        qm.classList.add("open");
+      }, 750);
+    });
+    const cancelPress = () => {
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+    };
+    face.addEventListener("pointerup", () => {
+      cancelPress();
+      if (!longPressed) {
+        viewIndex = viewIndex === 0 ? 1 : 0;
+        render();
+      }
+    });
+    face.addEventListener("pointercancel", cancelPress);
+
+    document.querySelectorAll("[data-cutout]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cutoutPx = Number(btn.dataset.cutout);
+        localStorage.setItem("rb_cutout", String(cutoutPx));
+        applyCutout();
+        qm.classList.remove("open");
+      });
+    });
+    document.getElementById("qm-refresh").addEventListener("click", () => {
+      qm.classList.remove("open");
+      pollNow();
+    });
+    document.getElementById("qm-settings").addEventListener("click", () => {
+      qm.classList.remove("open");
+      if (window.AndroidBridge && typeof window.AndroidBridge.openSettings === "function") {
+        window.AndroidBridge.openSettings();
+      }
+    });
+    document.getElementById("qm-close").addEventListener("click", () => qm.classList.remove("open"));
+
+    // Subtle pet blink
+    setInterval(() => {
+      const pet = document.getElementById("pet");
+      pet.classList.add("blink");
+      setTimeout(() => pet.classList.remove("blink"), 150);
+    }, 4400);
+
+    // Subtle OLED burn-in drift (±3px every 50s)
+    const shifts = [[0, 0], [2, 1], [3, -1], [0, -2], [-2, -1], [-3, 1], [-1, 2]];
+    let shiftIdx = 0;
+    setInterval(() => {
+      shiftIdx = (shiftIdx + 1) % shifts.length;
+      const [dx, dy] = shifts[shiftIdx];
+      face.style.transform = `translate(${dx}px, ${dy}px)`;
+    }, 50000);
+
+    let knownUiVersion = null;
+    window.onNativeSnapshot = (rawJson) => {
+      try {
+        snapshot = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
+      } catch (err) {
+        snapshot = { ok: false, error: "parse_error", message: String(err) };
+      }
+      render();
+    };
+
+    async function pollNow() {
+      if (window.AndroidBridge && typeof window.AndroidBridge.requestSnapshot === "function") {
+        try {
+          window.AndroidBridge.requestSnapshot();
+        } catch (err) {
+          snapshot = { ok: false, error: "bridge_error", message: String(err) };
+          render();
+        }
+        return;
+      }
+      try {
+        const res = await fetch("/api/snapshot", { cache: "no-store" });
+        const data = await res.json();
+        if (data.uiVersion) {
+          if (knownUiVersion && knownUiVersion !== data.uiVersion) {
+            location.reload();
+            return;
+          }
+          knownUiVersion = data.uiVersion;
+        }
+        snapshot = data;
+      } catch (err) {
+        snapshot = { ok: false, error: "fetch_error", message: String(err) };
+      }
+      render();
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) pollNow();
+    });
+
+    pollNow();
+    setInterval(() => {
+      if (!document.hidden) pollNow();
+    }, window.AndroidBridge ? 10000 : 5000);
+    setInterval(updateClock, 10000);
+  </script>
+</body>
+</html>

@@ -50,7 +50,7 @@ void main() {
       ..multiChunk = true
       ..codeText = List.generate(600, (i) => 'final value$i = $i;\n').join();
     await _mount(tester, api);
-    await tester.tap(find.text('加载更多差异'));
+    await tester.tap(find.text('加载更多'));
     await settleCodeReader(tester);
     expect(api.cursors, [0, 300]);
     final diff = tester

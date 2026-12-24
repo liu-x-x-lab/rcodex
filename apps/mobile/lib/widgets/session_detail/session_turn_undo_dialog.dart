@@ -1,8 +1,8 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import '../../features/sessions/state/branch_access.dart';
 import '../../l10n/app_text.dart';
 import '../../models/turn_file_undo.dart';
-import '../../services/gateway_api_exception.dart';
 import '../../theme/app_theme_tokens.dart';
 import '../app_dialog.dart';
 

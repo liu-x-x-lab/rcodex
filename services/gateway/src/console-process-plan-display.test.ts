@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 
 // @ts-expect-error Console 前端模块以纯 ESM JS 编写，单测直接加载源文件验证行为。
 import {
-  compactEventText,
   sessionMessageCategory,
   sessionMessageSearchText,
   sessionMessageViews,
@@ -15,21 +14,7 @@ import {
 import { sessionConversationEntries } from "./console-assets/console-session-stages.js";
 // @ts-expect-error Console 前端模块以纯 ESM JS 编写。
 import { localizeSessionEventSummary } from "./console-assets/console-session-event-i18n.js";
-
-function loadConsoleSummaryHelpers() {
-  const source = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
-  const start = source.indexOf("const GENERIC_REASONING_TEXTS =");
-  const end = source.indexOf("function renderSessionStageView(");
-  assert.ok(start > 0 && end > start, "应能定位 Console 摘要辅助函数源码");
-  return runInNewContext(
-    `${source.slice(start, end)}\n({ sessionStagePreviewText })`,
-    {
-      compactEventText,
-    },
-  ) as {
-    sessionStagePreviewText: (view: unknown) => string;
-  };
-}
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 test("Console 计划快照支持 session-plan-updated、turn/plan/updated 与 timeline todo", () => {
   const fromPlanEvent = sessionPlanSnapshotFromMessage({
@@ -207,8 +192,7 @@ test("Console 投影 Codex reasoning 摘要并跳过空白加密 reasoning 项",
   assert.equal(views[0].details[0]?.body, "先检查事件过滤，再补齐前端渲染");
 });
 
-test("Console 过程摘要优先展示真实思考正文与焦点提示，而非笼统的思考完成", () => {
-  const { sessionStagePreviewText } = loadConsoleSummaryHelpers();
+test("Console 思考明细保留真实正文，阶段头部只展示 App 风格动作汇总与项数耗时", () => {
   const reasoningView = {
     kind: "event",
     eventType: "reasoning",
@@ -221,15 +205,34 @@ test("Console 过程摘要优先展示真实思考正文与焦点提示，而非
     "先核对线上事件日志，确认 update_steps 被当成普通工具吞掉。",
   );
 
-  const stageWithReasoning = { kind: "stage", events: [reasoningView] };
-  assert.match(sessionStagePreviewText(stageWithReasoning), /update_steps/);
+  const consoleJs = readConsoleCoreJs();
+  assert.doesNotMatch(consoleJs, /session-stage-preview/);
+  assert.match(consoleJs, /session-stage-heading/);
+  assert.match(consoleJs, /tf\("\{count\} 项", \{ count: view\.events\.length \}\)/);
+});
 
-  const stageWithFocus = {
-    kind: "stage",
-    events: [
-      reasoningView,
-      { kind: "event", eventType: "focus", label: "进度", text: "正在构建并验收 Gateway" },
-    ],
-  };
-  assert.equal(sessionStagePreviewText(stageWithFocus), "正在构建并验收 Gateway");
+test("Console 顶栏计划与流水计划去重，且计划卡片右侧与消息流对齐", () => {
+  const interactionsCss = readFileSync(
+    path.join(process.cwd(), "src/console-assets/console-session-interactions.css"),
+    "utf8",
+  );
+  const designSystemCss = readFileSync(
+    path.join(process.cwd(), "src/console-assets/console-design-system.css"),
+    "utf8",
+  );
+  const consoleJs = readConsoleCoreJs();
+
+  // 顶部计划栏不遮挡消息流（第 2 行行高 auto）、进度条可见、右侧计数与箭头齐平。
+  assert.match(designSystemCss, /:has\(#sessionPlanPanel:not\(\.hidden\)\)\s*\{[^}]*grid-template-rows:\s*minmax\(44px,\s*max-content\)\s+auto\s+0\s+0\s+minmax\(0,\s*1fr\)\s+auto;/);
+  assert.match(interactionsCss, /\.session-plan-active-step\s*\{[^}]*flex:\s*1 1 auto;/);
+  assert.match(interactionsCss, /\.session-plan-toggle strong\s*\{[^}]*margin-left:\s*auto;/);
+  assert.match(interactionsCss, /\.session-plan-panel \.session-plan-progress-track\s*\{[^}]*position:\s*static;[^}]*height:\s*2px;/);
+  assert.match(interactionsCss, /\.session-message\.plan\s*\{[^}]*max-width:\s*100%;/);
+  assert.match(interactionsCss, /\.session-plan-card-count\s*\{[^}]*justify-self:\s*end;/);
+  assert.match(interactionsCss, /\.session-plan-card-chevron\s*\{[^}]*justify-self:\s*end;/);
+  assert.match(designSystemCss, /\.session-detail-pane \.session-plan-panel\s*\{[^}]*width:\s*min\(780px,\s*calc\(100% - 56px\)\);/);
+
+  // Console 单一真相来源驱动顶部计划栏显隐与流水计划去重。
+  assert.match(consoleJs, /function activeFloatingSessionPlanSnapshot\(\)/);
+  assert.match(consoleJs, /activeFloatingPlanId:\s*(?:ctx\.)?activeFloatingSessionPlanId\(\)/);
 });

@@ -18,12 +18,14 @@ docs/archive/
 docs/superpowers/
 .claude/
 .codex/
-.agents/
+.agents/*
+!.agents/skills/
 .aws/
 .worktrees/
 .env
 *.env.local
 apps/mobile/ios/Flutter/LocalSigning.xcconfig
+apps/mobile/ios/Flutter/LocalLiveActivitySigning.xcconfig
 services/gateway/backups/
 services/gateway/plugins/store/
 
@@ -58,3 +60,14 @@ android/app/build/
 android/local.properties
 android/key.properties
 *.keystore
+
+# VM disk images and archives
+*.qcow2
+*.qcow2.*
+*.img
+*.img.*
+*.raw
+*.raw.*
+*.vmdk
+*.iso
+*.zst

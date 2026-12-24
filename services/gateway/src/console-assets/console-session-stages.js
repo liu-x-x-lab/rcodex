@@ -1,3 +1,5 @@
+import { isConsoleEnglish, t } from "./console-i18n.js?v=console-model-capabilities-20261006-provider-insights-20261007-default-model-20261007-console-workspace-git-20261008-console-file-download-20261008-console-runtime-config-20261009-extension-source-i18n-20261010-mcp-oauth-20261014-structured-questions-20261016-claude-user-extensions-20261016-dsh-token-20261016-gateway-space-update-20261019-schedule-provider-20261020-ilink-provider-20261020-schedule-recovery-20261020-ilink-onboarding-20261020-console-hierarchy-20261020-console-interactions-20261020-console-image-feedback-20261020-assistant-search-20261021-pi-direct-steer-20261028-pi-levels-20261028-create-draft-20261029-context-create-20261029-file-drawer-20261029-agent-metrics-20261102-antigravity-20261121";
+
 const MAXIMUM_FALLBACK_ELAPSED_MS = 7 * 24 * 60 * 60 * 1000;
 
 function timestampMs(value) {
@@ -108,14 +110,26 @@ function buildRoundEntries(
   turnFileCounts = {},
   turnFileChanges = {},
   turnSpeeds = {},
+  activeFloatingPlanId = "",
 ) {
-  const detachedViews = round.views.filter((view) => (
-    view?.kind === "plan"
-    || view?.kind === "generated-image"
-    || view?.kind === "schedule-draft"
-    || view?.kind === "schedule-run-result"
-    || view?.kind === "input-request"
-  ));
+  const detachedViews = round.views.filter((view) => {
+    // 顶部计划栏正在展示的进行中计划只留在顶栏，待完成或本轮结束后再在流水中呈现，避免双份重复。
+    if (
+      view?.kind === "plan"
+      && activeFloatingPlanId
+      && view.id === activeFloatingPlanId
+      && !view.isCompleted
+    ) {
+      return false;
+    }
+    return (
+      view?.kind === "plan"
+      || view?.kind === "generated-image"
+      || view?.kind === "schedule-draft"
+      || view?.kind === "schedule-run-result"
+      || view?.kind === "input-request"
+    );
+  });
   // 执行计划、图片、任务确认和调度结果都必须直接可见，不能跟随处理过程一起折叠。
   const stageCandidateViews = round.views.filter((view) => (
     view?.kind !== "plan"
@@ -279,12 +293,13 @@ export function sessionConversationEntries(views, options = {}) {
     rounds.push(currentRound);
   }
 
+  const activeFloatingPlanId = String(options.activeFloatingPlanId || "").trim();
   const leadingEntries = leadingViews.length > 0
     ? buildRoundEntries({
         user: null,
         views: leadingViews,
         closedByNextUser: rounds.length > 0,
-      }, now, rounds.length === 0 ? options.sessionStatus : "", options.turnFileCounts, options.turnFileChanges, options.turnSpeeds)
+      }, now, rounds.length === 0 ? options.sessionStatus : "", options.turnFileCounts, options.turnFileChanges, options.turnSpeeds, activeFloatingPlanId)
     : [];
 
   return [
@@ -296,6 +311,7 @@ export function sessionConversationEntries(views, options = {}) {
       options.turnFileCounts,
       options.turnFileChanges,
       options.turnSpeeds,
+      activeFloatingPlanId,
     )),
   ];
 }
@@ -367,26 +383,97 @@ export function filterSessionConversationEntries(entries, options = {}) {
   return result;
 }
 
+/**
+ * 对齐 App 端 SessionProcessSummary：提取阶段内最多 2 类代表性动作，用于双语汇总标题。
+ */
+function unwrapShellCommand(command) {
+  let text = typeof command === "string" ? command.trim() : "";
+  if (text.length > 4096) return text;
+  const wrapped = /^(?:\/bin\/)?(?:bash|sh) -lc (['"])([\s\S]*)\1$/.exec(text);
+  if (wrapped) text = wrapped[2].trim();
+  return text;
+}
+
+function stageEventProcessKind(event, category) {
+  if (!event) return "generic";
+  if (category === "approval" || event.eventType === "approval") return "approval";
+  if (event.eventType === "reasoning" || event.piEventType === "reasoning") return "reasoning";
+  switch (event.toolType) {
+    case "fetch":
+      return "network";
+    case "shell":
+    case "hook":
+      return /^(?:curl|wget)(?:\s|$)/i.test(unwrapShellCommand(event.command)) ? "network" : "command";
+    case "read":
+    case "write":
+    case "edit":
+    case "file-change":
+      return "file";
+    case "search":
+      return "search";
+    case "subagent":
+      return "subagent";
+    default:
+      break;
+  }
+  if (event.label === "Curl" || event.label === "抓取") return "network";
+  if (event.label === "Git" || event.eventType === "tool-call" || category === "command") return "command";
+  if (category === "file") return "file";
+  return "generic";
+}
+
+const STAGE_PROCESS_KIND_LABELS = {
+  command: { zh: "执行命令", en: "Run command" },
+  file: { zh: "处理文件", en: "Handle files" },
+  search: { zh: "搜索内容", en: "Search content" },
+  network: { zh: "获取信息", en: "Fetch information" },
+  subagent: { zh: "协作 Agent", en: "Collaborate with Agent" },
+  reasoning: { zh: "分析任务", en: "Analyze task" },
+  approval: { zh: "授权申请", en: "Approval request" },
+  generic: { zh: "处理任务", en: "Process task" },
+};
+
+function translateStageProcessKind(kind, translate, english) {
+  const entry = STAGE_PROCESS_KIND_LABELS[kind] || STAGE_PROCESS_KIND_LABELS.generic;
+  const translated = translate(entry.zh);
+  // 兼容旧版缓存的 console-i18n.js：英文模式下若未命中词典则回退到内置英文译文。
+  return english && translated === entry.zh ? entry.en : translated;
+}
+
+export function summarizeSessionStageTitle(events, resolveCategory, options = {}) {
+  const translate = typeof options.translate === "function" ? options.translate : t;
+  const english = typeof options.isEnglish === "boolean" ? options.isEnglish : isConsoleEnglish();
+  const kinds = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    const category = typeof resolveCategory === "function" ? resolveCategory(event) : "";
+    const kind = stageEventProcessKind(event, category);
+    // 具体动作优先占用摘要槽位，仅当全部为泛化事件时才回退为“处理任务”。
+    if (kind === "generic") continue;
+    if (!kinds.includes(kind)) {
+      kinds.push(kind);
+      if (kinds.length >= 2) break;
+    }
+  }
+  const labels = (kinds.length ? kinds : ["generic"]).map(
+    (kind) => translateStageProcessKind(kind, translate, english),
+  );
+  return labels.join(english ? ", " : "、");
+}
+
 export function formatSessionStageElapsed(elapsedMs) {
   if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
     return "";
   }
   const totalSeconds = Math.floor(elapsedMs / 1000);
-  const english = isConsoleEnglish();
   if (totalSeconds < 60) {
-    return english ? `${totalSeconds}s` : `${totalSeconds}秒`;
+    return `${totalSeconds}s`;
   }
   const totalMinutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   if (totalMinutes < 60) {
-    return english
-      ? `${totalMinutes}m${seconds > 0 ? ` ${seconds}s` : ""}`
-      : seconds > 0 ? `${totalMinutes}分${seconds}秒` : `${totalMinutes}分`;
+    return `${totalMinutes}m${seconds > 0 ? ` ${seconds}s` : ""}`;
   }
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return english
-    ? `${hours}h${minutes > 0 ? ` ${minutes}m` : ""}`
-    : minutes > 0 ? `${hours}小时${minutes}分` : `${hours}小时`;
+  return `${hours}h${minutes > 0 ? ` ${minutes}m` : ""}`;
 }
-import { isConsoleEnglish } from "./console-i18n.js?v=console-model-capabilities-20261006-provider-insights-20261007-default-model-20261007-console-workspace-git-20261008-console-file-download-20261008-console-runtime-config-20261009-extension-source-i18n-20261010-mcp-oauth-20261014-structured-questions-20261016-claude-user-extensions-20261016-dsh-token-20261016-gateway-space-update-20261019-schedule-provider-20261020-ilink-provider-20261020-schedule-recovery-20261020-ilink-onboarding-20261020-console-hierarchy-20261020-console-interactions-20261020-console-image-feedback-20261020-assistant-search-20261021-pi-direct-steer-20261028-pi-levels-20261028-create-draft-20261029-context-create-20261029-file-drawer-20261029-agent-metrics-20261102-antigravity-20261121";

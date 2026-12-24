@@ -13,19 +13,19 @@ import type {
 
 const NOW = "2026-08-23T00:00:00.000Z";
 
-function withTemporaryDirectory(
-  callback: (directory: string) => void,
-): void {
+async function withTemporaryDirectory(
+  callback: (directory: string) => Promise<void>,
+): Promise<void> {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rcodex-schedule-"));
   try {
-    callback(directory);
+    await callback(directory);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 }
 
-test("GatewayPersistence 分文件保存调度数据", () => {
-  withTemporaryDirectory((directory) => {
+test("GatewayPersistence 分文件保存调度数据", async () => {
+  await withTemporaryDirectory(async (directory) => {
     const persistence = new GatewayPersistence(directory);
     const schedule: ScheduleDefinition = {
       id: "schedule-1",
@@ -77,13 +77,14 @@ test("GatewayPersistence 分文件保存调度数据", () => {
     assert.deepEqual(persistence.loadScheduleDrafts(), [draft]);
     assert.deepEqual(persistence.loadScheduleRuns(), [run]);
     assert.deepEqual(persistence.loadNotificationOutbox(), []);
+    await persistence.flushPendingWrites();
     assert.ok(fs.existsSync(path.join(directory, "schedules.json")));
     assert.ok(fs.existsSync(path.join(directory, "schedule-runs.json")));
   });
 });
 
-test("通知渠道文件使用 0600 且损坏时降级为空", () => {
-  withTemporaryDirectory((directory) => {
+test("通知渠道文件使用 0600 且损坏时降级为空", async () => {
+  await withTemporaryDirectory(async (directory) => {
     const persistence = new GatewayPersistence(directory);
     const channel: NotificationChannel = {
       id: "channel-1",
@@ -98,6 +99,7 @@ test("通知渠道文件使用 0600 且损坏时降级为空", () => {
     };
 
     persistence.saveNotificationChannels([channel]);
+    await persistence.flushPendingWrites();
     const filePath = path.join(directory, "notification-channels.json");
     assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
     assert.deepEqual(persistence.loadNotificationChannels(), [channel]);

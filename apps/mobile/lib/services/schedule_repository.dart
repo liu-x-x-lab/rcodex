@@ -45,6 +45,8 @@ class ScheduleRepository {
     int offset = 0,
     String status = '',
     String search = '',
+    String? targetBotId,
+    String? targetGroupId,
   }) async {
     final data = await api.scheduleRequest(
       config,
@@ -54,6 +56,10 @@ class ScheduleRepository {
         'limit': '50',
         if (status.isNotEmpty) 'status': status,
         if (search.isNotEmpty) 'search': search,
+        if (targetBotId != null && targetBotId.trim().isNotEmpty)
+          'targetBotId': targetBotId.trim(),
+        if (targetGroupId != null && targetGroupId.trim().isNotEmpty)
+          'targetGroupId': targetGroupId.trim(),
       },
     );
     final items = scheduleObjects(

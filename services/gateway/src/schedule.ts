@@ -13,6 +13,8 @@ export const SCHEDULE_EXECUTION_MODES = [
   "assistant",
   "development",
   "heartbeat",
+  "taskbot",
+  "botgroup",
 ] as const;
 
 export type ScheduleExecutionMode =
@@ -58,6 +60,16 @@ export interface ScheduleInput {
   prompt: string;
   workspacePath?: string;
   targetSessionId?: string;
+  /** executionMode="taskbot" 必填的目标小助手 ID。 */
+  targetBotId?: string;
+  /** 展示用目标小助手名称快照，由服务端校验时回填。 */
+  targetBotName?: string;
+  /** executionMode="botgroup" 必填的目标协作群 ID。 */
+  targetGroupId?: string;
+  /** 展示用目标协作群名称快照，由服务端校验时回填。 */
+  targetGroupName?: string;
+  /** executionMode="botgroup" 可选显式 @ 成员 botId 列表（最多 10 个）。 */
+  targetMentions?: string[];
   skillName?: string;
   providerConfigId?: string;
   providerDisplayName?: string;
@@ -180,6 +192,7 @@ const MAX_NAME_LENGTH = 120;
 const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_PROMPT_LENGTH = 20_000;
 const MAX_NOTIFICATION_CHANNELS = 5;
+const MAX_TARGET_MENTIONS = 10;
 const MIN_INTERVAL_SECONDS = 300;
 const MAX_RUNTIME_SECONDS = 3_600;
 const DEFAULT_RUNTIME_SECONDS = 900;
@@ -262,7 +275,13 @@ function parseTimezone(value: unknown): string {
 }
 
 function parseExecutionMode(value: unknown): ScheduleExecutionMode {
-  if (value === "assistant" || value === "development" || value === "heartbeat") {
+  if (
+    value === "assistant"
+    || value === "development"
+    || value === "heartbeat"
+    || value === "taskbot"
+    || value === "botgroup"
+  ) {
     return value;
   }
   throw new Error("schedule_execution_mode_unsupported");
@@ -351,6 +370,22 @@ function parseNotificationChannelIds(value: unknown): string[] {
   return [...new Set(channelIds)];
 }
 
+function parseTargetMentions(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error("schedule_target_mentions_invalid");
+  }
+  if (value.length > MAX_TARGET_MENTIONS) {
+    throw new Error("schedule_target_mentions_limit_exceeded");
+  }
+  const normalized = value
+    .map((item) => requiredString(item, "schedule_target_mentions_invalid", 120))
+    .filter(Boolean);
+  return normalized.length > 0 ? [...new Set(normalized)] : undefined;
+}
+
 function parseSkillName(input: Record<string, unknown>): string | undefined {
   if (input.skillNames !== undefined) {
     if (!Array.isArray(input.skillNames)) {
@@ -399,6 +434,27 @@ export function parseScheduleInput(
     "schedule_target_session_invalid",
     200,
   );
+  const targetBotId = optionalString(
+    input.targetBotId,
+    "schedule_target_bot_invalid",
+    120,
+  );
+  const targetBotName = optionalString(
+    input.targetBotName,
+    "schedule_target_bot_name_invalid",
+    120,
+  );
+  const targetGroupId = optionalString(
+    input.targetGroupId,
+    "schedule_target_group_invalid",
+    120,
+  );
+  const targetGroupName = optionalString(
+    input.targetGroupName,
+    "schedule_target_group_name_invalid",
+    120,
+  );
+  const targetMentions = parseTargetMentions(input.targetMentions);
   const skillName = parseSkillName(input);
   if (input.notificationMode !== undefined && input.notificationMode !== "none" && input.notificationMode !== "channels") {
     throw new Error("schedule_notification_mode_invalid");
@@ -410,6 +466,9 @@ export function parseScheduleInput(
     }
     if (targetSessionId) {
       throw new Error("schedule_target_session_not_allowed");
+    }
+    if (targetBotId || targetGroupId) {
+      throw new Error("schedule_target_not_allowed");
     }
     if (skillName) {
       throw new Error("schedule_skill_not_allowed");
@@ -429,6 +488,9 @@ export function parseScheduleInput(
     if (targetSessionId) {
       throw new Error("schedule_target_session_not_allowed");
     }
+    if (targetBotId || targetGroupId) {
+      throw new Error("schedule_target_not_allowed");
+    }
     if (
       input.permissionMode !== undefined
       && input.permissionMode !== "auto"
@@ -443,6 +505,48 @@ export function parseScheduleInput(
     }
     if (!targetSessionId) {
       throw new Error("schedule_target_session_required");
+    }
+    if (targetBotId || targetGroupId) {
+      throw new Error("schedule_target_not_allowed");
+    }
+    if (workspacePath) {
+      throw new Error("schedule_workspace_not_allowed");
+    }
+    if (skillName) {
+      throw new Error("schedule_skill_not_allowed");
+    }
+    if (input.permissionMode !== undefined) {
+      throw new Error("schedule_permission_mode_not_allowed");
+    }
+  }
+
+  if (executionMode === "taskbot") {
+    if (!targetBotId) {
+      throw new Error("schedule_target_bot_required");
+    }
+    if (targetGroupId || targetSessionId) {
+      throw new Error("schedule_target_conflict");
+    }
+    if (workspacePath) {
+      throw new Error("schedule_workspace_not_allowed");
+    }
+    if (skillName) {
+      throw new Error("schedule_skill_not_allowed");
+    }
+    if (input.permissionMode !== undefined) {
+      throw new Error("schedule_permission_mode_not_allowed");
+    }
+  }
+
+  if (executionMode === "botgroup") {
+    if (deliveryMode) {
+      throw new Error("schedule_delivery_mode_not_allowed");
+    }
+    if (!targetGroupId) {
+      throw new Error("schedule_target_group_required");
+    }
+    if (targetBotId || targetSessionId) {
+      throw new Error("schedule_target_conflict");
     }
     if (workspacePath) {
       throw new Error("schedule_workspace_not_allowed");
@@ -479,11 +583,16 @@ export function parseScheduleInput(
     name,
     description,
     executionMode,
-    deliveryMode: executionMode === "assistant" ? deliveryMode : undefined,
+    deliveryMode: executionMode === "assistant" || executionMode === "taskbot" ? deliveryMode : undefined,
     trigger,
     prompt,
     workspacePath: executionMode === "development" ? workspacePath : undefined,
     targetSessionId: executionMode === "heartbeat" ? targetSessionId : undefined,
+    targetBotId: executionMode === "taskbot" ? targetBotId : undefined,
+    targetBotName: executionMode === "taskbot" ? targetBotName : undefined,
+    targetGroupId: executionMode === "botgroup" ? targetGroupId : undefined,
+    targetGroupName: executionMode === "botgroup" ? targetGroupName : undefined,
+    targetMentions: executionMode === "botgroup" ? targetMentions : undefined,
     skillName: executionMode === "development" ? skillName : undefined,
     providerConfigId: optionalString(input.providerConfigId, "schedule_provider_invalid", 160),
     providerDisplayName: optionalString(input.providerDisplayName, "schedule_provider_name_invalid", 200),

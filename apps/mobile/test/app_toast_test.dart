@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/theme/app_floating_style.dart';
+import 'package:remote_vibecoding_mobile/theme/app_theme_factory.dart';
+import 'package:remote_vibecoding_mobile/theme/app_theme_tokens.dart';
 import 'package:remote_vibecoding_mobile/widgets/app_toast.dart';
 
 void main() {
@@ -116,11 +119,10 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('轻量 Toast 使用中性表面和紧凑路径图标', (tester) async {
+  testWidgets('轻量 Toast 复用暖纸/暖炭悬浮胶囊材质且置于悬浮顶栏下方', (tester) async {
     late BuildContext pageContext;
-    final theme = ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF46646E)),
-    );
+    final theme = AppThemeFactory.warmPaper();
+    final tokens = theme.extension<AppThemeTokens>()!;
     await tester.pumpWidget(
       MaterialApp(
         theme: theme,
@@ -142,12 +144,24 @@ void main() {
     );
     await tester.pump();
 
+    final surface = tester.widget<DecoratedBox>(
+      find.byKey(const ValueKey('app-toast-quiet-surface')),
+    );
+    final decoration = surface.decoration as BoxDecoration;
+    expect(decoration.color, AppFloatingStyle.floatingChip(tokens).color);
+    expect(decoration.borderRadius, BorderRadius.circular(999));
+
     final material = tester.widget<Material>(
       find.byKey(const ValueKey('app-toast')),
     );
-    expect(material.color, theme.colorScheme.surfaceContainerHigh);
+    expect(material.color, Colors.transparent);
     expect(material.elevation, 0);
     expect(find.byIcon(Icons.alt_route_rounded), findsOneWidget);
+
+    final topLeft = tester.getTopLeft(
+      find.byKey(const ValueKey('app-toast-quiet-surface')),
+    );
+    expect(topLeft.dy, greaterThanOrEqualTo(AppFloatingStyle.toolbarHeight + 8));
 
     AppToast.dismiss(notificationId: 'relay-connection');
     await tester.pump();

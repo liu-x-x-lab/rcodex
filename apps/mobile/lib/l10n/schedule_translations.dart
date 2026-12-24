@@ -54,6 +54,8 @@ const scheduleEnglish = <String, String>{
   '加载更多记录': 'Load more runs',
   '加载更早过程': 'Load earlier activity',
   '助手任务': 'Assistant',
+  '智能体任务': 'Agent task',
+  '智能体定时任务': 'Agent schedules',
   '单次': 'Once',
   '发送中': 'Sending',
   '发送失败': 'Delivery failed',

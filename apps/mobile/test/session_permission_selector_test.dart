@@ -17,13 +17,13 @@ void main() {
     expect(sessionPermissionModeLabel('full'), '完全访问');
   });
 
-  testWidgets('权限底部弹层展示三档并返回选择结果', (tester) async {
+  testWidgets('权限锚定浮层展示三档并返回选择结果', (tester) async {
     String? selected;
     await tester.pumpWidget(
       MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: FilledButton(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FilledButton(
               onPressed: () async {
                 selected = await showSessionPermissionModeSheet(
                   context: context,
@@ -44,7 +44,7 @@ void main() {
     expect(find.text('请求批准'), findsOneWidget);
     expect(find.text('帮我批准'), findsOneWidget);
     expect(find.text('完全访问'), findsOneWidget);
-    expect(find.text('将在下一轮任务生效'), findsOneWidget);
+    expect(find.text('将在下一轮生效'), findsOneWidget);
 
     await tester.tap(find.text('帮我批准'));
     await tester.pumpAndSettle();
@@ -188,21 +188,21 @@ void main() {
     );
     expect(
       button.constraints,
-      const BoxConstraints.tightFor(width: 36, height: 36),
+      const BoxConstraints.tightFor(width: 44, height: 44),
     );
     expect(
       tester.getSize(find.byKey(const ValueKey('session-permission-selector'))),
-      const Size.square(36),
+      const Size.square(44),
     );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('权限底部弹层使用与入口一致的三档盾牌', (tester) async {
+  testWidgets('权限锚定浮层使用与入口一致的三档盾牌', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: FilledButton(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FilledButton(
               onPressed: () => showSessionPermissionModeSheet(
                 context: context,
                 permissionMode: 'ask',

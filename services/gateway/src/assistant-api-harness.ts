@@ -1,3 +1,4 @@
+import { sessionLocation } from "./llm-location.js";
 import { createHash, randomUUID } from "node:crypto";
 import { streamAssistantResponse } from "./assistant-api-client.js";
 import { AssistantApiError, assistantFailure } from "./assistant-api-errors.js";
@@ -112,7 +113,9 @@ export async function runAssistantHarness(input: {
       ? tools.filter((tool) => !["remember", "memory_search", "forget_memory"].includes(tool.name)) : tools;
     const needsSearch = policy.requiresSearch && !stats.searchSuccessCount && !stats.reusedSearchCount;
     let roundText = "";
-    const result = await streamAssistantResponse({ baseUrl: provider.baseUrl, apiKey: provider.apiKey!,
+    const result = await streamAssistantResponse({
+        telemetry: { sourceType:"session", ...sessionLocation(session, ""), sourceLabel:"助手对话", operation:"assistant_api", runtimeEngine:"lightweight", jumpTarget:{kind:"session",id:session.id}, reasoningEffort:session.reasoningEffort },
+        baseUrl: provider.baseUrl, apiKey: provider.apiKey!,
       model: session.modelOverride!, instructions: memory && !memoryDisabled ? `${instructions}\n长期记忆：\n${memory}` : instructions,
       messages, tools: requestTools, signal,
       reasoningEffort: session.reasoningEffort, serviceTier: session.serviceTier, fetch: input.fetch,
@@ -126,6 +129,30 @@ export async function runAssistantHarness(input: {
         }
       },
       onText: (delta) => { roundText += delta; if (!needsSearch) publish(delta); },
+      onUsage: (usage) => {
+        // 直连对话每次模型请求独立计费，以 delta 事件写入统一账本与会话快照。
+        const inputTokens = Math.max(0, Math.trunc(usage.inputTokens ?? 0));
+        const outputTokens = Math.max(0, Math.trunc(usage.outputTokens ?? 0));
+        const cachedInputTokens = Math.min(inputTokens, Math.max(0, Math.trunc(usage.cachedInputTokens ?? 0)));
+        const totalTokens = inputTokens + outputTokens;
+        if (totalTokens <= 0) return;
+        const block = {
+          totalTokens,
+          inputTokens,
+          cachedInputTokens,
+          outputTokens,
+          reasoningOutputTokens: 0,
+        };
+        input.event("thread/tokenUsage/updated", {
+          sourceProvider: "assistant-api",
+          tokenUsage: {
+            mode: "delta",
+            total: block,
+            last: block,
+            turnUsage: block,
+          },
+        });
+      },
     });
     signal.throwIfAborted();
     stats.response = result.diagnostics;

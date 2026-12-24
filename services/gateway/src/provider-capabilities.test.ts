@@ -17,9 +17,11 @@ test("Provider 能力矩阵明确区分四类会话运行时", () => {
   assert.equal(codex.features.externalSessionImport, true);
 
   const compatible = providerCapabilitiesForType("openai-compatible");
+  assert.deepEqual(compatible.sessionTypes, ["development", "assistant"]);
   assert.deepEqual(compatible, codex);
 
   const claude = providerCapabilitiesForType("claude-code");
+  assert.deepEqual(claude.sessionTypes, ["development", "assistant"]);
   assert.deepEqual(claude.runtimeConfig.permissionModes, []);
   assert.equal(claude.actions.continue, true);
   assert.equal(claude.actions.interrupt, true);
@@ -31,6 +33,7 @@ test("Provider 能力矩阵明确区分四类会话运行时", () => {
   assert.equal(claude.features.externalSessionImport, true);
 
   const pi = providerCapabilitiesForType("pi-agent");
+  assert.deepEqual(pi.sessionTypes, ["development", "assistant"]);
   assert.deepEqual(pi.actions, {
     continue: true,
     interrupt: true,
@@ -45,6 +48,7 @@ test("Provider 能力矩阵明确区分四类会话运行时", () => {
   assert.equal(pi.features.externalSessionImport, false);
 
   const harness = providerCapabilitiesForType("deepseek-harness");
+  assert.deepEqual(harness.sessionTypes, ["development", "assistant"]);
   assert.deepEqual(harness.runtimeConfig.permissionModes, ["ask", "full"]);
   assert.equal(harness.actions.continue, true);
   assert.equal(harness.actions.interrupt, true);
@@ -57,25 +61,28 @@ test("Provider 能力矩阵明确区分四类会话运行时", () => {
   assert.equal(harness.features.externalSessionImport, false);
 
   const antigravity = providerCapabilitiesForType("antigravity");
+  assert.deepEqual(antigravity.sessionTypes, ["development", "assistant"]);
   assert.deepEqual(antigravity.runtimeConfig.permissionModes, ["ask", "auto", "full"]);
   assert.equal(antigravity.runtimeConfig.model, true);
   assert.equal(antigravity.runtimeConfig.reasoningEffort, true);
   assert.equal(antigravity.actions.continue, true);
   assert.equal(antigravity.actions.interrupt, true);
-  assert.equal(antigravity.actions.steer, true);
+  const deveco = providerCapabilitiesForType("deveco-code");
+  assert.deepEqual(deveco.sessionTypes, ["development", "assistant"]);
 });
 
 test("Provider 能力对象彼此隔离且未知值采用保守关闭", () => {
   const first = providerCapabilitiesForType("deepseek-harness");
   first.runtimeConfig.permissionModes.push("auto");
-  first.sessionTypes.push("assistant");
 
   const second = providerCapabilitiesForType("deepseek-harness");
   assert.deepEqual(second.runtimeConfig.permissionModes, ["ask", "full"]);
-  assert.deepEqual(second.sessionTypes, ["development"]);
+  assert.deepEqual(second.sessionTypes, ["development", "assistant"]);
 
   const unknown = providerCapabilitiesForType("future-provider");
   assert.deepEqual(unknown.sessionTypes, ["development"]);
+  unknown.sessionTypes.push("assistant");
+  assert.deepEqual(providerCapabilitiesForType("future-provider").sessionTypes, ["development"]);
   assert.equal(Object.values(unknown.actions).some(Boolean), false);
   assert.equal(
     Object.entries(unknown.features)

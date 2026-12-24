@@ -1,0 +1,328 @@
+/* 会话区悬浮工具窗增强：自适应大视野、紧凑桌面文件行、三向拖拽缩放、一键放大/还原、阅读器内置目录栏。 */
+
+.session-tool-layer.has-expanded-float {
+  place-items: center;
+}
+
+.session-tool-layer.is-resizing-float {
+  user-select: none;
+}
+
+/* 自适应大视野默认尺寸：放开原 390px / 560px 硬上限，优先贴合当前会话区可用高度，并尊重拖拽记忆值。 */
+.session-workbench .session-tool-layer .session-file-drawer {
+  width: min(var(--tool-float-w, clamp(350px, 30vw, 440px)), 100%);
+  height: min(var(--tool-float-h, min(76vh, 100%)), 100%);
+  max-height: 100%;
+}
+
+.session-tool-layer .session-file-reader,
+.session-tool-layer .workspace-git-diff {
+  width: min(var(--tool-float-w, clamp(780px, 74vw, 1140px)), 100%);
+  height: min(var(--tool-float-h, min(82vh, 100%)), 100%);
+  max-height: 100%;
+}
+
+.session-tool-layer .session-drawer.is-git {
+  width: min(var(--tool-float-w, clamp(360px, 32vw, 460px)), 100%);
+  height: min(var(--tool-float-h, min(76vh, 100%)), 100%);
+  max-height: 100%;
+}
+
+.session-tool-layer .session-drawer:not(.is-git) {
+  width: min(var(--tool-float-w, 340px), 100%);
+  max-height: min(var(--tool-float-h, min(76vh, 100%)), 100%);
+}
+
+.session-tool-layer .session-drawer:is([data-tool="details"], [data-tool="usage"]) {
+  width: min(var(--tool-float-w, 320px), 100%);
+}
+
+.session-tool-layer .session-drawer[data-tool="pending"] {
+  width: min(var(--tool-float-w, 380px), 100%);
+}
+
+.session-tool-layer .session-agent-detail-drawer {
+  width: min(var(--tool-float-w, clamp(440px, 38vw, 580px)), 100%);
+  height: min(var(--tool-float-h, min(76vh, 100%)), 100%);
+  max-height: 100%;
+}
+
+/* 桌面鼠标端文件树行高更紧凑（同屏多显示约一倍条目），触屏保留 44px 触摸热区。 */
+.session-file-drawer .session-file-row,
+.session-file-reader-sidebar .session-file-row {
+  position: relative;
+  min-height: 34px;
+  padding: 4px 24px 4px 8px;
+}
+
+.session-file-drawer .session-file-row::after,
+.session-file-reader-sidebar .session-file-row::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  top: 13px;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid var(--text-muted);
+  border-bottom: 1px solid var(--text-muted);
+  transform: rotate(-45deg);
+}
+
+.session-file-drawer .session-file-row[aria-expanded="true"]::after,
+.session-file-reader-sidebar .session-file-row[aria-expanded="true"]::after {
+  transform: rotate(45deg);
+}
+
+.session-file-reader-sidebar .session-file-row.directory:not(:has(.session-file-meta)) .session-file-icon {
+  grid-row: 1;
+}
+
+.session-file-reader-sidebar .session-file-row.directory:not(:has(.session-file-meta)) {
+  gap: 0 8px;
+}
+
+@media (pointer: coarse) {
+  .session-file-drawer .session-file-row,
+  .session-file-reader-sidebar .session-file-row {
+    min-height: 44px;
+  }
+
+  .session-file-drawer .session-file-row::after,
+  .session-file-reader-sidebar .session-file-row::after {
+    top: 17px;
+  }
+}
+
+/* 一键放大模式：铺满当前会话区形成宽敞大悬浮窗，仍不挤占消息流排版。 */
+.session-tool-layer > .is-expanded,
+.session-workbench .session-tool-layer .session-file-drawer.is-expanded,
+.session-tool-layer .session-drawer.is-expanded,
+.session-tool-layer .session-file-reader.is-expanded,
+.session-tool-layer .workspace-git-diff.is-expanded,
+.session-tool-layer .session-agent-detail-drawer.is-expanded {
+  width: min(1440px, 100%);
+  height: 100%;
+  max-height: 100%;
+  box-shadow: var(--claw-dialog-shadow);
+}
+
+.session-tool-layer > .is-expanded .session-float-resize-handle {
+  display: none;
+}
+
+/* 顶部放大/还原按钮与目录切换按钮。 */
+.session-float-expand-btn,
+.session-file-reader-tree-toggle {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.session-float-expand-btn svg,
+.session-file-reader-tree-toggle svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-float-expand-btn.active,
+.session-file-reader-tree-toggle.active {
+  background: var(--surface-active);
+  color: var(--primary);
+}
+
+.session-drawer-header .session-float-expand-btn,
+.session-agent-detail-header .session-float-expand-btn {
+  margin-left: auto;
+}
+
+.session-drawer-header:has(#sessionGitRefresh:not(.hidden)) .session-float-expand-btn {
+  margin-left: 0;
+}
+
+/* 阅读器顶部工具栏纳入左侧目录切换与右侧放大按钮。 */
+.session-file-reader-drawer .session-file-reader-toolbar {
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+  align-items: center;
+}
+
+/* 阅读器主体支持单栏阅读与「左目录树 + 右代码」双栏同窗联动。 */
+.session-file-reader-content {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.session-file-reader.has-tree-sidebar .session-file-reader-content {
+  grid-template-columns: clamp(220px, 26%, 300px) minmax(0, 1fr);
+}
+
+.session-file-reader-sidebar {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.session-file-reader-sidebar[hidden] {
+  display: none;
+}
+
+.session-file-reader-sidebar .session-file-browser {
+  display: grid;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.session-file-reader-sidebar .session-file-tree {
+  display: block;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.session-file-reader-sidebar .session-file-search input {
+  border: 1px solid var(--border);
+  background: var(--surface-section);
+}
+
+/* 三向拖拽缩放热区：左边缘调宽、底边缘调高、左下角斜向同时调整。 */
+.session-float-resize-handle {
+  position: absolute;
+  z-index: 4;
+  touch-action: none;
+}
+
+.session-float-resize-handle.is-left {
+  inset: 0 auto 12px 0;
+  width: 7px;
+  cursor: ew-resize;
+}
+
+.session-float-resize-handle.is-bottom {
+  inset: auto 0 0 12px;
+  height: 7px;
+  cursor: ns-resize;
+}
+
+.session-float-resize-handle.is-corner {
+  inset: auto auto 0 0;
+  width: 14px;
+  height: 14px;
+  cursor: nesw-resize;
+}
+
+.session-float-resize-handle::after {
+  content: "";
+  position: absolute;
+  opacity: 0;
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  border-radius: 999px;
+  transition: opacity 150ms ease;
+}
+
+.session-float-resize-handle.is-left::after {
+  left: 1px;
+  top: 50%;
+  width: 3px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+.session-float-resize-handle.is-bottom::after {
+  bottom: 1px;
+  left: 50%;
+  height: 3px;
+  width: 44px;
+  transform: translateX(-50%);
+}
+
+.session-float-resize-handle.is-corner::after {
+  left: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  background: transparent;
+  border-left: 2px solid color-mix(in srgb, var(--primary) 62%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--primary) 62%, transparent);
+  border-radius: 0 0 0 3px;
+}
+
+.session-float-resize-handle:hover::after,
+.is-resizing .session-float-resize-handle::after {
+  opacity: 1;
+}
+
+.session-tool-layer > .is-resizing {
+  transition: none;
+}
+
+/* 窄屏或粗触屏回落全宽悬浮并隐藏拖拽手柄，阅读器目录栏改为上方折叠列表。 */
+@media (max-width: 900px) {
+  .session-file-reader-drawer .session-file-reader-toolbar {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .session-file-reader-drawer .session-float-expand-btn {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .session-file-reader-drawer .session-file-reader-close {
+    grid-column: 4;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .session-workbench .session-tool-layer .session-file-drawer,
+  .session-tool-layer .session-file-reader,
+  .session-tool-layer .workspace-git-diff,
+  .session-tool-layer .session-drawer,
+  .session-tool-layer .session-agent-detail-drawer {
+    width: 100%;
+    height: min(84vh, 100%);
+  }
+
+  .session-file-reader.has-tree-sidebar .session-file-reader-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(160px, 38%) minmax(0, 1fr);
+  }
+
+  .session-file-reader-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .session-float-resize-handle {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .session-float-resize-handle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-float-resize-handle::after {
+    transition: none;
+  }
+}

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../di/app_scope.dart';
 import '../l10n/app_text.dart';
 import '../models/runtime_model_catalog.dart';
 import '../theme/app_theme_tokens.dart';
@@ -75,7 +76,7 @@ class _SessionRuntimeModelPanelState extends State<SessionRuntimeModelPanel> {
             widget.models.indexWhere((model) => model.id == selected),
           );
     // 只在首次打开时定位当前模型，避免每次输入关键词或刷新都抢走滚动位置。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    AppScope.read(context).binding.addPostFrameCallback((_) {
       if (mounted && _scrollController.hasClients && _query.isEmpty) {
         _scrollController.jumpTo(
           rowExtents

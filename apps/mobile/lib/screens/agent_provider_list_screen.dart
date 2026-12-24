@@ -2,19 +2,27 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme_tokens.dart';
+import 'botgroup_settings_screen.dart';
 import '../l10n/app_text.dart';
 import '../models/agent_provider_config.dart';
 import '../models/auth_config.dart';
-import '../services/agent_provider_repository.dart';
-import '../services/gateway_api.dart';
-import '../services/gateway_api_exception.dart';
+import '../models/provider_presets.dart';
+import '../models/runtime_settings.dart';
 import '../widgets/agent_provider_card.dart';
-import '../widgets/app_floating_app_bar.dart';
-import '../widgets/settings_scaffold.dart';
 import '../widgets/agent_provider_type_sheet.dart';
+import '../widgets/app_floating_app_bar.dart';
+import '../widgets/app_toast.dart';
+import '../widgets/provider_preset_card.dart';
+import '../widgets/provider_preset_quick_sheet.dart';
+import '../widgets/settings_scaffold.dart';
 import '../widgets/settings_ui.dart';
 import 'agent_provider_edit_screen.dart';
+import 'cli_runtime_screen.dart';
 import 'codex_provider_import_screen.dart';
+import '../features/providers/state/agent_provider_list_controller.dart';
+import '../routing/app_router.dart';
+part '../features/providers/ui/agent_provider_sections.dart';
 
 class AgentProviderListScreen extends StatefulWidget {
   const AgentProviderListScreen({
@@ -23,12 +31,15 @@ class AgentProviderListScreen extends StatefulWidget {
     required this.config,
     this.gatewayApi = const GatewayApi(),
     this.repository,
+    this.loadRuntimes,
   });
 
   final String namespaceId;
   final AuthConfig config;
   final GatewayApi gatewayApi;
   final AgentProviderRepository? repository;
+  final Future<List<ManagedRuntimeStatusModel>> Function(AuthConfig config)?
+  loadRuntimes;
 
   @override
   State<AgentProviderListScreen> createState() =>
@@ -36,210 +47,217 @@ class AgentProviderListScreen extends StatefulWidget {
 }
 
 class _AgentProviderListScreenState extends State<AgentProviderListScreen> {
-  late final AgentProviderRepository _repository =
-      widget.repository ?? AgentProviderRepository(api: widget.gatewayApi);
-  List<AgentProviderConfigModel> _providers = const [];
-  bool _loading = true;
-  String? _error;
+  late AgentProviderListController _c;
+  void _bind() {
+    _c = AgentProviderListController(
+      config: widget.config,
+      gatewayApi: widget.gatewayApi,
+      namespaceId: widget.namespaceId,
+      repository:
+          widget.repository ?? AgentProviderRepository(api: widget.gatewayApi),
+      loadRuntimes: widget.loadRuntimes,
+    );
+    _c.load();
+  }
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _bind();
   }
 
-  Future<void> _load({bool forceRefresh = false}) async {
-    if (mounted) {
-      setState(() {
-        _loading = _providers.isEmpty;
-        _error = null;
-      });
+  @override
+  void didUpdateWidget(covariant AgentProviderListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.config != widget.config ||
+        oldWidget.namespaceId != widget.namespaceId ||
+        oldWidget.gatewayApi != widget.gatewayApi ||
+        oldWidget.repository != widget.repository) {
+      _c.dispose();
+      _bind();
     }
-    try {
-      final providers = await _repository.load(
-        widget.namespaceId,
-        widget.config,
-        forceRefresh: forceRefresh,
-      );
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _providers = providers;
-        _loading = false;
-      });
-    } on GatewayApiException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _loading = false;
-        _error = error.message;
-      });
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _loading = false;
-        _error = error.toString().replaceFirst('Exception: ', '');
-      });
-    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
   }
 
   Future<void> _openProvider({
     required AgentProviderType type,
     AgentProviderConfigModel? provider,
   }) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (context) => AgentProviderEditScreen(
-          namespaceId: widget.namespaceId,
-          config: widget.config,
-          repository: _repository,
-          type: type,
-          provider: provider,
-        ),
+    final owner = _c;
+    await AppRouter.pushPage<void>(
+      context,
+      (context) => AgentProviderEditScreen(
+        namespaceId: widget.namespaceId,
+        config: widget.config,
+        repository: _c.repository,
+        type: type,
+        provider: provider,
       ),
     );
-    if (!mounted) {
+    if (!mounted || owner != _c) {
       return;
     }
-    final cached = _repository.peek(widget.namespaceId, widget.config);
+    // 详情页可能切号、退出或重新授权，不再复用进入前的本地快照。
+    if (type == AgentProviderType.codex) _c.clearQuota();
+    final cached = _c.repository.peek(widget.namespaceId, widget.config);
     if (cached != null) {
-      setState(() => _providers = cached);
+      _c.applyCached(cached);
+      unawaited(_c.loadAuxiliarySummaries(cached));
+      unawaited(_c.loadQuota());
     } else {
-      await _load(forceRefresh: true);
+      await _c.load(forceRefresh: true);
+    }
+  }
+
+  Future<void> _openCliRuntimes() async {
+    final owner = _c;
+    await AppRouter.pushPage<void>(
+      context,
+      (context) => CliRuntimeScreen(
+        config: widget.config,
+        gatewayApi: widget.gatewayApi,
+      ),
+    );
+    if (!mounted || owner != _c) return;
+    unawaited(_c.loadAuxiliarySummaries(_c.providers));
+  }
+
+  Future<void> _openQuickPreset(ProviderPreset preset) async {
+    final owner = _c;
+    final result = await showProviderPresetQuickSheet(
+      context,
+      preset: preset,
+      providers: _c.providers,
+      namespaceId: widget.namespaceId,
+      config: widget.config,
+      repository: _c.repository,
+    );
+    if (!mounted || owner != _c || result == null) return;
+    final cached = _c.repository.peek(widget.namespaceId, widget.config);
+    if (cached != null) {
+      _c.applyCached(cached);
+    } else {
+      await _c.load(forceRefresh: true);
+    }
+    if (!mounted || owner != _c) return;
+    if (result.created.isNotEmpty) {
+      final first = result.created.first;
+      final summary = result.created.length == 1
+          ? (first.syncedModelCount != null
+                ? '${AppText.current('已启用并同步')} ${first.syncedModelCount} ${AppText.current('个模型')}'
+                : AppText.current('已启用并接入'))
+          : '${AppText.current('已接入')} ${result.created.length} ${AppText.current('个运行时')}';
+      AppToast.show(
+        context,
+        '${preset.name}: $summary',
+        tone: AppToastTone.success,
+      );
     }
   }
 
   Future<void> _addProvider() async {
+    final owner = _c;
     var importRequested = false;
+    ProviderPreset? selected;
+    AgentProviderConfigModel? existing;
+    final config = widget.config;
+    final namespace = widget.namespaceId;
     final type = await showAgentProviderTypeSheet(
       context,
       onImport: () => importRequested = true,
+      catalog: Builder(
+        builder: (route) => _buildPresetsSection(
+          route,
+          (preset) {
+            selected = preset;
+            Navigator.pop(route);
+          },
+          (provider) {
+            existing = provider;
+            Navigator.pop(route);
+          },
+        ),
+      ),
     );
-    if (!mounted) return;
+    if (!mounted || owner != _c) return;
+    if (config != widget.config || namespace != widget.namespaceId) return;
+    if (selected != null) return _openQuickPreset(selected!);
+    if (existing != null) {
+      return _openProvider(type: existing!.type, provider: existing);
+    }
     if (importRequested) {
-      final provider = await Navigator.of(context)
-          .push<AgentProviderConfigModel>(
-            MaterialPageRoute(
-              builder: (_) => CodexProviderImportScreen(
-                api: widget.gatewayApi,
-                config: widget.config,
-              ),
-            ),
-          );
-      if (!mounted) return;
-      await _load(forceRefresh: true);
-      if (mounted && provider != null) {
+      final provider = await AppRouter.pushPage<AgentProviderConfigModel>(
+        context,
+        (_) => CodexProviderImportScreen(
+          api: widget.gatewayApi,
+          config: widget.config,
+        ),
+      );
+      if (!mounted || owner != _c) return;
+      await _c.load(forceRefresh: true);
+      if (mounted && owner == _c && provider != null) {
         await _openProvider(type: provider.type, provider: provider);
       }
       return;
     }
-    if (type == null || !mounted) {
+    if (type == null || !mounted || owner != _c) {
       return;
     }
     await _openProvider(type: type);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _c, builder: _content);
+  Widget _content(BuildContext context, Widget? child) {
+    final updatableCount = _c.runtimesById.values
+        .where((r) => r.hasAvailableUpdate)
+        .length;
     return SettingsScaffold(
       scrollBodyBehindAppBar: true,
       appBar: AppFloatingAppBar(
-        title: Text(AppText.current('Agent Provider')),
+        title: Text(AppText.current('模型服务')),
         actions: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              IconButton(
+                key: const ValueKey('provider-list-cli-runtime-button'),
+                tooltip: AppText.current('运行环境'),
+                onPressed: _c.loading
+                    ? null
+                    : () => unawaited(_openCliRuntimes()),
+                icon: const Icon(Icons.terminal_rounded),
+              ),
+              if (updatableCount > 0)
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: context.appThemeTokens.warning,
+                    ),
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             key: const ValueKey('add-agent-provider-button'),
-            tooltip: AppText.current('新增 Provider'),
-            onPressed: _loading ? null : () => unawaited(_addProvider()),
+            tooltip: AppText.current('新增模型服务'),
+            onPressed: _c.loading ? null : () => unawaited(_addProvider()),
             icon: const Icon(Icons.add_rounded),
           ),
         ],
       ),
       body: _buildBody(),
-    );
-  }
-
-  Widget _buildBody() {
-    if (_loading) {
-      return SettingsLoadingState(label: AppText.current('正在加载 Provider...'));
-    }
-    if (_error != null) {
-      return SettingsErrorState(
-        title: AppText.current('无法加载 Provider'),
-        message: _error,
-        onRetry: () => unawaited(_load(forceRefresh: true)),
-      );
-    }
-    return SettingsPageBody(
-      onRefresh: () => _load(forceRefresh: true),
-      children: [
-        SettingsNotice(
-          title: AppText.current('会话独立绑定'),
-          message: AppText.current('新建研发会话时可以选择具体 Provider，已有会话继续使用原配置。'),
-          icon: Icons.link_rounded,
-        ),
-        const SizedBox(height: 14),
-        if (_providers.isEmpty)
-          _EmptyProviderState(onAdd: () => unawaited(_addProvider()))
-        else
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: _providers.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final provider = _providers[index];
-              return AgentProviderCard(
-                provider: provider,
-                onTap: () => unawaited(
-                  _openProvider(type: provider.type, provider: provider),
-                ),
-              );
-            },
-          ),
-      ],
-    );
-  }
-}
-
-class _EmptyProviderState extends StatelessWidget {
-  const _EmptyProviderState({required this.onAdd});
-
-  final VoidCallback onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 32),
-      child: Column(
-        children: [
-          Icon(Icons.hub_outlined, size: 42, color: colors.primary),
-          const SizedBox(height: 12),
-          Text(
-            AppText.current('还没有 Provider'),
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            AppText.current('添加后即可在新建研发会话时选择。'),
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: onAdd,
-            icon: const Icon(Icons.add_rounded),
-            label: Text(AppText.current('新增 Provider')),
-          ),
-        ],
-      ),
     );
   }
 }

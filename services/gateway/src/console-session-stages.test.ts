@@ -175,3 +175,70 @@ test("执行计划卡片独立呈现且不随工具调用阶段折叠", () => {
   assert.deepEqual(entries.map((entry) => entry.id), ["u-1", "stage-tool-1", "plan-turn-1", "a-1"]);
   assert.equal(entries[2], plan);
 });
+
+test("顶部计划栏展示进行中计划时，流水中隐藏同 ID 计划卡片；完成后自动回到流水中", () => {
+  const user1 = { kind: "user", id: "u-1", turnId: "turn-1" };
+  const historyPlan = {
+    kind: "plan",
+    id: "plan-turn-1",
+    turnId: "turn-1",
+    label: "执行计划",
+    steps: [{ step: "历史步骤", status: "inProgress" }],
+    completedCount: 0,
+    totalCount: 1,
+    isCompleted: false,
+  };
+  const user2 = { kind: "user", id: "u-2", turnId: "turn-2" };
+  const activePlan = {
+    kind: "plan",
+    id: "plan-turn-2",
+    turnId: "turn-2",
+    label: "执行计划",
+    steps: [
+      { step: "修改代码", status: "completed" },
+      { step: "验证构建", status: "inProgress" },
+    ],
+    completedCount: 1,
+    totalCount: 2,
+    isCompleted: false,
+  };
+
+  // 进行中：顶部展示 plan-turn-2，则流水中仅保留历史 plan-turn-1，隐藏重复的 plan-turn-2。
+  const runningEntries = sessionConversationEntries(
+    [user1, historyPlan, user2, activePlan],
+    { sessionStatus: "running", activeFloatingPlanId: "plan-turn-2" },
+  );
+  assert.deepEqual(
+    runningEntries.map((entry) => entry.id),
+    ["u-1", "plan-turn-1", "u-2"],
+  );
+
+  // 计划完成后：即使仍传入 activeFloatingPlanId，已完成计划也在流水中显现。
+  const completedPlan = {
+    ...activePlan,
+    steps: [
+      { step: "修改代码", status: "completed" },
+      { step: "验证构建", status: "completed" },
+    ],
+    completedCount: 2,
+    isCompleted: true,
+  };
+  const completedEntries = sessionConversationEntries(
+    [user1, historyPlan, user2, completedPlan],
+    { sessionStatus: "running", activeFloatingPlanId: "plan-turn-2" },
+  );
+  assert.deepEqual(
+    completedEntries.map((entry) => entry.id),
+    ["u-1", "plan-turn-1", "u-2", "plan-turn-2"],
+  );
+
+  // 会话终态顶栏收起（activeFloatingPlanId 为空）：即便最后一步未标记完成，也回到流水中显示。
+  const terminalEntries = sessionConversationEntries(
+    [user1, historyPlan, user2, activePlan],
+    { sessionStatus: "completed", activeFloatingPlanId: "" },
+  );
+  assert.deepEqual(
+    terminalEntries.map((entry) => entry.id),
+    ["u-1", "plan-turn-1", "u-2", "plan-turn-2"],
+  );
+});

@@ -46,7 +46,12 @@ test("旧请求字段不适配，拒绝未知输入且不改变现有配置", (t
 });
 
 test("旧专用路由、端点广告、策略模块和静态编辑器彻底删除", () => {
-  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const source = [
+    readFileSync(new URL("./index.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("./routes/platform-routes.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("./routes/provider-routes.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("./routes/public-and-auth-routes.ts", import.meta.url), "utf8"),
+  ].join("\n");
   assert.equal(/provider-reasoning-policy|\/reasoning-policy|saveProviderReasoningPolicy|isReasoningPolicyOnlyUpdate/.test(source), false);
   for (const file of ["provider-reasoning-policy.ts", "provider-reasoning-policy-route.ts",
     "console-assets/console-provider-reasoning.js", "console-assets/console-provider-reasoning.css"]) {

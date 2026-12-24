@@ -94,7 +94,8 @@ test("重启脚本不保留活动会话诊断或排空配置", async () => {
     /RESTART_DRAIN_TIMEOUT|DIAGNOSTICS_URL|GATEWAY_AUTH_TOKEN/,
   );
   assert.doesNotMatch(source, /failed:(busy|diagnostics)/);
-  assert.match(source, /setsid -f env/);
+  assert.match(source, /worker_cmd=\(\s+env\s+-u USERPROFILE/);
+  assert.match(source, /setsid -f "\$\{worker_cmd\[@\]\}"/);
 });
 
 for (const scenario of [
@@ -224,8 +225,8 @@ test("构建失败不停止旧 Gateway 且写入失败结果并释放锁", async
     build_gateway() { printf 'build\\n' >>"$TEST_EVENTS_FILE"; return 7; }
   `);
   assert.deepEqual(result.events, ["build"]);
-  assert.equal(result.status, "failed:7");
-  assert.equal(result.exitCode, 7);
+  assert.equal(result.status, "failed:build");
+  assert.equal(result.exitCode, 1);
   assert.equal(result.lockExists, false);
 });
 
@@ -322,6 +323,11 @@ test("Gateway 异常恢复再次启动失败时仍会释放重启锁", async () 
   const statusFile = path.join(tempRoot, "restart.status");
 
   try {
+    const consoleDir = path.join(tempRoot, "apps", "console");
+    await mkdir(consoleDir, { recursive: true });
+    await mkdir(path.join(gatewayDir, "dist", "console-v2"), { recursive: true });
+    await writeFile(path.join(gatewayDir, "dist", "console-v2", "index.html"), "<html></html>");
+    await writeFile(path.join(consoleDir, "package.json"), "{}\n");
     await mkdir(fakeBin, { recursive: true });
     await mkdir(path.join(gatewayDir, "node_modules"), { recursive: true });
     await mkdir(configDir, { recursive: true });
@@ -342,6 +348,7 @@ test("Gateway 异常恢复再次启动失败时仍会释放重启锁", async () 
       "utf8",
     );
 
+    await writeExecutable(path.join(fakeBin, "pnpm"), "#!/bin/sh\nexit 0\n");
     await writeExecutable(path.join(fakeBin, "npm"), "#!/bin/sh\nexit 0\n");
     await writeExecutable(path.join(fakeBin, "node"), "#!/bin/sh\nexit 0\n");
     await writeExecutable(path.join(fakeBin, "setsid"), "#!/bin/sh\nexit 0\n");

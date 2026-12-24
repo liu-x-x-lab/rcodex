@@ -1,9 +1,8 @@
+import '../features/providers/state/codex_provider_import_controller.dart';
+import '../widgets/target_controller_state.dart';
 import 'package:flutter/material.dart';
 import '../l10n/app_text.dart';
-import '../models/agent_provider_config.dart';
 import '../models/auth_config.dart';
-import '../services/gateway_api.dart';
-import '../services/gateway_api_exception.dart';
 
 class CodexProviderImportScreen extends StatefulWidget {
   const CodexProviderImportScreen({
@@ -17,79 +16,28 @@ class CodexProviderImportScreen extends StatefulWidget {
   State<CodexProviderImportScreen> createState() => _CodexProviderImportState();
 }
 
-class _CodexProviderImportState extends State<CodexProviderImportScreen> {
-  final _text = TextEditingController();
-  bool _paste = false, _busy = false, _saving = false;
-  List<Map<String, dynamic>> _rows = [];
-  Map<String, dynamic>? _selected;
-  String? _message;
-
+class _CodexProviderImportState extends State<CodexProviderImportScreen>
+    with
+        TargetControllerState<
+          CodexProviderImportScreen,
+          CodexProviderImportController
+        > {
+  CodexProviderImportController get c => controller;
   @override
-  void initState() {
-    super.initState();
-    _request();
-  }
-
+  Object identityOf(CodexProviderImportScreen page) => (page.config, page.api);
   @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  void _reset() {
-    _rows = [];
-    _selected = null;
-    _message = null;
-  }
-
-  Future<void> _request({bool confirm = false}) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _saving = confirm;
-      _message = null;
-    });
-    try {
-      final result = await widget.api.codexProviderImport(
-        widget.config,
-        toml: _paste ? _text.text : null,
-        key: confirm ? _selected!['key'] as String : null,
-        revision: confirm ? _selected!['revision'] as String : null,
+  CodexProviderImportController createController() =>
+      CodexProviderImportController(
+        config: widget.config,
+        api: widget.api,
+        imported: (value) => Navigator.of(context).pop(value),
       );
-      if (!mounted) return;
-      if (confirm) {
-        Navigator.of(context).pop(
-          AgentProviderConfigModel.fromJson(
-            result['config'] as Map<String, dynamic>,
-          ),
-        );
-        return;
-      }
-      setState(() {
-        _rows = (result['candidates'] as List).cast<Map<String, dynamic>>();
-        _selected = _rows.where((r) => r['reason'] == '').firstOrNull;
-        if (_rows.isEmpty) _message = '未发现自定义 Provider';
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _reset();
-          _message = e is GatewayApiException ? e.message : context.tr('导入 Provider 失败');
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _saving = false;
-        });
-      }
-    }
-  }
-
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
+  Widget buildPage(
+    BuildContext context,
+    CodexProviderImportController c,
+  ) => PopScope(
+    canPop: !c.saving,
     child: Scaffold(
       appBar: AppBar(title: Text(context.tr('从 Codex 导入'))),
       body: SafeArea(
@@ -97,78 +45,78 @@ class _CodexProviderImportState extends State<CodexProviderImportScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-          SegmentedButton<bool>(
-            segments: [
-              ButtonSegment(
-                value: false,
-                label: Text(context.tr('Gateway 主机')),
-              ),
-              ButtonSegment(value: true, label: Text(context.tr('粘贴配置片段'))),
-            ],
-            selected: {_paste},
-            onSelectionChanged: _busy
-                ? null
-                : (v) {
-                    setState(() {
-                      _paste = v.first;
-                      _reset();
-                    });
-                    if (!_paste) _request();
-                  },
-          ),
-          if (_paste)
-            TextField(
-              controller: _text,
-              enabled: !_busy,
-              minLines: 3,
-              maxLines: 7,
-              decoration: InputDecoration(
-                labelText: context.tr('粘贴已移除密钥的 TOML 片段'),
-              ),
-              onChanged: (_) => setState(_reset),
+            SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  label: Text(context.tr('Gateway 主机')),
+                ),
+                ButtonSegment(value: true, label: Text(context.tr('粘贴配置片段'))),
+              ],
+              selected: {c.paste},
+              onSelectionChanged: c.busy
+                  ? null
+                  : (v) {
+                      c.change(() {
+                        c.paste = v.first;
+                        c.reset();
+                      });
+                      if (!c.paste) c.request();
+                    },
             ),
-          TextButton.icon(
-            onPressed: _busy ? null : () => _request(),
-            icon: const Icon(Icons.refresh),
-            label: Text(context.tr('预览配置')),
-          ),
-          if (_busy) const LinearProgressIndicator(),
-          for (final r in _rows)
-            ListTile(
-              selected: identical(r, _selected),
-              enabled: !_busy && r['reason'] == '',
-              leading: Icon(
-                identical(r, _selected)
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
+            if (c.paste)
+              TextField(
+                controller: c.text,
+                enabled: !c.busy,
+                minLines: 3,
+                maxLines: 7,
+                decoration: InputDecoration(
+                  labelText: context.tr('粘贴已移除密钥的 TOML 片段'),
+                ),
+                onChanged: (_) => c.change(c.reset),
               ),
-              title: Text(
-                '${r['displayName']}${r['active'] == true ? ' (${context.tr('当前')})' : ''}',
-              ),
-              subtitle: Text(
-                [
-                  r['baseUrl'],
-                  r['model'],
-                  if (r['key'] != r['target'])
-                    '${context.tr('另存为')} ${r['target']}',
-                  if (r['reason'] != '')
-                    r['reason']
-                  else
-                    context.tr(
-                      r['hasKey'] == true ? '同时导入此服务的密钥' : '未导入密钥，可在导入后填写',
-                    ),
-                ].where((v) => v != '').join('\n'),
-              ),
-              onTap: () => setState(() => _selected = r),
+            TextButton.icon(
+              onPressed: c.busy ? null : () => c.request(),
+              icon: const Icon(Icons.refresh),
+              label: Text(context.tr('预览配置')),
             ),
-          if (_message != null) Text(context.tr(_message!)),
-          FilledButton(
-            onPressed: _busy || _selected == null
-                ? null
-                : () => _request(confirm: true),
-            child: Text(context.tr('确认导入')),
-          ),
-        ],
+            if (c.busy) const LinearProgressIndicator(),
+            for (final r in c.rows)
+              ListTile(
+                selected: identical(r, c.selected),
+                enabled: !c.busy && r['reason'] == '',
+                leading: Icon(
+                  identical(r, c.selected)
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                ),
+                title: Text(
+                  '${r['displayName']}${r['active'] == true ? ' (${context.tr('当前')})' : ''}',
+                ),
+                subtitle: Text(
+                  [
+                    r['baseUrl'],
+                    r['model'],
+                    if (r['key'] != r['target'])
+                      '${context.tr('另存为')} ${r['target']}',
+                    if (r['reason'] != '')
+                      r['reason']
+                    else
+                      context.tr(
+                        r['hasKey'] == true ? '同时导入此服务的密钥' : '未导入密钥，可在导入后填写',
+                      ),
+                  ].where((v) => v != '').join('\n'),
+                ),
+                onTap: () => c.change(() => c.selected = r),
+              ),
+            if (c.message != null) Text(context.tr(c.message!)),
+            FilledButton(
+              onPressed: c.busy || c.selected == null
+                  ? null
+                  : () => c.request(confirm: true),
+              child: Text(context.tr('确认导入')),
+            ),
+          ],
         ),
       ),
     ),

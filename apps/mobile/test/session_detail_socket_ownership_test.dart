@@ -1,7 +1,7 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/models/agent_timeline_item.dart';
 import 'package:remote_vibecoding_mobile/models/approval_request.dart';
 import 'package:remote_vibecoding_mobile/models/auth_config.dart';
@@ -145,7 +145,7 @@ RemoteSessionModel _session(String id) {
 }
 
 void _seedHotSnapshot(RemoteSessionModel session, String text) {
-  SessionDetailCacheService.instance.put(
+  ServiceRegistry.sessionDetailCache.put(
     'socket-owner-space',
     session.id,
     SessionDetailCacheEntry(
@@ -301,6 +301,7 @@ class _SwitchingGatewayApi extends GatewayApi {
     String sessionId, {
     int limit = 200,
     String? cursor,
+    int? afterSequence,
   }) async => AgentTimelinePage.empty;
 
   void completeOldestEvents(String sessionId, SessionEventPage page) {
@@ -374,5 +375,6 @@ class _SocketOwnershipGatewayApi extends GatewayApi {
     String sessionId, {
     int limit = 200,
     String? cursor,
+    int? afterSequence,
   }) async => AgentTimelinePage.empty;
 }

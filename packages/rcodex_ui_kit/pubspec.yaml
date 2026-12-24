@@ -1,0 +1,28 @@
+name: rcodex_ui_kit
+description: rCodex 的 Flutter 跨端组件包。
+publish_to: none
+environment:
+  sdk: ^3.12.0
+  flutter: '>=3.44.0'
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  assets:
+    - assets/model_brands/
+    - assets/fonts/Geist-OFL.txt
+    - assets/fonts/JetBrainsMono-OFL.txt
+  fonts:
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist.ttf
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

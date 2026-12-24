@@ -1,27 +1,27 @@
 {
   "channel": "stable",
-  "publishedAt": "2026-11-30T05:47:09Z",
+  "publishedAt": "2026-12-23T14:04:00Z",
   "gateway": {
-    "latestVersion": "1.5.52",
+    "latestVersion": "2.2.4",
     "npmPackage": "@rcodex-lab/gateway",
     "installCommand": "npm install -g @rcodex-lab/gateway",
     "upgradeDocUrl": "https://dl.rcodex.org/rcodex/deploy.html",
     "releaseHighlights": [
-      "新增全端 Relay 端到端加密（rcodex-e2ee-v1）：ECDH P-256 + ECDSA P-256 长期身份签名 + AES-256-GCM，覆盖业务 HTTP、附件上传与 WebSocket 实时流",
-      "支持扫码带外 e2eePk 自动锚定、局域网直连自动 Pin、首次手工安全码核对与公钥突变硬拦截，双侧默认强制防明文降级",
-      "支持 Antigravity（agy）结构化选择提问（ACP elicitation/form），修复 ACP 上下文占用被整轮累计覆盖的问题",
-      "Console 中继服务卡片新增端到端安全码展示，优化会话列表视觉并精简前置图标"
+      "智能体模型分组 V2：新增全览调度台与随手快切，支持全局锁、原子批量换源与冲突提示",
+      "跨端文件与首轮发图：普通会话支持首条纯图/图文发送与草稿保留，日常助手支持通用文件上传与有界预览",
+      "移动端陪伴动效与细节打磨：单智能体对话页新增居中悬浮花瓣头像，执行态花瓣自转且下滑平滑微缩不重叠",
+      "协作群与多端稳定性修复：优化汇总派单、任务隔离游标与长上下文去噪，放开 ACP 长任务超时并补齐 Relay 版本演化时间轴"
     ],
-    "releaseNotesUrl": "https://dl.rcodex.org/rcodex/releases/1.5.52.html"
+    "releaseNotesUrl": "https://dl.rcodex.org/rcodex/releases/2.2.4.html"
   },
   "app": {
-    "latestVersion": "1.5.52",
+    "latestVersion": "2.2.4",
     "apkUrl": "https://dl.rcodex.org/rcodex/rCodex-latest.apk",
     "ipaUrl": "https://dl.rcodex.org/rcodex/rCodex-latest.ipa",
     "releaseNotesUrl": "https://dl.rcodex.org/rcodex/releases/latest.html"
   },
   "compatibility": {
-    "minAppVersion": "1.5.52",
-    "minGatewayVersion": "1.5.52"
+    "minAppVersion": "2.0.0",
+    "minGatewayVersion": "2.0.0"
   }
 }

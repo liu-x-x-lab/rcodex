@@ -83,7 +83,7 @@ const KNOWN_CAPABILITIES = {
     },
   },
   "claude-code": {
-    sessionTypes: ["development"],
+    sessionTypes: ["development", "assistant"],
     actions: {
       continue: true,
       interrupt: true,
@@ -110,7 +110,7 @@ const KNOWN_CAPABILITIES = {
     },
   },
   "pi-agent": {
-    sessionTypes: ["development"],
+    sessionTypes: ["development", "assistant"],
     actions: {
       continue: true,
       interrupt: true,
@@ -137,7 +137,7 @@ const KNOWN_CAPABILITIES = {
     },
   },
   "deepseek-harness": {
-    sessionTypes: ["development"],
+    sessionTypes: ["development", "assistant"],
     actions: {
       continue: true,
       interrupt: true,
@@ -165,6 +165,7 @@ const KNOWN_CAPABILITIES = {
   },
   antigravity: {
     ...SAFE_DEFAULT,
+    sessionTypes: ["development", "assistant"],
     runtimeConfig: {
       ...SAFE_DEFAULT.runtimeConfig,
       model: true,
@@ -177,6 +178,7 @@ const KNOWN_CAPABILITIES = {
   // DevEco Code（ACP）权限模式 ask/auto/full 由网关在审批流内代答实现，与后端能力保持一致。
   "deveco-code": {
     ...SAFE_DEFAULT,
+    sessionTypes: ["development", "assistant"],
     runtimeConfig: {
       ...SAFE_DEFAULT.runtimeConfig,
       model: true,

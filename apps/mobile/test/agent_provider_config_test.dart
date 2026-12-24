@@ -43,7 +43,7 @@ void main() {
       'max',
     );
   });
-  test('可配置模型的 Provider 保存默认值，Antigravity 与 DevEco Code 沿用 CLI 默认模型', () {
+  test('可配置模型的 Provider 保存默认值，Antigravity 支持指定模型，仅 DevEco Code 沿用 CLI 默认模型', () {
     for (final type in AgentProviderType.values) {
       final json = AgentProviderConfigDraft(
         type: type,
@@ -51,11 +51,12 @@ void main() {
         models: const ['first', 'chosen'],
         defaultModel: 'chosen',
       ).toJson();
-      if (type.usesCliDefaults) {
+      if (type == AgentProviderType.devecoCode) {
         expect(json.containsKey('defaultModel'), isFalse);
         expect(json.containsKey('models'), isFalse);
       } else {
         expect(json['defaultModel'], 'chosen');
+        expect(json['models'], ['first', 'chosen']);
       }
     }
   });

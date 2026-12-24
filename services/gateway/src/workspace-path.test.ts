@@ -37,3 +37,11 @@ test("isPathWithinAllowedRoots 使用规范路径判断目录边界", () => {
   assert.equal(isPathWithinAllowedRoots(child, allowedRoots), true);
   assert.equal(isPathWithinAllowedRoots(sibling, allowedRoots), false);
 });
+
+test("Windows 白名单忽略盘符和目录大小写，保留目录边界和 POSIX 大小写", () => {
+  const roots = ["C:\\Projects\\Demo\\"];
+  assert.equal(isPathWithinAllowedRoots("c:\\PROJECTS\\demo\\src\\main.kt", roots, "win32"), true);
+  assert.equal(isPathWithinAllowedRoots("C:/projects/Demo2/main.kt", roots, "win32"), false);
+  assert.equal(isPathWithinAllowedRoots("d:/Projects/Demo/main.kt", roots, "win32"), false);
+  assert.equal(isPathWithinAllowedRoots("/tmp/Demo/main.kt", ["/tmp/demo"], "posix"), false);
+});

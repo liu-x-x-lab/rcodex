@@ -7,7 +7,7 @@ import type {
   StoredProviderConfig,
 } from "./provider-config.js";
 import { isProviderRuntimeEnabled } from "./provider-config.js";
-import { normalizeProviderDefaultModel } from "./provider-default-model.js";
+import { allowsEmptyDefaultModel, normalizeProviderDefaultModel } from "./provider-default-model.js";
 import type { GatewayPersistence } from "./persistence.js";
 
 /**
@@ -116,7 +116,12 @@ export function migrateToUnifiedProviders(
   for (let index = 0; index < providers.length; index++) {
     const provider = providers[index]!;
     // 只在首次升级或空名单第一次获得型号时固定原选择，后续启动幂等，不跟排序变化。
-    const defaultModel = normalizeProviderDefaultModel(provider.defaultModel, "", provider.models);
+    const defaultModel = normalizeProviderDefaultModel(
+      provider.defaultModel,
+      "",
+      provider.models,
+      { allowEmptyDefault: allowsEmptyDefaultModel(provider) },
+    );
     if (defaultModel !== provider.defaultModel) {
       providers[index] = { ...provider, defaultModel };
       changed = true;

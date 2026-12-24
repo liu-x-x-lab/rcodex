@@ -2,7 +2,7 @@ import '../../l10n/app_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/scheduled_run.dart';
-import '../../services/schedule_repository.dart';
+import '../../features/schedules/state/schedule_access.dart';
 import '../../theme/app_theme_tokens.dart';
 import '../markdown_message_content.dart';
 import '../app_toast.dart';

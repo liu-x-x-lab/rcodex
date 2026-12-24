@@ -5,8 +5,75 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_vibecoding_mobile/controllers/session_list_controller.dart';
 import 'package:remote_vibecoding_mobile/models/remote_session.dart';
 import 'package:remote_vibecoding_mobile/models/session_page.dart';
+import 'package:remote_vibecoding_mobile/models/session_edge_switcher.dart';
 
 void main() {
+  test('旧内部标志可识别，普通归档和未隐藏同名会话保留', () {
+    for (final key in [
+      'scheduleId',
+      'scheduleRunId',
+      'approvalDelegationPolicy',
+    ]) {
+      expect(
+        RemoteSessionModel.fromJson({
+          ..._session('a').toJson(),
+          key: 'value',
+        }).isInternalManaged,
+        isTrue,
+      );
+    }
+    for (final title in ['[群聊] 任务', '[#w12] 记录', '[成员] 执行 · 内容', '[项目小助手]']) {
+      final raw = {..._session('a').toJson(), 'title': title};
+      expect(RemoteSessionModel.fromJson(raw).isInternalManaged, isFalse);
+      expect(
+        RemoteSessionModel.fromJson({
+          ...raw,
+          'hiddenAt': '2026-01-01',
+        }).isInternalManaged,
+        isTrue,
+      );
+    }
+    expect(_session('archive', hidden: true).isInternalManaged, isFalse);
+  });
+
+  test('冷启动、并行状态、完成和重连均不向普通列表或摘要插入群会话', () async {
+    RemoteSessionModel internal(String id, String status) =>
+        RemoteSessionModel.fromJson({
+          ..._session(id).toJson(),
+          'internalOrigin': 'botgroup',
+          'status': status,
+        });
+    final normal = RemoteSessionModel.fromJson({
+      ..._session('normal').toJson(),
+      'title': '[群聊] 我的记录',
+    });
+    final group = [internal('a', 'running'), internal('b', 'running')];
+    final controller = SessionListController(
+      loadPage: ({required visibility, required limit, cursor}) async => _page(
+        visibility == SessionVisibility.active ? [normal, ...group] : [],
+      ),
+    );
+    expect(buildSessionEdgeCandidates(group), isEmpty);
+    expect(group.first.toJson()['internalOrigin'], 'botgroup');
+    controller.seed([normal, ...group]);
+    void check() {
+      expect(controller.items.map((s) => s.id), ['normal']);
+      expect(controller.activeSummary?.totalCount, 1);
+    }
+
+    check();
+    for (final item in [
+      ...group,
+      internal('a', 'completed'),
+      internal('b', 'failed'),
+    ]) {
+      controller.upsert(item);
+      check();
+    }
+    await controller.loadInitial();
+    check();
+  });
+
   test('controller 首批并行加载活动和隐藏会话并保留服务端摘要', () async {
     final calls = <SessionVisibility>[];
     final controller = SessionListController(
@@ -31,7 +98,44 @@ void main() {
     expect(controller.activeSummary?.totalCount, 8);
   });
 
-  test('controller 继续加载按 id 去重并在失败后保留 cursor 重试', () async {
+  test('controller 默认页长为 200 且首批自动循环拉完多页并按 id 去重', () async {
+    final requestedLimits = <int>[];
+    final requestedCursors = <String?>[];
+    final controller = SessionListController(
+      loadPage: ({required visibility, required limit, cursor}) async {
+        if (visibility == SessionVisibility.hidden) {
+          return _page(const []);
+        }
+        requestedLimits.add(limit);
+        requestedCursors.add(cursor);
+        if (cursor == null) {
+          return _page(
+            [_session('a'), _session('b')],
+            nextCursor: 'page-2',
+            hasMore: true,
+            totalCount: 3,
+          );
+        }
+        return _page([_session('b'), _session('c')], totalCount: 3);
+      },
+    );
+
+    expect(controller.pageSize, 200);
+    final result = await controller.loadInitial();
+
+    expect(result.applied, isTrue);
+    expect(result.error, isNull);
+    expect(requestedLimits, [200, 200]);
+    expect(requestedCursors, [null, 'page-2']);
+    expect(controller.activeItems.map((session) => session.id), [
+      'a',
+      'b',
+      'c',
+    ]);
+    expect(controller.activeHasMore, isFalse);
+  });
+
+  test('controller 中途页失败时保留已拉取数据并在重试时续拉', () async {
     var activeCalls = 0;
     final controller = SessionListController(
       pageSize: 2,
@@ -55,8 +159,10 @@ void main() {
       },
     );
 
-    await controller.loadInitial();
-    expect(await controller.loadMore(SessionVisibility.active), isFalse);
+    final initial = await controller.loadInitial();
+    expect(initial.error, isNotNull);
+    expect(controller.activeItems.map((session) => session.id), ['a', 'b']);
+    expect(controller.activeHasMore, isTrue);
     expect(controller.activeLoadMoreError, isNotNull);
     expect(await controller.loadMore(SessionVisibility.active), isTrue);
     expect(controller.activeItems.map((session) => session.id), [
@@ -65,6 +171,40 @@ void main() {
       'c',
     ]);
     expect(controller.activeHasMore, isFalse);
+  });
+
+  test('controller 自动全量加载具备重复 cursor 与最大页数保护', () async {
+    var duplicateCalls = 0;
+    final duplicateController = SessionListController(
+      loadPage: ({required visibility, required limit, cursor}) async {
+        if (visibility == SessionVisibility.hidden) return _page(const []);
+        duplicateCalls += 1;
+        return _page(
+          [_session('s-$duplicateCalls')],
+          nextCursor: 'same-cursor',
+          hasMore: true,
+        );
+      },
+    );
+    await duplicateController.loadInitial();
+    expect(duplicateCalls, 2);
+    expect(duplicateController.activeHasMore, isFalse);
+
+    var overflowCalls = 0;
+    final overflowController = SessionListController(
+      loadPage: ({required visibility, required limit, cursor}) async {
+        if (visibility == SessionVisibility.hidden) return _page(const []);
+        overflowCalls += 1;
+        return _page(
+          [_session('p-$overflowCalls')],
+          nextCursor: 'cursor-$overflowCalls',
+          hasMore: true,
+        );
+      },
+    );
+    await overflowController.loadInitial();
+    expect(overflowCalls, SessionListController.maxPagesPerLoad);
+    expect(overflowController.activeHasMore, isFalse);
   });
 
   test('controller reset 后丢弃旧空间的延迟响应', () async {
@@ -184,7 +324,8 @@ void main() {
     expect(controller.activeItems.single.activeTurnId, isNull);
   });
 
-  test('controller 翻页旧响应不能覆盖当前实时终态', () async {
+  test('controller 多页拉取期间实时终态不被旧页覆盖且保留完整摘要', () async {
+    final secondPage = Completer<SessionPage>();
     var activeCalls = 0;
     final controller = SessionListController(
       pageSize: 1,
@@ -193,80 +334,74 @@ void main() {
         activeCalls += 1;
         if (activeCalls == 1) {
           return _page(
-            [
-              _session(
-                'session-a',
-                status: 'completed',
-                updatedAt: '2026-09-27T01:00:02.000Z',
-              ),
-            ],
+            [_session('session-a')],
             nextCursor: 'next',
             hasMore: true,
+            totalCount: 2,
           );
         }
-        return _page([
-          _session(
-            'session-a',
-            status: 'running',
-            updatedAt: '2026-09-27T01:00:01.000Z',
-            activeTurnId: 'turn-old',
-          ),
-        ]);
+        return secondPage.future;
       },
     );
 
-    await controller.loadInitial();
-    await controller.loadMore(SessionVisibility.active);
-
-    expect(controller.activeItems.single.status, 'completed');
-    expect(controller.activeItems.single.activeTurnId, isNull);
-  });
-
-  test('controller 翻页保留实时事件已经修正的完整摘要', () async {
-    var activeCalls = 0;
-    final controller = SessionListController(
-      pageSize: 1,
-      loadPage: ({required visibility, required limit, cursor}) async {
-        if (visibility == SessionVisibility.hidden) return _page(const []);
-        activeCalls += 1;
-        if (activeCalls == 1) {
-          return _page(
-            [_session('a')],
-            nextCursor: 'next',
-            hasMore: true,
-            totalCount: 1,
-          );
-        }
-        return _page([_session('b')], totalCount: 1);
-      },
+    final initial = controller.loadInitial();
+    controller.upsert(
+      _session(
+        'session-a',
+        status: 'completed',
+        updatedAt: '2026-09-27T01:00:02.000Z',
+      ),
     );
-
-    await controller.loadInitial();
     controller.upsert(_session('live', status: 'running'));
-    await controller.loadMore(SessionVisibility.active);
+    secondPage.complete(
+      _page([
+        _session(
+          'session-a',
+          status: 'running',
+          updatedAt: '2026-09-27T01:00:01.000Z',
+          activeTurnId: 'turn-old',
+        ),
+      ], totalCount: 2),
+    );
 
-    expect(controller.activeSummary?.totalCount, 2);
-    expect(controller.activeSummary?.runningCount, 1);
+    await initial;
+
+    expect(
+      controller.activeItems.where((s) => s.id == 'session-a').single.status,
+      'completed',
+    );
+    expect(
+      controller.activeItems
+          .where((s) => s.id == 'session-a')
+          .single
+          .activeTurnId,
+      isNull,
+    );
+    expect(controller.activeHasMore, isFalse);
   });
 
-  test('controller 刷新第一页保留已加载后续分页', () async {
-    var activeCalls = 0;
+  test('controller 全量刷新会更新数据并保留未下线分页', () async {
+    var round = 0;
     final controller = SessionListController(
       pageSize: 2,
       loadPage: ({required visibility, required limit, cursor}) async {
         if (visibility == SessionVisibility.hidden) return _page(const []);
-        activeCalls += 1;
-        return switch (activeCalls) {
-          1 => _page(
-            [_session('a', updatedAt: '2026-08-26T08:00:00.000Z')],
-            nextCursor: 'page-2',
-            hasMore: true,
-            totalCount: 3,
-          ),
-          2 => _page([
+        if (cursor == null) round += 1;
+        if (round == 1) {
+          if (cursor == null) {
+            return _page(
+              [_session('a', updatedAt: '2026-08-26T08:00:00.000Z')],
+              nextCursor: 'page-2',
+              hasMore: true,
+              totalCount: 2,
+            );
+          }
+          return _page([
             _session('b', updatedAt: '2026-08-26T09:00:00.000Z'),
-          ], totalCount: 3),
-          _ => _page(
+          ], totalCount: 2);
+        }
+        if (cursor == null) {
+          return _page(
             [
               _session('a', updatedAt: '2026-08-26T10:00:00.000Z'),
               _session('c', updatedAt: '2026-08-26T10:30:00.000Z'),
@@ -274,13 +409,15 @@ void main() {
             nextCursor: 'refreshed-page-2',
             hasMore: true,
             totalCount: 3,
-          ),
-        };
+          );
+        }
+        return _page([
+          _session('b', updatedAt: '2026-08-26T09:00:00.000Z'),
+        ], totalCount: 3);
       },
     );
 
     await controller.loadInitial();
-    await controller.loadMore(SessionVisibility.active);
     expect(controller.activeItems.map((session) => session.id).toSet(), {
       'a',
       'b',
@@ -294,16 +431,10 @@ void main() {
       'c',
     });
     expect(
-      controller.activeItems.map((session) => session.id).toSet().length,
-      controller.activeItems.length,
-    );
-    expect(
-      controller.activeItems
-          .singleWhere((session) => session.id == 'a')
-          .lastUpdatedAt,
+      controller.activeItems.singleWhere((session) => session.id == 'a').lastUpdatedAt,
       '2026-08-26T10:00:00.000Z',
     );
-    expect(controller.activeHasMore, isTrue);
+    expect(controller.activeHasMore, isFalse);
     expect(controller.activeSummary?.totalCount, 3);
   });
 

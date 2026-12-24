@@ -74,7 +74,9 @@ Future<void> showImportableThreadSources(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(context.tr('来源是创建历史会话的 Agent，例如 Codex 或 Claude Code。')),
+        Text(
+          context.tr('来源是创建历史会话的 Agent，例如 Codex、Claude Code 或 Antigravity CLI。'),
+        ),
         const SizedBox(height: 8),
         Text(context.tr('每个目录显示最近 10 条，搜索仅查找当前已加载的会话。')),
         const SizedBox(height: 8),

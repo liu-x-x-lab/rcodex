@@ -21,6 +21,9 @@ test("标题栏菜单窗口保持受限且不进入任务栏", () => {
   assert.equal(options.width, MENU_WIDTH);
   assert.equal(options.height, MENU_HEIGHT);
   assert.equal(options.frame, false);
+  assert.equal(options.transparent, true);
+  assert.equal(options.backgroundColor, "#00000000");
+  assert.equal(options.hasShadow, false);
   assert.equal(options.resizable, false);
   assert.equal(options.skipTaskbar, true);
   assert.equal(options.show, false);

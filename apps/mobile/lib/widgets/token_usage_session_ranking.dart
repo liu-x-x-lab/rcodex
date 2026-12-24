@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
+import '../l10n/domains/usage_text.dart';
 import '../models/token_usage_dashboard.dart';
 import '../theme/app_theme_tokens.dart';
 import 'token_usage_drawer_summary.dart';
@@ -24,10 +25,19 @@ class TokenUsageSessionRanking extends StatelessWidget {
         style: TextStyle(color: context.appThemeTokens.textMuted),
       );
     }
+    final tokens = context.appThemeTokens;
     final maxTokens = visible.first.tokens.clamp(1, 1 << 62);
     return Column(
       children: [
-        for (var index = 0; index < visible.length; index += 1)
+        for (var index = 0; index < visible.length; index += 1) ...[
+          if (index > 0)
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: 32,
+              endIndent: 4,
+              color: tokens.border.withValues(alpha: 0.55),
+            ),
           _RankingRow(
             index: index,
             session: visible[index],
@@ -36,6 +46,7 @@ class TokenUsageSessionRanking extends StatelessWidget {
                 ? null
                 : () => onOpenSession!(visible[index].sessionId),
           ),
+        ],
       ],
     );
   }
@@ -60,10 +71,19 @@ class TokenUsageRankingList extends StatelessWidget {
         style: TextStyle(color: context.appThemeTokens.textMuted),
       );
     }
+    final tokens = context.appThemeTokens;
     final maxTokens = visible.first.tokens.clamp(1, 1 << 62);
     return Column(
       children: [
-        for (var index = 0; index < visible.length; index += 1)
+        for (var index = 0; index < visible.length; index += 1) ...[
+          if (index > 0)
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: 32,
+              endIndent: 4,
+              color: tokens.border.withValues(alpha: 0.55),
+            ),
           _GenericRankingRow(
             index: index,
             row: visible[index],
@@ -72,6 +92,7 @@ class TokenUsageRankingList extends StatelessWidget {
                 ? null
                 : () => onOpenSession!(visible[index].sessionId!),
           ),
+        ],
       ],
     );
   }
@@ -92,16 +113,25 @@ class _GenericRankingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appThemeTokens;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+    final textTheme = Theme.of(context).textTheme;
+    final isInteractive = onTap != null;
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
         child: Row(
           children: [
             SizedBox(
-              width: 28,
-              child: Text('${index + 1}', textAlign: TextAlign.center),
+              width: 24,
+              child: Text(
+                '${index + 1}',
+                textAlign: TextAlign.center,
+                style: textTheme.labelMedium?.copyWith(
+                  fontWeight: index < 3 ? FontWeight.w700 : FontWeight.w500,
+                  color: index == 0 ? tokens.primary : tokens.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -115,42 +145,70 @@ class _GenericRankingRow extends StatelessWidget {
                           row.label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodyMedium?.copyWith(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textPrimary,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          formatTokenCount(row.tokens),
+                          row.estimatedCostUsd != null
+                              ? '${formatTokenCount(row.tokens)} · \$${row.estimatedCostUsd!.toStringAsFixed(2)}'
+                              : formatTokenCount(row.tokens),
                           textAlign: TextAlign.end,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          style: textTheme.bodySmall?.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 5),
                   LinearProgressIndicator(
                     value: ratio.clamp(0, 1),
-                    minHeight: 6,
+                    minHeight: 5,
                     borderRadius: BorderRadius.circular(3),
-                    backgroundColor: tokens.border.withValues(alpha: 0.4),
+                    backgroundColor: tokens.surfaceSoft,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    row.count > 1
-                        ? '${row.sublabel} · ${AppText.tokenUsageSessionCount(row.count)}'
-                        : row.sublabel,
+                    _rankingSubtitle(row),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                    style: textTheme.labelSmall?.copyWith(
+                      fontSize: 11.5,
+                      color: tokens.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ],
               ),
             ),
+            if (isInteractive) ...[
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: tokens.textMuted,
+              ),
+            ],
           ],
         ),
       ),
+    );
+    if (!isInteractive) return content;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: content,
     );
   }
 }
@@ -171,71 +229,120 @@ class _RankingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appThemeTokens;
+    final textTheme = Theme.of(context).textTheme;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 28,
-              child: Text('${index + 1}', textAlign: TextAlign.center),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          session.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          formatTokenCount(session.tokens),
-                          textAlign: TextAlign.end,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ],
+      borderRadius: BorderRadius.circular(12),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 24,
+                child: Text(
+                  '${index + 1}',
+                  textAlign: TextAlign.center,
+                  style: textTheme.labelMedium?.copyWith(
+                    fontWeight: index < 3 ? FontWeight.w700 : FontWeight.w500,
+                    color: index == 0 ? tokens.primary : tokens.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
-                  const SizedBox(height: 7),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: SizedBox(
-                      height: 6,
-                      child: LinearProgressIndicator(
-                        value: ratio.clamp(0, 1),
-                        backgroundColor: tokens.border.withValues(alpha: 0.45),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          index == 0 ? tokens.primary : tokens.accent,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            session.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodyMedium?.copyWith(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            formatTokenCount(session.tokens),
+                            textAlign: TextAlign.end,
+                            style: textTheme.bodySmall?.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.textPrimary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: SizedBox(
+                        height: 5,
+                        child: LinearProgressIndicator(
+                          value: ratio.clamp(0, 1),
+                          backgroundColor: tokens.surfaceSoft,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            index == 0 ? tokens.primary : tokens.accent,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    session.workspacePath,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      session.workspacePath,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        fontSize: 11.5,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              if (onTap != null) ...[
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: tokens.textMuted,
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+String _rankingSubtitle(TokenUsageRankingModel row) {
+  final parts = <String>[];
+  if (row.sublabel.isNotEmpty) parts.add(row.sublabel);
+  if (row.count > 1) parts.add(UsageText.tokenUsageSessionCount(row.count));
+  final pricing = row.unitPricing;
+  if (pricing != null) {
+    final cachePart = pricing.cacheRead != null
+        ? ' / 缓 \$${pricing.cacheRead!.toStringAsFixed(pricing.cacheRead! >= 1 ? 2 : 3)}'
+        : '';
+    parts.add(
+      '入 \$${pricing.input.toStringAsFixed(pricing.input >= 1 ? 2 : 3)}$cachePart / 出 \$${pricing.output.toStringAsFixed(pricing.output >= 1 ? 2 : 3)} /1M',
+    );
+  }
+  return parts.join(' · ');
 }

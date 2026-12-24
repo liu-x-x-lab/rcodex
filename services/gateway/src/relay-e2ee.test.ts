@@ -3,6 +3,7 @@ import { randomBytes, webcrypto } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { gunzipSync, gzipSync } from "node:zlib";
 import WebSocket, { WebSocketServer } from "ws";
 import { GatewayRelayClient } from "./relay-client.js";
 import {
@@ -177,6 +178,10 @@ test("isPlaintextAllowedOverRelay 严格放行静态壳与协议入口并拒绝�
   assert.equal(isPlaintextAllowedOverRelay("/"), true);
   assert.equal(isPlaintextAllowedOverRelay("/console"), true);
   assert.equal(isPlaintextAllowedOverRelay("/console/console.js"), true);
+  assert.equal(isPlaintextAllowedOverRelay("/console-v2"), true);
+  assert.equal(isPlaintextAllowedOverRelay("/console-v2/assets/index.js"), true);
+  assert.equal(isPlaintextAllowedOverRelay("/console-v1"), true);
+  assert.equal(isPlaintextAllowedOverRelay("/console-v1/console/console.css"), true);
   assert.equal(isPlaintextAllowedOverRelay("/console-api/overview"), false);
   assert.equal(isPlaintextAllowedOverRelay("/sessions"), false);
   assert.equal(isPlaintextAllowedOverRelay("/api/auth"), false);
@@ -305,7 +310,8 @@ test("RelayE2eeSessionManager 强制握手限流、LRU 淘汰与 TTL 过期", as
   );
 });
 
-test("GatewayRelayClient 端到端加密转发 HTTP RPC 与 WebSocket，并拦截明文降级", async () => {
+for (const computerStream of [false, true]) test(`GatewayRelayClient ${computerStream ? "VM独立流" : "普通流"} 端到端加密转发 HTTP RPC 与 WebSocket，并拦截明文降级`, async () => {
+  const innerWsPath = computerStream ? "/computer-use/sessions/task-e2ee/stream?token=ws-secret-token" : "/ws?token=ws-secret-token";
   const gatewayId = "gw-9988776655443322";
   const identity = generateE2eeIdentityKeyPair();
   let observedAuthHeader = "";
@@ -330,6 +336,28 @@ test("GatewayRelayClient 端到端加密转发 HTTP RPC 与 WebSocket，并拦�
           secretReply: "top-secret-code-diff",
         }));
       });
+      return;
+    }
+    if (req.url === "/sessions") {
+      const etag = 'W/"e2ee-test-etag"';
+      if (req.headers["if-none-match"] === etag) {
+        res.writeHead(304, { ETag: etag, Vary: "Accept-Encoding" });
+        res.end();
+        return;
+      }
+      const raw = Buffer.from(JSON.stringify({ items: Array.from({ length: 30 }, (_, i) => `item-${i}-${"z".repeat(40)}`) }), "utf8");
+      if (String(req.headers["accept-encoding"] ?? "").includes("gzip")) {
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "content-encoding": "gzip",
+          etag,
+          vary: "Accept-Encoding",
+        });
+        res.end(gzipSync(raw));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", etag, vary: "Accept-Encoding" });
+      res.end(raw);
       return;
     }
     res.writeHead(404);
@@ -611,7 +639,7 @@ test("GatewayRelayClient 端到端加密转发 HTTP RPC 与 WebSocket，并拦�
         binary: false,
         dataBase64: await encryptWsC2g(1, {
           type: "open",
-          path: "/ws?token=ws-secret-token",
+          path: innerWsPath,
           headers: {},
         }),
       },
@@ -620,7 +648,7 @@ test("GatewayRelayClient 端到端加密转发 HTTP RPC 与 WebSocket，并拦�
     const readyFrame = await nextStreamFrame();
     assert.equal(readyFrame.type, "stream-data");
     assert.deepEqual(await decryptWsG2c(readyFrame), { type: "ready" });
-    assert.equal(observedWsPath, "/ws?token=ws-secret-token");
+    assert.equal(observedWsPath, innerWsPath);
 
     gatewaySocket!.send(JSON.stringify({
       version: GATEWAY_RELAY_PROTOCOL_VERSION,
@@ -648,6 +676,83 @@ test("GatewayRelayClient 端到端加密转发 HTTP RPC 与 WebSocket，并拦�
     const wsWireDump = relayObservedFrames.join("\n");
     assert.equal(wsWireDump.includes("ws-secret-token"), false);
     assert.equal(wsWireDump.includes("live-stream-secret-msg"), false);
+    assert.equal(wsWireDump.includes("task-e2ee"), false);
+
+    // 6. E2EE RPC 透传 accept-encoding: gzip 与 if-none-match -> 304（向后兼容未携带该头的客户端）
+    const callE2eeGet = async (seq: number, headers: Record<string, string>) => {
+      const aad = buildEnvelopeAad({
+        kind: "rpc-req",
+        gatewayId,
+        sessionId: session.sessionId,
+        seq,
+      });
+      const cipher = new Uint8Array(await subtle.encrypt(
+        { name: "AES-GCM", iv: buildIv(session.keys.c2gIvSalt, seq), additionalData: aad },
+        session.keys.c2gKey,
+        new TextEncoder().encode(JSON.stringify({
+          method: "GET",
+          path: "/sessions",
+          headers,
+          bodyBase64: "",
+        })),
+      ));
+      const outerRes = await sendRelayHttp({
+        requestId: `req-e2ee-gz-${seq}`,
+        method: "POST",
+        path: "/e2ee/rpc",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: 1,
+          sessionId: session.sessionId,
+          seq,
+          ciphertextBase64: Buffer.from(cipher).toString("base64"),
+        }),
+      });
+      const outerPayload = outerRes.payload as { statusCode: number; bodyBase64: string };
+      assert.equal(outerPayload.statusCode, 200);
+      const envelope = JSON.parse(Buffer.from(outerPayload.bodyBase64, "base64").toString("utf8"));
+      const resAadLocal = buildEnvelopeAad({
+        kind: "rpc-res",
+        gatewayId,
+        sessionId: session.sessionId,
+        seq: envelope.seq,
+      });
+      const plainBytes = new Uint8Array(await subtle.decrypt(
+        { name: "AES-GCM", iv: buildIv(session.keys.g2cIvSalt, envelope.seq), additionalData: resAadLocal },
+        session.keys.g2cKey,
+        Buffer.from(envelope.ciphertextBase64, "base64"),
+      ));
+      return JSON.parse(new TextDecoder().decode(plainBytes)) as {
+        statusCode: number;
+        headers: Record<string, string>;
+        bodyBase64: string;
+      };
+    };
+
+    const gzRpcRes = await callE2eeGet(2, { "accept-encoding": "gzip" });
+    assert.equal(gzRpcRes.statusCode, 200);
+    assert.equal(gzRpcRes.headers["content-encoding"], "gzip");
+    assert.equal(gzRpcRes.headers.etag, 'W/"e2ee-test-etag"');
+    assert.equal(
+      JSON.parse(gunzipSync(Buffer.from(gzRpcRes.bodyBase64, "base64")).toString("utf8")).items.length,
+      30,
+    );
+
+    const legacyRpcRes = await callE2eeGet(3, {});
+    assert.equal(legacyRpcRes.statusCode, 200);
+    assert.equal(legacyRpcRes.headers["content-encoding"], undefined);
+    assert.equal(
+      JSON.parse(Buffer.from(legacyRpcRes.bodyBase64, "base64").toString("utf8")).items.length,
+      30,
+    );
+
+    const notModifiedRpcRes = await callE2eeGet(4, {
+      "accept-encoding": "gzip",
+      "if-none-match": 'W/"e2ee-test-etag"',
+    });
+    assert.equal(notModifiedRpcRes.statusCode, 304);
+    assert.equal(notModifiedRpcRes.bodyBase64, "");
+    assert.equal(notModifiedRpcRes.headers.etag, 'W/"e2ee-test-etag"');
   } finally {
     await client.stop();
     await new Promise<void>((resolve) => relayServer.close(() => resolve()));

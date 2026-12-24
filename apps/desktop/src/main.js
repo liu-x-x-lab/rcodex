@@ -15,6 +15,7 @@ import {
 import updaterPackage from "electron-updater";
 
 import { AppController } from "./app-controller.js";
+import { DesktopFileOpener } from "./desktop-file-opener.js";
 import { installConsoleCachePolicy } from "./console-cache-policy.js";
 import { waitForConsoleReady } from "./console-readiness.js";
 import { DesktopConfigStore } from "./config-store.js";
@@ -141,6 +142,8 @@ async function prepareForQuit() {
 }
 
 // 产品显示名改为 rCodex 后继续沿用旧目录，避免升级时丢失 Gateway 配置和登录态。
+// 注意：不在全局覆盖 Chromium --proxy-bypass-list，以免抹掉 macOS 系统原有的 192.168.*/10.*/*.local 等绕过规则；
+// 回环地址直连探测由 gateway-probe.js 的 fetchLoopbackDirect（agent: false）独立处理。
 app.setPath("userData", path.join(app.getPath("appData"), "rCodex Desktop"));
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -159,7 +162,7 @@ if (!hasSingleInstanceLock) {
       if (!consoleSessions.has(partition)) {
         const consoleSession = session.fromPartition(partition);
         installConsoleCachePolicy(consoleSession, {
-          getGatewayOrigin: () => controller?.activeOrigin || "",
+          getGatewayOrigin: () => controller?.effectiveConsoleOrigin?.() || controller?.activeOrigin || "",
         });
         consoleSessions.set(partition, consoleSession);
       }
@@ -193,6 +196,7 @@ if (!hasSingleInstanceLock) {
       probe: probeGateway,
       displays: availableDisplays,
       ipcMain,
+      desktopFileOpener: new DesktopFileOpener({ shell }),
       getConsoleSession,
       createConsoleWindow: (options) => {
         const window = createConsoleWindow({

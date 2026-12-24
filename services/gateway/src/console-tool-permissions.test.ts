@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { allowedApprovalDecisions, approvalPermissionMetadata, appendPermissionDeniedNotice } from './console-assets/console-tool-permissions.js';
 import { agentToolCallView } from './console-assets/console-agent-tool-detail.js';
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 const approval = (rawEvent?: unknown, status = 'pending') => ({ status, rawEvent });
 
@@ -26,7 +27,7 @@ test('审批只展示pending允许操作，兼容旧协议及JSON rawEvent', () 
 });
 
 test('工具终态后补发拒绝信息会重绘旧节点', () => {
-  const source = readFileSync(new URL('./console-assets/console.js', import.meta.url), 'utf8');
+  const source = readConsoleCoreJs();
   const equality = source.slice(source.indexOf('function sessionMessageViewsEqual('), source.indexOf('async function loadSessionMessageImage('));
   const equal = runInNewContext(`${equality}\nsessionMessageViewsEqual`, {
     sameBySignature: () => true,
@@ -41,20 +42,22 @@ test('工具终态后补发拒绝信息会重绘旧节点', () => {
 });
 
 test('实际审批渲染只展示允许按钮，提交前拦截失效或越界决策', async () => {
-  const source = readFileSync(new URL('./console-assets/console.js', import.meta.url), 'utf8');
+  const source = readConsoleCoreJs();
   const renderSource = source.slice(source.indexOf('function renderApprovalRequest('), source.indexOf('function renderInputRequest('));
   const resolveSource = source.slice(source.indexOf('async function resolveApproval('), source.indexOf('async function resolveInputRequest('));
   const current = { ...approval(JSON.stringify({ allowedDecisions: ['approved', 'rejected'] })), id: 'a' };
   const state = { sessionApprovals: [current] };
   let requests = 0;
-  const api = runInNewContext(`${renderSource}\n${resolveSource}\n({renderApprovalRequest, resolveApproval})`, {
+  const sandbox: Record<string, unknown> = {
     allowedApprovalDecisions, approvalPermissionMetadata, state,
     t: (text: string) => text,
     el: (tag: string, cls: string, text: string) => new Node(tag, cls, text),
     infoCard: () => new Node('div'), selectedSession: () => ({ id: 's' }),
     requestJson: async () => { requests++; return { approval: { ...current, status: 'approved' } }; },
     renderSessionWorkbench() {}, showSessionNotice() {},
-  });
+  };
+  sandbox.ctx = sandbox;
+  const api = runInNewContext(`${renderSource}\n${resolveSource}\n({renderApprovalRequest, resolveApproval})`, sandbox);
   const texts = (node: Node): string[] => [node.text, ...node.children.flatMap(texts)];
   const nodes = (node: Node): Node[] => [node, ...node.children.flatMap(nodes)];
   const limited = texts(api.renderApprovalRequest(current));

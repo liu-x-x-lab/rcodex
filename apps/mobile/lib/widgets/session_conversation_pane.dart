@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../features/session_detail/state/conversation_access.dart';
 import '../models/auth_config.dart';
 import '../models/remote_session.dart';
 import '../screens/session_detail_screen.dart';
-import '../services/gateway_socket.dart';
 
 class SessionConversationPane extends StatelessWidget {
   const SessionConversationPane({

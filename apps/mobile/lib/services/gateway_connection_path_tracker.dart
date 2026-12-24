@@ -1,9 +1,19 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:rcodex_protocol/contracts/gateway_transport.dart';
+
+import '../di/service_registry.dart';
 import '../models/auth_config.dart';
 import 'gateway_endpoint.dart';
+import 'p2p_tunnel_service.dart';
 
-enum GatewayConnectionPathKind { unknown, lanDirect, relay, primaryDirect }
+enum GatewayConnectionPathKind {
+  unknown,
+  lanDirect,
+  p2pDirect,
+  relay,
+  primaryDirect,
+}
 
 class GatewayConnectionPathSnapshot {
   const GatewayConnectionPathSnapshot({
@@ -29,25 +39,37 @@ class GatewayConnectionPathSnapshot {
 }
 
 class GatewayConnectionPathTracker
-    extends ValueNotifier<GatewayConnectionPathSnapshot> {
-  GatewayConnectionPathTracker({DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now,
-      super(const GatewayConnectionPathSnapshot.unknown());
+    extends ValueNotifier<GatewayConnectionPathSnapshot>
+    implements GatewayConnectionPathSink {
+  GatewayConnectionPathTracker({
+    DateTime Function()? clock,
+    this.p2pTunnelService,
+  }) : _clock = clock ?? DateTime.now,
+       super(const GatewayConnectionPathSnapshot.unknown());
 
-  static final GatewayConnectionPathTracker instance =
-      GatewayConnectionPathTracker();
-
+  final P2pTunnelService? p2pTunnelService;
   final DateTime Function() _clock;
 
+  @override
   void reportSuccess({
     required AuthConfig original,
     required AuthConfig effective,
+    bool? isP2pDirect,
   }) {
     final effectiveBaseUrl = GatewayEndpoint.normalizeBaseUrl(
       effective.baseUrl,
     );
     final lanBaseUrl = _normalizeOptional(original.lanBaseUrl);
-    final kind = lanBaseUrl != null && effectiveBaseUrl == lanBaseUrl
+    final resolvedP2pDirect =
+        isP2pDirect ??
+        (original.connectionMode == GatewayConnectionMode.autoLan &&
+            effectiveBaseUrl != _normalizeOrTrim(original.baseUrl) &&
+            effectiveBaseUrl != lanBaseUrl &&
+            (p2pTunnelService ?? ServiceRegistry.p2pTunnel)
+                .isIssuedProxyBaseUrl(effectiveBaseUrl));
+    final kind = resolvedP2pDirect
+        ? GatewayConnectionPathKind.p2pDirect
+        : lanBaseUrl != null && effectiveBaseUrl == lanBaseUrl
         ? GatewayConnectionPathKind.lanDirect
         : GatewayEndpoint.isRelayGatewayBaseUrl(effectiveBaseUrl)
         ? GatewayConnectionPathKind.relay
@@ -65,7 +87,11 @@ class GatewayConnectionPathTracker
     value = GatewayConnectionPathSnapshot(
       kind: kind,
       baseUrl: effectiveBaseUrl,
-      gatewayId: GatewayEndpoint.gatewayIdFromBaseUrl(effectiveBaseUrl),
+      gatewayId:
+          GatewayEndpoint.gatewayIdFromBaseUrl(effectiveBaseUrl) ??
+          (kind == GatewayConnectionPathKind.p2pDirect
+              ? GatewayEndpoint.gatewayIdFromBaseUrl(original.baseUrl)
+              : null),
       confirmedAt: _clock(),
       configIdentity: configIdentity,
     );

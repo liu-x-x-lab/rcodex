@@ -103,3 +103,49 @@ test("索引引用丢失的处理中记录时关闭写能力，不能清空其�
   await assert.rejects(restarted.flush(), { code: "storage_error" });
   assert.equal(await fs.readFile(path.join(f.root, "index.json"), "utf8"), before);
 });
+
+test("索引 ENOSPC 期间仍可检查中断，空间恢复后同实例下一次写入成功", async (t) => {
+  const f = await fixture(t, 4);
+  const first = await f.add("first");
+  first.state = "applying";
+  await f.store.save(first);
+  const rename = fs.rename;
+  let full = true;
+  t.mock.method(fs, "rename", async (...args: Parameters<typeof fs.rename>) => {
+    if (full && String(args[1]).endsWith("index.json")) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    return rename(...args);
+  });
+  await assert.rejects(f.add("retry"), { code: "storage_error" });
+  assert.deepEqual(await f.store.interruptedRecords(), [first]);
+  full = false;
+  await f.add("retry");
+  assert.equal((await f.store.get("s1", "retry"))?.state, "ready");
+});
+
+test("首次初始化满盘不会缓存拒绝状态，读中断检查无需创建目录", async t => {
+  const f = await fixture(t);
+  const dir = path.join(f.root, "new");
+  const mock = t.mock.method(fs, "mkdir", async () => { throw Object.assign(new Error("full"), { code: "ENOSPC" }); });
+  const store = new TurnFileUndoStore(dir);
+  await assert.rejects(store.flush(), { code: "ENOSPC" });
+  assert.deepEqual(await store.interruptedRecords(), []);
+  mock.mock.restore();
+  await store.save(f.record("first"), new Map([[f.hash, f.content]]));
+  assert.equal((await store.get("s1", "first"))?.state, "ready");
+});
+
+test("rename 已完成才报错时，以磁盘索引为准，不误清理已提交目录", async t => {
+  const f = await fixture(t);
+  const rename = fs.rename;
+  let injected = false;
+  t.mock.method(fs, "rename", async (...args: Parameters<typeof fs.rename>) => {
+    await rename(...args);
+    if (!injected && String(args[1]).endsWith("index.json")) {
+      injected = true;
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    }
+  });
+  await assert.rejects(f.add("first"), { code: "storage_error" });
+  await f.add("next");
+  assert.equal((await f.store.get("s1", "first"))?.state, "ready");
+});

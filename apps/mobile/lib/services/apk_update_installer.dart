@@ -39,6 +39,15 @@ class ApkUpdateInstaller {
     String url, {
     ApkDownloadProgress? onProgress,
   }) async {
+    final apkFile = await downloadApkFile(url, onProgress: onProgress);
+    await installApkFile(apkFile.path);
+  }
+
+  /// 仅执行 APK 流式下载到本地私有更新目录（不提前阻塞安装权限设置），供全局后台下载管理器复用。
+  Future<File> downloadApkFile(
+    String url, {
+    ApkDownloadProgress? onProgress,
+  }) async {
     if (!Platform.isAndroid) {
       throw ApkInstallException(AppText.current('当前平台不支持直接安装 APK'));
     }
@@ -51,14 +60,58 @@ class ApkUpdateInstaller {
       throw ApkDownloadException(AppText.current('APK 地址无效'));
     }
 
+    return _downloadApk(uri, onProgress: onProgress);
+  }
+
+  /// 校验系统安装未知应用权限后拉起 APK 安装器；若尚未授权则打开系统授权页并保留本地已下载包。
+  Future<void> installApkFile(String path) async {
+    if (!Platform.isAndroid) {
+      throw ApkInstallException(AppText.current('当前平台不支持直接安装 APK'));
+    }
     final canInstall = await canRequestPackageInstalls();
     if (!canInstall) {
-      await openInstallPermissionSettings();
+      await openInstallPermissionSettings(apkPath: path);
       throw ApkInstallPermissionException(AppText.current('请允许安装应用后重试'));
     }
+    await _installApk(File(path));
+  }
 
-    final apkFile = await _downloadApk(uri, onProgress: onProgress);
-    await _installApk(apkFile);
+  Future<void> notifyDownloadProgress({
+    required String title,
+    required String body,
+    int? progressPercent,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('showUpdateDownloadProgress', {
+        'progressPercent': progressPercent ?? -1,
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> notifyDownloadComplete({
+    required String title,
+    required String body,
+    String? apkPath,
+  }) async {
+    if (!Platform.isAndroid) return;
+    final trimmedPath = apkPath?.trim() ?? '';
+    try {
+      await _channel.invokeMethod<bool>('showUpdateDownloadComplete', {
+        'title': title,
+        'body': body,
+        if (trimmedPath.isNotEmpty) 'apkPath': trimmedPath,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> cancelDownloadNotification() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('cancelUpdateDownloadNotification');
+    } catch (_) {}
   }
 
   Future<bool> canRequestPackageInstalls() async {
@@ -71,11 +124,15 @@ class ApkUpdateInstaller {
     return value ?? false;
   }
 
-  Future<void> openInstallPermissionSettings() async {
+  Future<void> openInstallPermissionSettings({String? apkPath}) async {
     if (!Platform.isAndroid) {
       return;
     }
-    await _channel.invokeMethod<bool>('openInstallPermissionSettings');
+    final trimmedPath = apkPath?.trim() ?? '';
+    await _channel.invokeMethod<bool>(
+      'openInstallPermissionSettings',
+      trimmedPath.isEmpty ? null : <String, String>{'apkPath': trimmedPath},
+    );
   }
 
   Future<File> _downloadApk(Uri uri, {ApkDownloadProgress? onProgress}) async {
@@ -154,7 +211,7 @@ class ApkUpdateInstaller {
       });
     } on PlatformException catch (error) {
       if (error.code == 'install_permission_required') {
-        await openInstallPermissionSettings();
+        await openInstallPermissionSettings(apkPath: apkFile.path);
         throw ApkInstallPermissionException(AppText.current('请允许安装应用后重试'));
       }
       throw ApkInstallException(error.message ?? AppText.current('安装器打开失败'));

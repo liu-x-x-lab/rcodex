@@ -1,11 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { loadGatewayConfig } from "./config.js";
 
 const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as {
   version: string;
 };
+
+test("本机应用和 Claude Code 默认启用，保留显式关闭与审批限制", () => {
+  const defaults = loadGatewayConfig({}, { homedir: () => "/home/alice", platform: "linux" });
+  assert.deepEqual(defaults.allowedFilesystemRoots, ["/home/alice"]);
+  assert.deepEqual(loadGatewayConfig({ GATEWAY_ALLOWED_PATHS: "/ /data" }).allowedFilesystemRoots, ["/data"]);
+  assert.equal(defaults.allowLocalAppOpen, true);
+  assert.equal(defaults.enableClaudeCode, true);
+  assert.equal(defaults.claudeAutoApprove, false);
+  assert.equal(loadGatewayConfig({ GATEWAY_ENABLE_CLAUDE_CODE: "false" }).enableClaudeCode, false);
+  for (const value of ["false", "0", " OFF "]) {
+    assert.equal(loadGatewayConfig({ GATEWAY_ALLOW_LOCAL_APP_OPEN: value }).allowLocalAppOpen, false);
+  }
+  assert.equal(loadGatewayConfig({ GATEWAY_ALLOW_LOCAL_APP_OPEN: "yes" }).allowLocalAppOpen, true);
+  assert.equal(loadGatewayConfig({ GATEWAY_ALLOW_LOCAL_APP_OPEN: "true" }).allowLocalAppOpen, true);
+});
 
 test("loadGatewayConfig 的 Claude Code 内置候选只包含当前可用模型", () => {
   const config = loadGatewayConfig({});
@@ -69,9 +86,14 @@ test("loadGatewayConfig 将旧默认 codex 命令按未配置处理", () => {
   assert.equal(config.codexRuntimeSource, "none");
 });
 
-test("loadGatewayConfig 支持显式 CODEX_COMMAND 覆盖与用户级 codexRuntimeDir", () => {
+test("loadGatewayConfig 支持显式 CODEX_COMMAND 覆盖与用户级 codexRuntimeDir，路径失效时自动回退", (t) => {
+  const binDir = mkdtempSync(path.join(os.tmpdir(), "rcodex-config-cmd-"));
+  t.after(() => rmSync(binDir, { recursive: true, force: true }));
+  writeFileSync(path.join(binDir, "custom-codex.cmd"), "@echo off\r\n", { mode: 0o755 });
+
   const custom = loadGatewayConfig({
     CODEX_COMMAND: "custom-codex.cmd",
+    PATH: binDir,
     GATEWAY_CODEX_RUNTIME_DIR: "/tmp/custom-codex-runtime",
   });
 
@@ -81,6 +103,19 @@ test("loadGatewayConfig 支持显式 CODEX_COMMAND 覆盖与用户级 codexRunti
   assert.equal(custom.codexRuntimeAvailable, true);
   assert.equal(custom.codexRuntimeSource, "env");
   assert.match(custom.codexRuntimeDir?.replaceAll("\\", "/") ?? "", /\/tmp\/custom-codex-runtime$/);
+
+  const stale = loadGatewayConfig(
+    {
+      CODEX_COMMAND: "/nonexistent/openai.chatgpt-26.609.30741/codex.exe",
+      HOME: "/nonexistent-rcodex-test-home",
+      USERPROFILE: "/nonexistent-rcodex-test-home",
+      PATH: "",
+      GATEWAY_CODEX_RUNTIME_DIR: "/nonexistent-rcodex-test-codex-runtime",
+    },
+    { platform: "linux" },
+  );
+  assert.equal(stale.codexRuntimeAvailable, false);
+  assert.equal(stale.codexRuntimeSource, "none");
 });
 
 test("loadGatewayConfig 默认将 codexRuntimeDir 放到用户级插件目录", () => {
@@ -120,14 +155,15 @@ test("loadGatewayConfig 会读取 Codex app-server 启动超时", () => {
   );
 });
 
-test("loadGatewayConfig 默认启用事件历史 dry-run 保留边界", () => {
+test("loadGatewayConfig 事件历史默认执行清理并允许显式演练", () => {
   assert.deepEqual(loadGatewayConfig({}).eventHistoryRetention, {
     retentionDays: 90,
     maxBackupBytes: 8 * 1_024 * 1_024 * 1_024,
     maxBackupBytesPerSession: 1 * 1_024 * 1_024 * 1_024,
     scanIntervalMs: 6 * 60 * 60 * 1_000,
-    dryRun: true,
+    dryRun: false,
   });
+  assert.equal(loadGatewayConfig({ GATEWAY_EVENT_HISTORY_RETENTION_DRY_RUN: "true" }).eventHistoryRetention.dryRun, true);
 });
 
 test("loadGatewayConfig 支持显式调整或关闭事件历史限制", () => {

@@ -2,9 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../di/app_scope.dart';
 import '../l10n/app_text.dart';
 import '../models/remote_session.dart';
 import '../models/session_edge_switcher.dart';
+import '../utils/app_haptics.dart';
 import '../theme/app_theme_tokens.dart';
 import 'session_console_pixel_status.dart';
 
@@ -55,7 +57,7 @@ class _SessionEdgeSwitcherOverlayState
   void initState() {
     super.initState();
     _placement = widget.placement.normalized();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    AppScope.read(context).binding.addPostFrameCallback((_) {
       _ensureSelectedVisible();
     });
   }
@@ -71,7 +73,7 @@ class _SessionEdgeSwitcherOverlayState
     }
     if (widget.selectedSessionId != oldWidget.selectedSessionId ||
         !_sameCandidateIds(widget.candidates, oldWidget.candidates)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppScope.read(context).binding.addPostFrameCallback((_) {
         _ensureSelectedVisible();
       });
     }
@@ -314,7 +316,10 @@ class _SessionEdgeSwitcherOverlayState
                     customBorder: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    onTap: () => widget.onSelectSession(session),
+                    onTap: () {
+                      AppHaptics.tick();
+                      widget.onSelectSession(session);
+                    },
                     child: Stack(
                       alignment: Alignment.center,
                       clipBehavior: Clip.none,
@@ -356,6 +361,7 @@ class _SessionEdgeSwitcherOverlayState
 
   void _startBarDrag(LongPressStartDetails details) {
     _dragging = true;
+    AppHaptics.action();
     final renderBox = _capsuleKey.currentContext?.findRenderObject();
     if (renderBox is RenderBox) {
       _dragAnchorDy = renderBox
@@ -387,11 +393,15 @@ class _SessionEdgeSwitcherOverlayState
     final verticalFraction = availableTravel <= 0
         ? 0.0
         : ((desiredTop - safeTop) / availableTravel).clamp(0.0, 1.0);
+    final nextSide = localPosition.dx < constraints.maxWidth / 2
+        ? SessionEdgeSide.left
+        : SessionEdgeSide.right;
+    if (nextSide != _placement.side) {
+      AppHaptics.tick();
+    }
     setState(() {
       _placement = SessionEdgePlacement(
-        side: localPosition.dx < constraints.maxWidth / 2
-            ? SessionEdgeSide.left
-            : SessionEdgeSide.right,
+        side: nextSide,
         verticalFraction: verticalFraction,
       );
     });

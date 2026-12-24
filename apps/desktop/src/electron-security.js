@@ -22,9 +22,12 @@ export function installWebContentsSecurity(webContents, options) {
   const { openExternal } = options;
   const getGatewayOrigin = options.getGatewayOrigin
     || (() => options.gatewayOrigin || "");
+  const getRelayOrigin = options.getRelayOrigin || (() => "");
 
   webContents.on("will-navigate", (event, targetUrl) => {
-    const action = classifyNavigation(targetUrl, getGatewayOrigin());
+    const action = classifyNavigation(targetUrl, getGatewayOrigin(), {
+      relayOrigin: getRelayOrigin(),
+    });
     if (action === NAVIGATION_ACTION.ALLOW) return;
 
     event.preventDefault();
@@ -34,7 +37,9 @@ export function installWebContentsSecurity(webContents, options) {
   });
 
   webContents.setWindowOpenHandler(({ url }) => {
-    const action = classifyNavigation(url, getGatewayOrigin());
+    const action = classifyNavigation(url, getGatewayOrigin(), {
+      relayOrigin: getRelayOrigin(),
+    });
     // 安全的 HTTP/HTTPS 新窗口链接统一由系统浏览器承载，Electron 不创建子窗口。
     if (action !== NAVIGATION_ACTION.DENY) {
       openExternalSafely(openExternal, url);
@@ -43,11 +48,22 @@ export function installWebContentsSecurity(webContents, options) {
   });
 }
 
-function permissionOrigin(webContents, details = {}) {
-  return details.requestingUrl
-    || details.requestingOrigin
-    || webContents?.getURL?.()
-    || "";
+function permissionOrigin(webContents, details = {}, fallbackOrigin = "") {
+  if (details.requestingUrl) return details.requestingUrl;
+  if (details.requestingOrigin) return details.requestingOrigin;
+  try {
+    const fallbackUrl = new URL(fallbackOrigin);
+    if (fallbackUrl.pathname && fallbackUrl.pathname !== "/") {
+      return fallbackOrigin;
+    }
+    const pageUrl = webContents?.getURL?.() || "";
+    if (pageUrl && new URL(pageUrl).origin === fallbackUrl.origin) {
+      return pageUrl;
+    }
+  } catch {
+    // 非法 URL 交由 isPermissionAllowed 拒绝。
+  }
+  return fallbackOrigin || webContents?.getURL?.() || "";
 }
 
 export function installConsoleSessionSecurity(session, options) {
@@ -55,8 +71,12 @@ export function installConsoleSessionSecurity(session, options) {
     || (() => options.gatewayOrigin || "");
 
   session.setPermissionCheckHandler(
-    (_webContents, permission, requestingOrigin) => (
-      isPermissionAllowed(permission, requestingOrigin, getGatewayOrigin())
+    (webContents, permission, requestingOrigin, details) => (
+      isPermissionAllowed(
+        permission,
+        permissionOrigin(webContents, details, requestingOrigin),
+        getGatewayOrigin(),
+      )
     ),
   );
   session.setPermissionRequestHandler(

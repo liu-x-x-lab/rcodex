@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AntigravityAcpOutput, type AntigravityOutput } from "./antigravity-acp-output.js";
+import { AcpOutputProjector } from "./acp/acp-output-projector.js";
+import type { AcpOutputEvent } from "./acp/acp-profile.js";
+import { ANTIGRAVITY_ACP_PROFILE } from "./acp/profiles/antigravity-profile.js";
 
 function harness() {
-  const events: AntigravityOutput[] = [];
-  return { events, output: new AntigravityAcpOutput("turn", (event) => events.push(event)) };
+  const events: AcpOutputEvent[] = [];
+  return { events, output: new AcpOutputProjector(ANTIGRAVITY_ACP_PROFILE, "turn", (event) => events.push(event)) };
 }
 
 test("正文超过预览仍持续输出，单个 UTF-8 增量有界，终态能取全文", () => {
@@ -134,4 +136,37 @@ test("update_steps 和 update_focus 转为结构化计划与焦点提示，不�
   assert.equal(notices.length, 1);
   assert.equal(notices[0]?.jsonPayload.message, "正在检查 Console 会话阶段组件");
   assert.equal(notices[0]?.jsonPayload.noticeKind, "focus");
+});
+
+test("超大文件编辑 Diff 超过行数上限时降级略过逐行预览，不抛 limit 中断整轮对话", () => {
+  const { output, events } = harness();
+  const oldText = "fn a() {}\n".repeat(20_500);
+  const newText = `${oldText}fn b() {}\n`;
+  output.update({
+    sessionUpdate: "tool_call",
+    toolCallId: "huge-diff",
+    title: "File src/lib.rs",
+    kind: "edit",
+    status: "completed",
+    content: [
+      { type: "diff", path: "src/lib.rs", oldText, newText },
+      { type: "diff", path: "next.txt", oldText: "a", newText: "b" },
+    ],
+  });
+  const completed = events.find((e) => e.eventType === "item/completed");
+  assert.ok(completed);
+  const item = completed.jsonPayload.item as {
+    status: string;
+    details: Array<{ key: string; body: string; truncated?: boolean; path?: string }>;
+    changes?: Array<{ path: string; diffTruncated?: boolean }>;
+  };
+  assert.equal(item.status, "completed");
+  assert.equal(item.details.some((d) => d.key === "content:diff:0" && d.truncated === true && d.body.includes("略过逐行 Diff 预览")), true);
+  assert.equal(item.changes?.[0]?.path, "src/lib.rs");
+  assert.equal(item.changes?.[0]?.diffTruncated, true);
+  assert.equal(item.changes?.[1]?.path, "next.txt");
+  assert.ok(item.details.some((d) => d.key === "content:diff:1" && d.body.includes("+b")));
+  output.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "继续执行" } });
+  output.finish("completed");
+  assert.equal((events.at(-1)?.jsonPayload.item as { text: string }).text, "继续执行");
 });

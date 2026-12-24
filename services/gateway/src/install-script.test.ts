@@ -212,6 +212,8 @@ test("install_gateway.sh 使用现有 Node 完成用户态 npm 与服务安装",
     const env = {
       ...process.env,
       HOME: tempHome,
+      // 宿主机可能指定了实际服务配置，安装测试只能读取临时账号。
+      RCODEX_GATEWAY_ENV: path.join(gatewayConfigDir, "gateway.env"),
       SHELL: "/bin/sh",
       PATH: `${fakeBin}:/usr/bin:/bin`,
       RCODEX_TEST_COMMAND_LOG: commandLog,
@@ -254,6 +256,16 @@ test("install_gateway.sh 使用现有 Node 完成用户态 npm 与服务安装",
     );
     const profile = await readFile(path.join(tempHome, ".profile"), "utf8");
     assert.equal((profile.match(/# >>> rCodex PATH >>>/g) ?? []).length, 1);
+    assert.match(firstRun.stdout, /请重新打开终端/);
+    assert.doesNotMatch(firstRun.stdout, /关闭最后一个终端窗口/);
+
+    await writeExecutable(
+      path.join(fakeBin, "uname"),
+      '#!/bin/sh\ncase "$1" in -s) echo HarmonyOS ;; -m) echo aarch64 ;; esac\n',
+    );
+    const ohosRun = await execFileAsync("sh", [installerPath], { env });
+    assert.match(ohosRun.stdout, /最小化.*关闭最后一个终端窗口会停止 Gateway/);
+    assert.doesNotMatch(ohosRun.stdout, /请重新打开终端/);
   } finally {
     await rm(tempHome, { recursive: true, force: true });
   }
@@ -306,6 +318,167 @@ test("install_gateway.sh 服务失败时显示阶段、systemd 状态和 journal
         assert.match(stderr, /\[7\/7\] 异常：启动并检查 Gateway/);
         assert.match(stderr, /systemd status: failed/);
         assert.match(stderr, /journal: WorkingDirectory invalid/);
+        assert.match(stderr, /Gateway 后台服务 start 失败/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(tempHome, { recursive: true, force: true });
+  }
+});
+
+test("install_gateway.sh 支持 HarmonyOS 归一化且 OpenHarmony 无 systemd 也可放行", async () => {
+  const tempHome = await mkdtemp(path.join(os.tmpdir(), "rcodex-installer-openharmony-"));
+  const fakeBin = path.join(tempHome, "fake-bin");
+  try {
+    await mkdir(fakeBin, { recursive: true });
+    // systemctl/journalctl 一律直接失败：OpenHarmony 分支若误用服务管理器，本测试会立即失败。
+    await writeExecutable(path.join(fakeBin, "systemctl"), "#!/bin/sh\nexit 1\n");
+    await writeExecutable(path.join(fakeBin, "journalctl"), "#!/bin/sh\nexit 1\n");
+    const result = await execFileAsync(
+      "sh",
+      [
+        "-c",
+        [
+          'RCODEX_INSTALLER_SOURCE_ONLY=1 . "$1"',
+          'printf "%s\\n" "$(normalize_platform HarmonyOS)"',
+          'ensure_service_manager openharmony',
+          'ensure_official_node_compatible openharmony',
+          'printf "%s\\n" ok',
+        ].join("; "),
+        "sh",
+        installerPath,
+      ],
+      { env: { ...process.env, PATH: `${fakeBin}:/usr/bin:/bin` } },
+    );
+    assert.deepEqual(result.stdout.trim().split("\n"), ["openharmony", "ok"]);
+  } finally {
+    await rm(tempHome, { recursive: true, force: true });
+  }
+});
+
+test("install_gateway.sh OpenHarmony 无系统 Node 22+ 时拦截并提示 HNP 来源", async () => {
+  await assert.rejects(
+    () =>
+      execFileAsync(
+        "sh",
+        [
+          "-c",
+          [
+            'RCODEX_INSTALLER_SOURCE_ONLY=1 . "$1"',
+            'ensure_openharmony_system_node openharmony 0',
+          ].join("; "),
+          "sh",
+          installerPath,
+        ],
+      ),
+    (error: unknown) => {
+      assert.match((error as { stderr?: string }).stderr ?? "", /OpenHarmony 需要系统自带的 Node\.js 22/);
+      assert.match((error as { stderr?: string }).stderr ?? "", /HNP/);
+      return true;
+    },
+  );
+
+  const pass = await execFileAsync(
+    "sh",
+    [
+      "-c",
+      [
+        'RCODEX_INSTALLER_SOURCE_ONLY=1 . "$1"',
+        'ensure_openharmony_system_node linux 0',
+        'ensure_openharmony_system_node openharmony 1',
+        'printf "%s\\n" ok',
+      ].join("; "),
+      "sh",
+      installerPath,
+    ],
+  );
+  assert.equal(pass.stdout.trim(), "ok");
+});
+
+test("install_gateway.sh 无 id 命令时兜底放行且 root 仍被拦截", async () => {
+  const tempHome = await mkdtemp(path.join(os.tmpdir(), "rcodex-installer-noid-"));
+  const fakeBin = path.join(tempHome, "fake-bin");
+  try {
+    await mkdir(fakeBin, { recursive: true });
+    // id/whoami/logname 全部置为不可用，模拟极简环境缺失这些命令；普通用户兜底放行。
+    for (const command of ["id", "whoami", "logname"]) {
+      await writeExecutable(path.join(fakeBin, command), "#!/bin/sh\nexit 127\n");
+    }
+    const pass = await execFileAsync(
+      "sh",
+      [
+        "-c",
+        ['RCODEX_INSTALLER_SOURCE_ONLY=1 . "$1"', 'assert_not_root', 'printf "%s\\n" ok'].join("; "),
+        "sh",
+        installerPath,
+      ],
+      { env: { ...process.env, EUID: "1000", PATH: `${fakeBin}:/usr/bin:/bin` } },
+    );
+    assert.equal(pass.stdout.trim(), "ok");
+
+    // 有 id 且为 root：依旧拦截。
+    await writeExecutable(
+      path.join(fakeBin, "id"),
+      '#!/bin/sh\n[ "${1:-}" = "-u" ] && { echo 0; exit 0; }\nexit 1\n',
+    );
+    await assert.rejects(
+      () =>
+        execFileAsync(
+          "sh",
+          ["-c", ['RCODEX_INSTALLER_SOURCE_ONLY=1 . "$1"', 'assert_not_root'].join("; "), "sh", installerPath],
+          { env: { ...process.env, PATH: `${fakeBin}:/usr/bin:/bin` } },
+        ),
+      (error: unknown) => {
+        assert.match((error as { stderr?: string }).stderr ?? "", /not root/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(tempHome, { recursive: true, force: true });
+  }
+});
+
+test("install_gateway.sh OpenHarmony 服务失败时打印 service.log 最近 80 行", async () => {
+  const tempHome = await mkdtemp(path.join(os.tmpdir(), "rcodex-installer-ohos-diag-"));
+  const fakeBin = path.join(tempHome, "fake-bin");
+  try {
+    await mkdir(fakeBin, { recursive: true });
+    const serviceLog = path.join(tempHome, ".rcodex", "gateway", "data", "logs", "service.log");
+    await mkdir(path.dirname(serviceLog), { recursive: true });
+    await writeFile(
+      serviceLog,
+      `${Array.from({ length: 100 }, (_, index) => `log-line-${index}`).join("\n")}\n`,
+      "utf8",
+    );
+    const fakeGateway = path.join(fakeBin, "rcodex-gateway");
+    await writeExecutable(fakeGateway, '#!/bin/sh\necho "Gateway start 原始错误" >&2\nexit 42\n');
+
+    await assert.rejects(
+      () =>
+        execFileAsync(
+          "sh",
+          [
+            "-c",
+            [
+              'RCODEX_INSTALLER_SOURCE_ONLY=1 . "$1"',
+              'run_gateway_service_action openharmony "$2" start',
+            ].join("; "),
+            "sh",
+            installerPath,
+            fakeGateway,
+          ],
+          { env: { ...process.env, HOME: tempHome, PATH: `${fakeBin}:/usr/bin:/bin` } },
+        ),
+      (error: unknown) => {
+        const failure = error as { stdout?: string; stderr?: string };
+        const stderr = failure.stderr ?? "";
+        // 诊断日志经 log() 输出到 stdout；原始错误与 fail() 走 stderr。
+        const stdout = failure.stdout ?? "";
+        assert.match(stderr, /Gateway start 原始错误/);
+        assert.match(stdout, /service\.log 最近 80 行/);
+        assert.match(stdout, /log-line-99/);
+        assert.doesNotMatch(stdout, /log-line-5\b/);
         assert.match(stderr, /Gateway 后台服务 start 失败/);
         return true;
       },

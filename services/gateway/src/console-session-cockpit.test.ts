@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { cockpitContextUsage, hasSessionUsage, tokenSegments } from "./console-assets/console-session-cockpit.js";
+import { readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 test("只有有效的用量或可计算的上下文占用才显示用量入口", () => {
   for (const value of [null, {}, { totalTokens: 0 }, { modelContextWindow: 128000 }, { totalTokens: -1 }]) {
@@ -30,7 +31,7 @@ test("上下文只取最近请求，不用整轮或累计消耗替代", () => {
 
 test("移除跨轮汇总和重复板块，但保留原有消息计划、逐轮改动及 Git 入口", () => {
   const html = readFileSync(new URL("./console-assets/index.html", import.meta.url), "utf8");
-  const main = readFileSync(new URL("./console-assets/console.js", import.meta.url), "utf8");
+  const main = readConsoleCoreJs();
   for (const key of ["details", "usage", "pending", "git", "files"]) assert.match(html, new RegExp(`data-session-tool="${key}"`));
   for (const id of ["sessionChangesSection", "sessionCockpitVerificationSection", "sessionCockpitActivitySection",
     "sessionCockpitPlanSection", "sessionCockpitMetricsSection", "sessionRuntimePanel"]) assert.ok(!html.includes(`id="${id}"`), id);

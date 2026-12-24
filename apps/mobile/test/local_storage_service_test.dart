@@ -134,6 +134,37 @@ void main() {
     expect(preferences.getString('session_edge_placement_v1'), isNull);
   });
 
+  test('群会话及选中 ID 不落盘，旧版无来源列表不恢复', () async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = LocalStorageService();
+    const config = AuthConfig(
+      baseUrl: 'https://example.com',
+      username: 'a',
+      token: 't',
+    );
+    final normal = _session(id: 's', title: '[群聊] 个人记录');
+    final group = RemoteSessionModel.fromJson({
+      ...normal.toJson(),
+      'id': 'private-id',
+      'internalOrigin': 'botgroup',
+    });
+    await storage.saveCachedSessionList(
+      config,
+      sessions: [group, normal],
+      selectedSessionId: group.id,
+      lastInteractionAt: DateTime.now(),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    final key = prefs.getKeys().single;
+    expect(prefs.getString(key), isNot(contains('private-id')));
+    expect(
+      (await storage.loadCachedSessionList(config))!.sessions.single.id,
+      's',
+    );
+    await prefs.setString(key, '{"sessions":[{"id":"private-id"}]}');
+    expect(await storage.loadCachedSessionList(config), isNull);
+  });
+
   test('caches session list by gateway account', () async {
     SharedPreferences.setMockInitialValues({});
     final service = LocalStorageService();

@@ -1,3 +1,4 @@
+import Network
 import Flutter
 import AudioToolbox
 import UIKit
@@ -5,11 +6,18 @@ import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let networkMonitor = NWPathMonitor()
+  private var mediaPicker: MediaPickerBridge?
+  private var liveBridge: LiveActivityBridge?
+  private let push = ApnsPushBridge()
   private let soundChannelName = "rcodex/sound_cue"
+  private let appIconChannelName = "rcodex/app_icon"
   private let notificationCenter = UNUserNotificationCenter.current()
   private var soundChannel: FlutterMethodChannel?
+  private var appIconChannel: FlutterMethodChannel?
   private var imageGallerySaver: ImageGallerySaver?
   private var sessionFileSaver: SessionFileSaver?
+  private var iosQrScannerTools: IosQrScannerToolsChannel?
 
   override func application(
     _ application: UIApplication,
@@ -19,12 +27,39 @@ import UserNotifications
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  func openActivity(_ url: URL) -> Bool {
+    guard let route = LiveRoute.parse(url) else { return false }
+    push.open(route)
+    return true
+  }
+
+  override func application(_ app: UIApplication, open url: URL,
+                            options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+    openActivity(url) || super.application(app, open: url, options: options)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    push.attach(messenger)
+    NativeCryptoBridge.register(messenger)
+    mediaPicker = MediaPickerBridge(messenger)
+    liveBridge = LiveActivityBridge(messenger)
+    networkMonitor.start(queue: DispatchQueue(label: "rcodex.network"))
+    FlutterMethodChannel(name: "rcodex/network", binaryMessenger: messenger)
+      .setMethodCallHandler { [weak self] call, result in
+        guard call.method == "cellular" else { result(FlutterMethodNotImplemented); return }
+        result(self?.networkMonitor.currentPath.usesInterfaceType(.cellular) ?? false)
+      }
     registerSoundCueChannel(binaryMessenger: messenger)
+    registerAppIconChannel(binaryMessenger: messenger)
     imageGallerySaver = ImageGallerySaver(binaryMessenger: messenger)
     sessionFileSaver = SessionFileSaver(binaryMessenger: messenger)
+    engineBridge.applicationRegistrar.register(
+      IosQrScannerViewFactory(messenger: messenger),
+      withId: "rcodex/ios_qr_scanner"
+    )
+    iosQrScannerTools = IosQrScannerToolsChannel(binaryMessenger: messenger)
   }
 
   private func registerSoundCueChannel(binaryMessenger: FlutterBinaryMessenger) {
@@ -63,6 +98,42 @@ import UserNotifications
         self.getNotificationPermissionStatus(result: result)
       default:
         result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func registerAppIconChannel(binaryMessenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: appIconChannelName,
+      binaryMessenger: binaryMessenger
+    )
+    appIconChannel = channel
+
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "setIcon" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let args = call.arguments as? [String: Any]
+      let rawName = args?["iosAlternateName"] as? String
+      let iconName: String? = (rawName?.isEmpty == false) ? rawName : nil
+
+      DispatchQueue.main.async {
+        guard UIApplication.shared.supportsAlternateIcons else {
+          result(false)
+          return
+        }
+        if UIApplication.shared.alternateIconName == iconName {
+          result(true)
+          return
+        }
+        UIApplication.shared.setAlternateIconName(iconName) { error in
+          if let error = error {
+            result(FlutterError(code: "set_alternate_icon_failed", message: error.localizedDescription, details: nil))
+          } else {
+            result(true)
+          }
+        }
       }
     }
   }
@@ -144,6 +215,7 @@ import UserNotifications
     content.sound = .default
     content.badge = NSNumber(value: 1)
     content.userInfo = ["cueType": cueType]
+    if let key = notificationKey { content.userInfo["notificationKey"] = key }
 
     let request = UNNotificationRequest(
       identifier: cueNotificationIdentifier(cueType: cueType, notificationKey: notificationKey),
@@ -270,11 +342,45 @@ import UserNotifications
     }
   }
 
+  override func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    push.registered(deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    NSLog("Remote notification registration failed (%ld)", (error as NSError).code)
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+       let route = response.notification.request.content.userInfo["route"] as? [String: Any] {
+      push.open(route)
+      completionHandler()
+      return
+    }
+    super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
+  }
+
   override func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    let info = notification.request.content.userInfo
+    let route = info["route"] as? [String: Any]
+    if push.duplicate((route?["notificationKey"] ?? info["notificationKey"]) as? String) {
+      completionHandler([])
+      return
+    }
+    if route != nil {
+      completionHandler([.alert, .sound])
+      return
+    }
     // 前台收到 rCodex 本地通知时也播放系统通知音，避免 iOS 默认静默展示。
     if notification.request.identifier.hasPrefix("rcodex.status.") {
       let cueType = notification.request.content.userInfo["cueType"] as? String ?? "approvalRequested"

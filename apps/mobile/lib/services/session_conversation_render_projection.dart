@@ -1,3 +1,4 @@
+import '../models/chat_message.dart';
 import '../models/session_conversation_render_row.dart';
 import '../models/session_conversation_turn.dart';
 import 'session_agent_relationship_projection.dart';
@@ -13,11 +14,19 @@ class SessionConversationRenderProjection {
     required List<SessionConversationEntry> entries,
     required bool Function(SessionConversationStage stage)
     isStageProcessExpanded,
+    String? hiddenPlanMessageId,
   }) {
+    final normalizedHiddenPlanId = hiddenPlanMessageId?.trim();
     final rows = <SessionConversationRenderRow>[];
     for (final entry in entries) {
       switch (entry) {
         case SessionConversationMessageEntry(:final message):
+          if (_shouldHideFloatingPlanMessage(
+            message,
+            normalizedHiddenPlanId,
+          )) {
+            continue;
+          }
           rows.add(
             SessionConversationMessageRow(
               id: 'message:${message.id}',
@@ -29,10 +38,28 @@ class SessionConversationRenderProjection {
             rows,
             entry,
             isStageProcessExpanded: isStageProcessExpanded,
+            hiddenPlanMessageId: normalizedHiddenPlanId,
           );
       }
     }
     return List.unmodifiable(rows);
+  }
+
+  /// 顶部计划浮窗正在展示某条进行中计划时，先在流水中隐去同一卡片，待完成或结束后再留在流水中。
+  bool _shouldHideFloatingPlanMessage(
+    ChatMessageModel message,
+    String? hiddenPlanMessageId,
+  ) {
+    if (hiddenPlanMessageId == null || hiddenPlanMessageId.isEmpty) {
+      return false;
+    }
+    if (!message.isPlan) {
+      return false;
+    }
+    if (message.planSnapshot?.isCompleted == true) {
+      return false;
+    }
+    return message.id == hiddenPlanMessageId;
   }
 
   void _appendTurnRows(
@@ -40,6 +67,7 @@ class SessionConversationRenderProjection {
     SessionConversationTurnEntry turn, {
     required bool Function(SessionConversationStage stage)
     isStageProcessExpanded,
+    String? hiddenPlanMessageId,
   }) {
     final turnPrefix = 'turn:${turn.id}';
     if (turn.showUserMessage) {
@@ -108,6 +136,9 @@ class SessionConversationRenderProjection {
     }
 
     for (final message in turn.actionMessages) {
+      if (_shouldHideFloatingPlanMessage(message, hiddenPlanMessageId)) {
+        continue;
+      }
       rows.add(
         SessionConversationMessageRow(
           id: '$turnPrefix:action:${message.id}',

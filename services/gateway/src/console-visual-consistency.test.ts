@@ -8,15 +8,13 @@ import {
   sessionPrimarySectionKind,
 } from "./console-assets/console-session-primary-collapse.js";
 import { workspaceSessionGroups } from "./console-assets/console-utils.js";
+import {readConsoleBaseCss, readConsoleCoreJs } from "./test-support/console-asset-helpers.test.js";
 
 const visualCss = readFileSync(
   new URL("./console-assets/console-visual-consistency.css", import.meta.url),
   "utf8",
 );
-const consoleCss = readFileSync(
-  new URL("./console-assets/console.css", import.meta.url),
-  "utf8",
-);
+const consoleCss = readConsoleBaseCss();
 const schedulesCss = readFileSync(
   new URL("./console-assets/console-schedules.css", import.meta.url),
   "utf8",
@@ -25,10 +23,7 @@ const consoleHtml = readFileSync(
   new URL("./console-assets/index.html", import.meta.url),
   "utf8",
 );
-const consoleSource = readFileSync(
-  new URL("./console-assets/console.js", import.meta.url),
-  "utf8",
-);
+const consoleSource = readConsoleCoreJs();
 
 test("Console 顶部菜单取消彩色底线，保留选中背景和图标高亮", () => {
   const selectedRules = [...consoleCss.matchAll(/\.tab-button\[aria-selected="true"\]\s*\{([^}]*)\}/g)];

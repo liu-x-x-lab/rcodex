@@ -1,0 +1,550 @@
+.session-list-toolbar-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-name);
+  font-weight: var(--weight-title);
+  line-height: var(--line-height-name);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-list-toolbar-actions,
+.session-list-search-panel {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.session-list-toolbar-actions {
+  flex: 0 0 auto;
+}
+
+.session-list-search-panel {
+  flex: 1 1 auto;
+}
+
+.session-list-search-panel.hidden {
+  display: none;
+}
+
+.session-list-toolbar.search-open .session-list-toolbar-title,
+.session-list-toolbar.search-open .session-list-search-toggle,
+.session-list-toolbar.search-open .session-list-create-toggle,
+.session-list-toolbar.search-open .session-list-import-toggle {
+  display: none;
+}
+
+.session-list-search-field {
+  min-width: 0;
+  min-height: 34px;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--input);
+  color: var(--text-muted);
+}
+
+.session-list-search-field:focus-within {
+  border-color: color-mix(in srgb, var(--blue), var(--border) 42%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue), transparent 88%);
+}
+
+.session-list-search-field svg,
+.session-list-toolbar .icon-button svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-list-search-field input {
+  min-width: 0;
+  width: 100%;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-control); line-height: var(--line-height-control);
+}
+
+.session-list-search-field input:focus-visible {
+  outline: 0;
+}
+
+.session-list-search-close,
+.session-list-create-toggle,
+.session-list-import-toggle,
+.session-list-search-toggle,
+.session-list-collapse-button {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.session-list-search-close:hover,
+.session-list-create-toggle:hover,
+.session-list-import-toggle:hover,
+.session-list-search-toggle:hover,
+.session-list-collapse-button:hover {
+  background: var(--surface-active);
+}
+
+.session-workbench.session-list-collapsed .session-tabs {
+  padding-left: 50px;
+}
+
+.session-list-collapse-button {
+  color: var(--text-muted);
+}
+
+.search-field {
+  min-width: 0;
+}
+
+.session-list {
+  min-width: 0;
+  min-height: 100%;
+  display: grid;
+  align-content: start;
+  grid-auto-rows: max-content;
+  gap: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 0 10px 10px;
+  overscroll-behavior: contain;
+}
+
+.session-list > .empty-state {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+
+.session-primary-section {
+  min-width: 0;
+  display: grid;
+  border-top: 1px solid var(--border);
+}
+
+.session-primary-section + .session-primary-section {
+  margin-top: 12px;
+}
+
+.session-primary-head {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--surface-subtle) 60%, var(--border));
+  color: var(--text);
+  text-align: left;
+  font-size: var(--font-size-name); line-height: var(--line-height-name);
+  font-weight: var(--weight-title);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.session-primary-icon {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-primary-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-name);
+  font-weight: var(--weight-title);
+  line-height: var(--line-height-name);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-primary-count {
+  min-width: 22px;
+  color: var(--text-muted);
+  font-size: var(--font-size-meta); line-height: var(--line-height-meta);
+  font-weight: var(--weight-title);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.session-primary-body,
+.session-primary-conversation-list {
+  min-width: 0;
+  display: grid;
+}
+
+.session-workspace-group {
+  min-width: 0;
+  display: grid;
+  gap: 0;
+}
+
+.session-workspace-header {
+  position: relative;
+  min-width: 0;
+}
+
+.session-workspace-head {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 10px 8px 12px;
+  text-align: left;
+}
+
+.session-workspace-create {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 0;
+  visibility: hidden;
+}
+
+.session-workspace-create svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.session-workspace-header:hover .session-workspace-create,
+.session-workspace-header:focus-within .session-workspace-create {
+  opacity: 1;
+  visibility: visible;
+}
+
+.session-workspace-header:has(> .session-workspace-create):is(:hover, :focus-within) .session-workspace-count {
+  visibility: hidden;
+}
+
+.session-workspace-create:hover,
+.session-workspace-create:focus-visible {
+  background: var(--surface-active);
+  color: var(--primary);
+}
+
+@media (any-pointer: coarse), (max-width: 720px) {
+  .session-workspace-header:has(> .session-workspace-create) .session-workspace-head {
+    padding-right: 44px;
+  }
+
+  .session-workspace-header:has(> .session-workspace-create):is(:hover, :focus-within) .session-workspace-count {
+    visibility: visible;
+  }
+
+  .session-workspace-create {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.session-workspace-head:hover {
+  background: var(--surface-subtle);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 7%);
+}
+
+.session-workspace-head:focus-visible {
+  box-shadow: 0 2px 10px rgb(0 0 0 / 7%);
+}
+
+.session-workspace-folder-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  color: var(--text-secondary);
+}
+
+.session-workspace-main {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.session-workspace-title-row {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-workspace-assistant-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-workspace-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-name);
+  font-weight: var(--weight-title);
+  line-height: var(--line-height-name);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-workspace-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-workspace-count {
+  min-width: 24px;
+  min-height: 22px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-meta); line-height: var(--line-height-meta);
+  font-weight: var(--weight-title);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-workspace-sessions {
+  display: grid;
+  gap: 0;
+  padding-left: 10px;
+  border-left: 0;
+}
+
+.session-list-row {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  display: block;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  content-visibility: auto;
+  contain-intrinsic-size: 44px;
+}
+
+.session-list-card {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  display: grid;
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.session-list-row:hover,
+.session-list-row.active {
+  background: var(--surface-subtle);
+}
+
+.session-list-row:hover,
+.session-list-row:focus-within {
+  z-index: 1;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 7%);
+}
+
+.session-list-row.active {
+  border-color: var(--border);
+  background: var(--surface-active);
+}
+
+.session-list-action-button {
+  width: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+:is(.session-list-row, .session-hidden-row) > .session-list-action-button {
+  /* 菜单覆盖标题，不占用文字宽度；实体表面保证浮出时图标清晰。 */
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  transform: translateY(-50%);
+  right: 4px;
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  margin-top: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  background: var(--card);
+  transition: opacity 120ms ease;
+}
+
+:is(.session-list-row, .session-hidden-row):has(:focus-visible) > .session-list-action-button,
+:is(.session-list-row, .session-hidden-row) > .session-list-action-button[aria-expanded="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* 触屏用整行长按打开菜单，避免点按后的模拟 hover 让按钮常驻。 */
+@media (hover: hover) {
+  :is(.session-list-row, .session-hidden-row):hover > .session-list-action-button {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+}
+
+.session-list-card,
+.session-hidden-content {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.session-list-action-button:hover:not(:disabled),
+.session-list-action-button[aria-expanded="true"] {
+  background: var(--soft);
+  color: var(--text);
+}
+
+.session-list-action-button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.session-list-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-list-title-row strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-name);
+  font-weight: var(--weight-title);
+  line-height: var(--line-height-name);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-pixel-status.is-rotating svg {
+    animation: none;
+  }
+
+  .session-restore-pixel {
+    animation: none;
+    opacity: 0.62;
+  }
+}
+
+.session-list-empty-inline,
+.session-list-operation-error {
+  padding: 12px 10px;
+  color: var(--text-muted);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+}
+
+.session-list-operation-error {
+  color: var(--red-text);
+  background: var(--red-soft);
+}
+
+.session-list-load-more {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface-section);
+  color: var(--text-secondary);
+  font-size: var(--font-size-meta);
+  font-weight: var(--weight-label);
+  line-height: var(--line-height-meta);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.session-list-load-more:hover:not(:disabled) {
+  background: var(--surface-active);
+  color: var(--text);
+}
+
+.session-list-load-more:disabled {
+  color: var(--text-muted);
+  cursor: wait;
+}
+

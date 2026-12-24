@@ -1,7 +1,7 @@
 /**
  * ESP32 本地时间维护
  *
- * 时间由 SNTP 在联网后自动矫正；Gateway 仍负责天气和城市配置。
+ * 时间由 SNTP 在联网后自动矫正。
  */
 
 #include "board_time.h"

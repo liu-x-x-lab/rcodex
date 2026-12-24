@@ -56,3 +56,28 @@ test("系统和硬件权限默认拒绝", () => {
     assert.equal(isPermissionAllowed(permission, origin, origin), false, permission);
   }
 });
+
+test("本地 P2P 代理作用域按 /gw-<id> 前缀严格隔离剪贴板权限", () => {
+  const proxyOrigin = "http://127.0.0.1:48787/gw-1234567890abcdef";
+
+  assert.equal(
+    isPermissionAllowed("clipboard-write", `${proxyOrigin}/console`, proxyOrigin),
+    true,
+  );
+  assert.equal(
+    isPermissionAllowed("clipboard-sanitized-write", "http://127.0.0.1:48787", proxyOrigin),
+    true,
+  );
+  assert.equal(
+    isPermissionAllowed(
+      "clipboard-write",
+      "http://127.0.0.1:48787/gw-fedcba0987654321/console",
+      proxyOrigin,
+    ),
+    false,
+  );
+  assert.equal(
+    isPermissionAllowed("clipboard-write", "http://127.0.0.1:48787/admin", proxyOrigin),
+    false,
+  );
+});

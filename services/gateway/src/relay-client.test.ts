@@ -4,6 +4,7 @@ import http from "node:http";
 import test from "node:test";
 import type WebSocket from "ws";
 import {
+  defaultReconnectDelay,
   GatewayRelayClient,
   forwardLoopbackHttp,
   type GatewayRelayClientConfig,
@@ -55,6 +56,7 @@ test("Gateway Relay 客户端连接后注册并响应心跳", async () => {
       gatewayId: "gw-1234567890abcdef",
       token: "gateway-token-value",
       gatewayVersion: "1.4.43",
+      capabilities: ["http-chunked-v1", "http-inline-small-v1"],
     },
   });
   socket.emit("message", Buffer.from(JSON.stringify({
@@ -64,6 +66,60 @@ test("Gateway Relay 客户端连接后注册并响应心跳", async () => {
   })), false);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(socket.sent[1]?.type, "pong");
+  await client.stop();
+});
+
+test("Gateway Relay 建连开启 TCP_NODELAY 与 KeepAlive，静默心跳超时自动断线重连且首跳 200~400ms", async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const first = defaultReconnectDelay(0, false);
+    assert.ok(first >= 200 && first <= 400, `首跳重连超出 200~400ms: ${first}`);
+  }
+  const second = defaultReconnectDelay(1, false);
+  assert.ok(second >= 1_000 && second <= 1_200, `第 2 次重连应为 1s 档: ${second}`);
+  const third = defaultReconnectDelay(2, false);
+  assert.ok(third >= 2_000 && third <= 2_400, `第 3 次重连应为 2s 档: ${third}`);
+  assert.equal(defaultReconnectDelay(0, true), 60_000);
+
+  let noDelayArg: boolean | undefined;
+  let keepAliveArgs: [boolean | undefined, number | undefined] | undefined;
+  const sockets: FakeRelaySocket[] = [];
+  const client = new GatewayRelayClient(
+    relayTestConfig(),
+    () => {
+      const s = new FakeRelaySocket() as FakeRelaySocket & {
+        _socket?: {
+          setNoDelay: (v?: boolean) => void;
+          setKeepAlive: (e?: boolean, d?: number) => void;
+        };
+      };
+      s._socket = {
+        setNoDelay: (v) => { noDelayArg = v; },
+        setKeepAlive: (e, d) => { keepAliveArgs = [e, d]; },
+      };
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+    () => 20,
+    undefined,
+    { heartbeatTimeoutMs: 40, heartbeatCheckIntervalMs: 15 },
+  );
+
+  client.start();
+  sockets[0]!.emit("open");
+  assert.equal(noDelayArg, true);
+  assert.deepEqual(keepAliveArgs, [true, 15_000]);
+
+  sockets[0]!.emit("message", Buffer.from(JSON.stringify({
+    version: 1,
+    type: "gateway-ready",
+    payload: { gatewayId: "gw-1234567890abcdef" },
+  })), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.getConnectionState(), "connected");
+
+  // 静默超过 heartbeatTimeoutMs=40ms 后自动 terminate 并触发重连创建第 2 条 socket
+  await waitFor(() => sockets[0]!.terminated && sockets.length >= 2);
+  assert.equal(sockets[0]!.terminated, true);
   await client.stop();
 });
 
@@ -78,6 +134,7 @@ test("Gateway Relay HTTP 转发固定访问 loopback 并保留鉴权", async () 
     received.forwardedPrefix = request.headers["x-forwarded-prefix"];
     received.forwardedPort = request.headers["x-forwarded-port"];
     received.forwarded = request.headers.forwarded;
+    received.relayProxy = request.headers["x-rcodex-relay-proxy"];
     const chunks: Buffer[] = [];
     request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
     request.on("end", () => {
@@ -124,6 +181,7 @@ test("Gateway Relay HTTP 转发固定访问 loopback 并保留鉴权", async () 
   assert.equal(received.forwardedPrefix, "/gw-1234567890abcdef");
   assert.equal(received.forwardedPort, undefined);
   assert.equal(received.forwarded, undefined);
+  assert.equal(received.relayProxy, "1");
 });
 
 test("Gateway Relay 在 loopback WebSocket 建立前保留文本帧类型", async () => {
@@ -163,9 +221,62 @@ test("Gateway Relay 在 loopback WebSocket 建立前保留文本帧类型", asyn
   await client.stop();
 });
 
-test("Gateway Relay 允许 Console WebSocket 转发到固定 loopback 路径", async () => {
+test("Gateway Relay 建连开启 TCP_NODELAY 与 KeepAlive，静默心跳超时自动断线重连且首跳 200~400ms", async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const first = defaultReconnectDelay(0, false);
+    assert.ok(first >= 200 && first <= 400, `首跳重连超出 200~400ms: ${first}`);
+  }
+  const second = defaultReconnectDelay(1, false);
+  assert.ok(second >= 1_000 && second <= 1_200, `第 2 次重连应为 1s 档: ${second}`);
+  const third = defaultReconnectDelay(2, false);
+  assert.ok(third >= 2_000 && third <= 2_400, `第 3 次重连应为 2s 档: ${third}`);
+  assert.equal(defaultReconnectDelay(0, true), 60_000);
+
+  let noDelayArg: boolean | undefined;
+  let keepAliveArgs: [boolean | undefined, number | undefined] | undefined;
+  const sockets: FakeRelaySocket[] = [];
+  const client = new GatewayRelayClient(
+    relayTestConfig(),
+    () => {
+      const s = new FakeRelaySocket() as FakeRelaySocket & {
+        _socket?: {
+          setNoDelay: (v?: boolean) => void;
+          setKeepAlive: (e?: boolean, d?: number) => void;
+        };
+      };
+      s._socket = {
+        setNoDelay: (v) => { noDelayArg = v; },
+        setKeepAlive: (e, d) => { keepAliveArgs = [e, d]; },
+      };
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+    () => 20,
+    undefined,
+    { heartbeatTimeoutMs: 40, heartbeatCheckIntervalMs: 15 },
+  );
+
+  client.start();
+  sockets[0]!.emit("open");
+  assert.equal(noDelayArg, true);
+  assert.deepEqual(keepAliveArgs, [true, 15_000]);
+
+  sockets[0]!.emit("message", Buffer.from(JSON.stringify({
+    version: 1,
+    type: "gateway-ready",
+    payload: { gatewayId: "gw-1234567890abcdef" },
+  })), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.getConnectionState(), "connected");
+
+  // 静默超过 heartbeatTimeoutMs=40ms 后自动 terminate 并触发重连创建第 2 条 socket
+  await waitFor(() => sockets[0]!.terminated && sockets.length >= 2);
+  assert.equal(sockets[0]!.terminated, true);
+  await client.stop();
+});
+
+test("Gateway Relay 允许本机和远程节点的 Console WebSocket 转发到固定 loopback 路径", async () => {
   const relaySocket = new FakeRelaySocket();
-  const loopbackSocket = new FakeLoopbackSocket();
   const openedUrls: string[] = [];
   const client = new GatewayRelayClient(
     relayTestConfig(),
@@ -173,7 +284,7 @@ test("Gateway Relay 允许 Console WebSocket 转发到固定 loopback 路径", a
     () => 1,
     (url) => {
       openedUrls.push(url);
-      return loopbackSocket as unknown as WebSocket;
+      return new FakeLoopbackSocket() as unknown as WebSocket;
     },
   );
   client.start();
@@ -189,11 +300,72 @@ test("Gateway Relay 允许 Console WebSocket 转发到固定 loopback 路径", a
     streamId: "console-stream-12345678",
     payload: { path: "/console-ws?token=test", headers: {} },
   })), false);
+  relaySocket.emit("message", Buffer.from(JSON.stringify({
+    version: 1,
+    type: "stream-open",
+    streamId: "remote-node-stream-12345678",
+    payload: { path: "/nodes/lab-node/console-ws?token=test", headers: {} },
+  })), false);
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(openedUrls, [
     "ws://127.0.0.1:8787/console-ws?token=test",
+    "ws://127.0.0.1:8787/nodes/lab-node/console-ws?token=test",
   ]);
+  await client.stop();
+});
+
+test("Gateway Relay 建连开启 TCP_NODELAY 与 KeepAlive，静默心跳超时自动断线重连且首跳 200~400ms", async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const first = defaultReconnectDelay(0, false);
+    assert.ok(first >= 200 && first <= 400, `首跳重连超出 200~400ms: ${first}`);
+  }
+  const second = defaultReconnectDelay(1, false);
+  assert.ok(second >= 1_000 && second <= 1_200, `第 2 次重连应为 1s 档: ${second}`);
+  const third = defaultReconnectDelay(2, false);
+  assert.ok(third >= 2_000 && third <= 2_400, `第 3 次重连应为 2s 档: ${third}`);
+  assert.equal(defaultReconnectDelay(0, true), 60_000);
+
+  let noDelayArg: boolean | undefined;
+  let keepAliveArgs: [boolean | undefined, number | undefined] | undefined;
+  const sockets: FakeRelaySocket[] = [];
+  const client = new GatewayRelayClient(
+    relayTestConfig(),
+    () => {
+      const s = new FakeRelaySocket() as FakeRelaySocket & {
+        _socket?: {
+          setNoDelay: (v?: boolean) => void;
+          setKeepAlive: (e?: boolean, d?: number) => void;
+        };
+      };
+      s._socket = {
+        setNoDelay: (v) => { noDelayArg = v; },
+        setKeepAlive: (e, d) => { keepAliveArgs = [e, d]; },
+      };
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+    () => 20,
+    undefined,
+    { heartbeatTimeoutMs: 40, heartbeatCheckIntervalMs: 15 },
+  );
+
+  client.start();
+  sockets[0]!.emit("open");
+  assert.equal(noDelayArg, true);
+  assert.deepEqual(keepAliveArgs, [true, 15_000]);
+
+  sockets[0]!.emit("message", Buffer.from(JSON.stringify({
+    version: 1,
+    type: "gateway-ready",
+    payload: { gatewayId: "gw-1234567890abcdef" },
+  })), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.getConnectionState(), "connected");
+
+  // 静默超过 heartbeatTimeoutMs=40ms 后自动 terminate 并触发重连创建第 2 条 socket
+  await waitFor(() => sockets[0]!.terminated && sockets.length >= 2);
+  assert.equal(sockets[0]!.terminated, true);
   await client.stop();
 });
 
@@ -235,6 +407,60 @@ test("Gateway Relay 将不可发送的 App 关闭码安全降级", async () => {
   await client.stop();
 });
 
+test("Gateway Relay 建连开启 TCP_NODELAY 与 KeepAlive，静默心跳超时自动断线重连且首跳 200~400ms", async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const first = defaultReconnectDelay(0, false);
+    assert.ok(first >= 200 && first <= 400, `首跳重连超出 200~400ms: ${first}`);
+  }
+  const second = defaultReconnectDelay(1, false);
+  assert.ok(second >= 1_000 && second <= 1_200, `第 2 次重连应为 1s 档: ${second}`);
+  const third = defaultReconnectDelay(2, false);
+  assert.ok(third >= 2_000 && third <= 2_400, `第 3 次重连应为 2s 档: ${third}`);
+  assert.equal(defaultReconnectDelay(0, true), 60_000);
+
+  let noDelayArg: boolean | undefined;
+  let keepAliveArgs: [boolean | undefined, number | undefined] | undefined;
+  const sockets: FakeRelaySocket[] = [];
+  const client = new GatewayRelayClient(
+    relayTestConfig(),
+    () => {
+      const s = new FakeRelaySocket() as FakeRelaySocket & {
+        _socket?: {
+          setNoDelay: (v?: boolean) => void;
+          setKeepAlive: (e?: boolean, d?: number) => void;
+        };
+      };
+      s._socket = {
+        setNoDelay: (v) => { noDelayArg = v; },
+        setKeepAlive: (e, d) => { keepAliveArgs = [e, d]; },
+      };
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+    () => 20,
+    undefined,
+    { heartbeatTimeoutMs: 40, heartbeatCheckIntervalMs: 15 },
+  );
+
+  client.start();
+  sockets[0]!.emit("open");
+  assert.equal(noDelayArg, true);
+  assert.deepEqual(keepAliveArgs, [true, 15_000]);
+
+  sockets[0]!.emit("message", Buffer.from(JSON.stringify({
+    version: 1,
+    type: "gateway-ready",
+    payload: { gatewayId: "gw-1234567890abcdef" },
+  })), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.getConnectionState(), "connected");
+
+  // 静默超过 heartbeatTimeoutMs=40ms 后自动 terminate 并触发重连创建第 2 条 socket
+  await waitFor(() => sockets[0]!.terminated && sockets.length >= 2);
+  assert.equal(sockets[0]!.terminated, true);
+  await client.stop();
+});
+
 test("Gateway Relay 单个 stream 建连异常不会关闭控制连接", async () => {
   const relaySocket = new FakeRelaySocket();
   const client = new GatewayRelayClient(
@@ -272,6 +498,60 @@ test("Gateway Relay 单个 stream 建连异常不会关闭控制连接", async (
       reason: "relay_loopback_stream_failed",
     },
   });
+  await client.stop();
+});
+
+test("Gateway Relay 建连开启 TCP_NODELAY 与 KeepAlive，静默心跳超时自动断线重连且首跳 200~400ms", async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const first = defaultReconnectDelay(0, false);
+    assert.ok(first >= 200 && first <= 400, `首跳重连超出 200~400ms: ${first}`);
+  }
+  const second = defaultReconnectDelay(1, false);
+  assert.ok(second >= 1_000 && second <= 1_200, `第 2 次重连应为 1s 档: ${second}`);
+  const third = defaultReconnectDelay(2, false);
+  assert.ok(third >= 2_000 && third <= 2_400, `第 3 次重连应为 2s 档: ${third}`);
+  assert.equal(defaultReconnectDelay(0, true), 60_000);
+
+  let noDelayArg: boolean | undefined;
+  let keepAliveArgs: [boolean | undefined, number | undefined] | undefined;
+  const sockets: FakeRelaySocket[] = [];
+  const client = new GatewayRelayClient(
+    relayTestConfig(),
+    () => {
+      const s = new FakeRelaySocket() as FakeRelaySocket & {
+        _socket?: {
+          setNoDelay: (v?: boolean) => void;
+          setKeepAlive: (e?: boolean, d?: number) => void;
+        };
+      };
+      s._socket = {
+        setNoDelay: (v) => { noDelayArg = v; },
+        setKeepAlive: (e, d) => { keepAliveArgs = [e, d]; },
+      };
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+    () => 20,
+    undefined,
+    { heartbeatTimeoutMs: 40, heartbeatCheckIntervalMs: 15 },
+  );
+
+  client.start();
+  sockets[0]!.emit("open");
+  assert.equal(noDelayArg, true);
+  assert.deepEqual(keepAliveArgs, [true, 15_000]);
+
+  sockets[0]!.emit("message", Buffer.from(JSON.stringify({
+    version: 1,
+    type: "gateway-ready",
+    payload: { gatewayId: "gw-1234567890abcdef" },
+  })), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.getConnectionState(), "connected");
+
+  // 静默超过 heartbeatTimeoutMs=40ms 后自动 terminate 并触发重连创建第 2 条 socket
+  await waitFor(() => sockets[0]!.terminated && sockets.length >= 2);
+  assert.equal(sockets[0]!.terminated, true);
   await client.stop();
 });
 
@@ -373,6 +653,60 @@ test("Gateway Relay 控制通道背压只关闭目标 stream", async () => {
       reason: "relay_control_backpressure",
     },
   });
+  await client.stop();
+});
+
+test("Gateway Relay 建连开启 TCP_NODELAY 与 KeepAlive，静默心跳超时自动断线重连且首跳 200~400ms", async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const first = defaultReconnectDelay(0, false);
+    assert.ok(first >= 200 && first <= 400, `首跳重连超出 200~400ms: ${first}`);
+  }
+  const second = defaultReconnectDelay(1, false);
+  assert.ok(second >= 1_000 && second <= 1_200, `第 2 次重连应为 1s 档: ${second}`);
+  const third = defaultReconnectDelay(2, false);
+  assert.ok(third >= 2_000 && third <= 2_400, `第 3 次重连应为 2s 档: ${third}`);
+  assert.equal(defaultReconnectDelay(0, true), 60_000);
+
+  let noDelayArg: boolean | undefined;
+  let keepAliveArgs: [boolean | undefined, number | undefined] | undefined;
+  const sockets: FakeRelaySocket[] = [];
+  const client = new GatewayRelayClient(
+    relayTestConfig(),
+    () => {
+      const s = new FakeRelaySocket() as FakeRelaySocket & {
+        _socket?: {
+          setNoDelay: (v?: boolean) => void;
+          setKeepAlive: (e?: boolean, d?: number) => void;
+        };
+      };
+      s._socket = {
+        setNoDelay: (v) => { noDelayArg = v; },
+        setKeepAlive: (e, d) => { keepAliveArgs = [e, d]; },
+      };
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+    () => 20,
+    undefined,
+    { heartbeatTimeoutMs: 40, heartbeatCheckIntervalMs: 15 },
+  );
+
+  client.start();
+  sockets[0]!.emit("open");
+  assert.equal(noDelayArg, true);
+  assert.deepEqual(keepAliveArgs, [true, 15_000]);
+
+  sockets[0]!.emit("message", Buffer.from(JSON.stringify({
+    version: 1,
+    type: "gateway-ready",
+    payload: { gatewayId: "gw-1234567890abcdef" },
+  })), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.getConnectionState(), "connected");
+
+  // 静默超过 heartbeatTimeoutMs=40ms 后自动 terminate 并触发重连创建第 2 条 socket
+  await waitFor(() => sockets[0]!.terminated && sockets.length >= 2);
+  assert.equal(sockets[0]!.terminated, true);
   await client.stop();
 });
 

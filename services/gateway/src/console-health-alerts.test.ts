@@ -34,24 +34,24 @@ test('顶部仅常驻红色监控，降级、恢复或探针清空后移除，�
     elements, state: {}, formatNumber: String, formatDateTime: String,
     el: (name: string, className: string, text: string) => new Element(name, className, text),
     clearNode: (node: Element) => { node.children = []; },
-    t: (text: string) => text, tf: (text: string) => text,
+    isConsoleEnglish: () => false, t: (text: string) => text, tf: (text: string) => text,
   });
   vm.runInContext(source.replace(/^import .*\r?\n/, '').replaceAll('export function', 'function') +
     '\nconst controller = createHealthController({elements, state, formatNumber, formatDateTime, el, clearNode});', context);
-  const render = (cpu: number, memory: number, disk: number) => vm.runInContext(
-    `controller.renderTopbarHealth({cpu: {usagePercent: ${cpu}}, memory: {usedPercent: ${memory}}, disks: [{usedPercent: ${disk}}]});`, context);
-  render(90, 92, 95);
+  const render = (cpu: number, memory: number, disk: number, risk = false) => vm.runInContext(
+    `controller.renderTopbarHealth({risks: ${risk ? '[{id:"memory-critical",tone:"risk"}]' : '[]'}, cpu: {usagePercent: ${cpu}}, memory: {usedPercent: ${memory}}, disks: [{usedPercent: ${disk}}]});`, context);
+  render(90, 95, 95, true);
   assert.equal(elements.topbarHealthAlerts.childElementCount, 3);
   assert.equal(elements.topbarHealthAlerts.hidden, false);
   assert.equal(elements.topbarHealthStrip.childElementCount, 5);
   assert.equal(elements.topbarHealthAlerts.children[2].title, '风险 · 磁盘 95% · 未返回');
-  render(80, 95, 85);
+  render(80, 95, 85, true);
   assert.equal(elements.topbarHealthAlerts.childElementCount, 1);
   assert.equal(elements.topbarHealthAlerts.children[0].children[0].textContent, '内存');
   render(10, 30, 40);
   assert.equal(elements.topbarHealthAlerts.hidden, true);
   assert.equal(elements.topbarHealthAlerts.childElementCount, 0);
-  render(95, 95, 95);
+  render(95, 95, 95, true);
   vm.runInContext('controller.renderTopbarHealth(null);', context);
   assert.equal(elements.topbarHealthAlerts.hidden, true);
   assert.equal(elements.topbarHealthAlerts.childElementCount, 0);

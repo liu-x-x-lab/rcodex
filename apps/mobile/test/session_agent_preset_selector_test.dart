@@ -43,13 +43,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('损坏模式'), findsOneWidget);
-    final brokenTile = tester.widget<ListTile>(
-      find.descendant(
-        of: find.byKey(const ValueKey('session-agent-preset-option-broken')),
-        matching: find.byType(ListTile),
-      ),
-    );
-    expect(brokenTile.enabled, isFalse);
+    expect(find.text('Harness 原生 Agent 模式'), findsNothing);
+    expect(find.text('缺少入口文件'), findsOneWidget);
+    await tester.tap(find.text('损坏模式'));
+    await tester.pumpAndSettle();
+    expect(selected, 'cordis');
+    expect(find.byKey(const ValueKey('agent-preset-menu')), findsOneWidget);
 
     await tester.tap(
       find.byKey(const ValueKey('session-agent-preset-option-standard')),

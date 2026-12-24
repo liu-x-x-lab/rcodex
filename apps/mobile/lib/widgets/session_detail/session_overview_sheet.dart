@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../di/app_scope.dart';
 import '../../l10n/app_text.dart';
 import '../../models/remote_session.dart';
 import '../../models/session_summary.dart';
@@ -78,9 +79,8 @@ class SessionOverviewSheet extends StatelessWidget {
                 children: [
                   SessionMascotIndicator(
                     state: mascotState,
-                    size: 28,
+                    size: 24,
                     compact: true,
-                    showBadge: true,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -284,7 +284,7 @@ class SessionOverviewSheet extends StatelessWidget {
                             OutlinedButton.icon(
                               onPressed: onCopyPrompt,
                               icon: const Icon(Icons.copy_all),
-                              label: Text(context.tr('复制任务描述')),
+                              label: Text(context.tr('复制描述')),
                             ),
                             FilledButton.icon(
                               onPressed: forkingSession || !canForkSession
@@ -301,7 +301,7 @@ class SessionOverviewSheet extends StatelessWidget {
                               label: Text(
                                 forkingSession
                                     ? context.tr('正在新建')
-                                    : context.tr('基于历史开新会话'),
+                                    : context.tr('续开新会话'),
                               ),
                             ),
                           ],
@@ -403,12 +403,12 @@ class SessionOverviewSheet extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: () {
                 Navigator.of(context).maybePop();
-                WidgetsBinding.instance.addPostFrameCallback((_) {
+                AppScope.read(context).binding.addPostFrameCallback((_) {
                   onOpenChanges();
                 });
               },
               icon: const Icon(Icons.difference_outlined),
-              label: Text(context.tr('查看改动文件')),
+              label: Text(context.tr('改动文件')),
             ),
           ],
         ],

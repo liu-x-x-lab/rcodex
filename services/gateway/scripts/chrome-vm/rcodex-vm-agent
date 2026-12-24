@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+test "$#" = 1 && test "$1" = --stdio || exit 64
+test "$(id -un)" = browser || exit 77
+umask 077
+: "${DISPLAY:=:99}"
+export DISPLAY
+NODE_BIN=""
+for candidate in /usr/local/bin/node /usr/bin/node; do
+  if [ -x "$candidate" ]; then
+    NODE_BIN="$candidate"
+    break
+  fi
+done
+if [ -z "$NODE_BIN" ]; then
+  NODE_BIN="$(command -v node 2>/dev/null || true)"
+fi
+test -n "$NODE_BIN" || exit 127
+exec "$NODE_BIN" /usr/local/libexec/rcodex-guest.cjs --stdio

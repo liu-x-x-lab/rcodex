@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_vibecoding_mobile/di/service_registry.dart';
 import 'package:remote_vibecoding_mobile/models/auth_config.dart';
+import 'package:remote_vibecoding_mobile/models/session_page.dart';
 import 'package:remote_vibecoding_mobile/services/gateway_api.dart';
 import 'package:remote_vibecoding_mobile/services/gateway_api_exception.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('Timeline 接口解析分页数据并携带游标', () async {
@@ -106,6 +108,89 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('Timeline 接口支持传递 afterSequence 增量游标', () async {
+    Uri? requestUri;
+    final server = await _startServer((request) async {
+      requestUri = request.uri;
+      await _writeJson(request, HttpStatus.ok, {
+        'items': [
+          {
+            'itemId': 'item-41',
+            'sessionId': 'session-1',
+            'kind': 'assistant_message',
+            'createdAt': '2026-09-16T00:00:00.000Z',
+            'text': '增量',
+          },
+        ],
+        'hasMore': false,
+        'snapshotSequence': 41,
+        'latestSequence': 41,
+      });
+    });
+    addTearDown(() => server.close(force: true));
+
+    final page = await _api.fetchSessionTimeline(
+      _config(server),
+      'session-1',
+      afterSequence: 40,
+      limit: 120,
+    );
+    expect(requestUri?.queryParameters['afterSequence'], '40');
+    expect(requestUri?.queryParameters['limit'], '120');
+    expect(page.items.single.itemId, 'item-41');
+  });
+
+  test('只读列表接口发送 If-None-Match 并在 304 时复用本地 ETag 缓存', () async {
+    SharedPreferences.setMockInitialValues({});
+    ServiceRegistry.gatewayHttpEtagCache.clearForTesting();
+
+    String? secondIfNoneMatch;
+    var callCount = 0;
+    final server = await _startServer((request) async {
+      callCount += 1;
+      if (callCount == 1) {
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.set(HttpHeaders.etagHeader, '"sessions-v1"');
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'items': [
+              {
+                'id': 's-etag-1',
+                'title': '缓存会话',
+                'workspacePath': '/tmp/ws',
+                'status': 'idle',
+                'createdAt': '2026-09-16T00:00:00.000Z',
+                'lastUpdatedAt': '2026-09-16T00:00:00.000Z',
+              },
+            ],
+            'hasMore': false,
+          }),
+        );
+        await request.response.close();
+        return;
+      }
+      secondIfNoneMatch = request.headers.value(HttpHeaders.ifNoneMatchHeader);
+      request.response.statusCode = HttpStatus.notModified;
+      await request.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final firstPage = await _api.fetchSessionPage(
+      _config(server),
+      visibility: SessionVisibility.active,
+    );
+    expect(firstPage.items.single.id, 's-etag-1');
+
+    final secondPage = await _api.fetchSessionPage(
+      _config(server),
+      visibility: SessionVisibility.active,
+    );
+    expect(secondIfNoneMatch, '"sessions-v1"');
+    expect(secondPage.items.single.id, 's-etag-1');
+    expect(secondPage.summary.totalCount, 1);
   });
 }
 

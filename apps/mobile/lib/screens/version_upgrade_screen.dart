@@ -1,384 +1,430 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../di/app_scope.dart';
+import '../routing/app_router.dart';
+import '../features/settings/state/version_upgrade_controller.dart';
+import '../widgets/target_controller_state.dart';
+import 'dart:async';
 
-import '../widgets/app_floating_app_bar.dart';
-import '../widgets/settings_scaffold.dart';
+import 'package:flutter/material.dart';
+
 import '../l10n/app_text.dart';
+import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../theme/app_theme_tokens.dart';
+import '../widgets/app_brand_mark.dart';
+import '../widgets/app_modal_bottom_sheet.dart';
 import '../models/gateway_namespace.dart';
-import '../models/diagnostics_info.dart';
-import '../models/update_manifest.dart';
-import '../services/apk_update_installer.dart';
-import '../services/gateway_api.dart';
-import '../services/update_manifest_api.dart';
+import '../widgets/app_floating_app_bar.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/settings_scaffold.dart';
 import '../widgets/settings_ui.dart';
-import '../widgets/gateway_version_section.dart';
-import '../widgets/version_upgrade_panels.dart';
 import 'document_viewer_screen.dart';
-import 'gateway_update_screen.dart';
 
 class VersionUpgradeScreen extends StatefulWidget {
   const VersionUpgradeScreen({
     super.key,
-    required this.namespace,
+    this.namespace,
     this.gatewayApi = const GatewayApi(),
     this.updateManifestApi,
+    this.appUpdateService,
   });
 
-  final GatewayNamespace namespace;
+  final GatewayNamespace? namespace;
   final GatewayApi gatewayApi;
   final UpdateManifestApi? updateManifestApi;
+  final AppUpdateService? appUpdateService;
 
   @override
   State<VersionUpgradeScreen> createState() => _VersionUpgradeScreenState();
 }
 
-class _VersionUpgradeScreenState extends State<VersionUpgradeScreen> {
-  GatewayApi get _gatewayApi => widget.gatewayApi;
-  late final UpdateManifestApi _updateManifestApi =
-      widget.updateManifestApi ?? UpdateManifestApi();
-  final ApkUpdateInstaller _apkUpdateInstaller = ApkUpdateInstaller();
-
-  final _gatewayVersionKey = GlobalKey<GatewayVersionSectionState>();
-  bool _loading = false;
-  bool _openingDetail = false;
-  String? _openingDocumentUrl;
-  bool _packageDownloading = false;
-  double? _packageDownloadProgress;
-  String? _errorMessage;
-  String? _updateErrorMessage;
-  DiagnosticsInfoModel? _diagnostics;
-  AppUpdateStatusModel? _appUpdateStatus;
-
+class _VersionUpgradeScreenState extends State<VersionUpgradeScreen>
+    with TargetControllerState<VersionUpgradeScreen, VersionUpgradeController> {
   @override
-  void initState() {
-    super.initState();
-    _loadVersionInfo();
-  }
-
+  Object identityOf(VersionUpgradeScreen page) => (
+    page.namespace?.id,
+    page.namespace?.config,
+    page.gatewayApi,
+    page.updateManifestApi,
+    page.appUpdateService,
+  );
   @override
-  void dispose() {
-    _apkUpdateInstaller.close();
-    super.dispose();
-  }
+  VersionUpgradeController createController() => VersionUpgradeController(
+    namespace: widget.namespace,
+    gatewayApi: widget.gatewayApi,
+    updateManifestApi: widget.updateManifestApi,
+    updateService: widget.appUpdateService ?? AppScope.read(context).appUpdate,
+    failure: (text) => AppToast.showError(context, text),
+    success: (text) => AppToast.showSuccess(context, text),
+  );
+  static const repo = 'https://github.com/liu-x-x-lab/rcodex';
+  static const site = 'https://rcodex.org';
+  late final _package = PackageInfo.fromPlatform();
+  bool _copying = false;
 
-  Future<void> _loadVersionInfo() async {
-    if (_loading) return;
-    setState(() {
-      _loading = true;
-      _errorMessage = null;
-      _updateErrorMessage = null;
-      _diagnostics = null;
-      _appUpdateStatus = null;
-    });
-
-    final gatewayRefresh = _gatewayVersionKey.currentState?.refresh();
-    try {
-      final diagnostics = await _gatewayApi.fetchDiagnostics(
-        widget.namespace.config,
-      );
-      AppUpdateStatusModel? appUpdateStatus;
-      String? updateErrorMessage;
-      if (diagnostics.updateSourceUrl.trim().isNotEmpty) {
-        try {
-          final manifest = await _updateManifestApi.fetchManifest(
-            diagnostics.updateSourceUrl,
-          );
-          appUpdateStatus = await _updateManifestApi.buildAppStatus(manifest);
-        } catch (error) {
-          updateErrorMessage = error.toString().replaceFirst('Exception: ', '');
-        }
-      }
-
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _diagnostics = diagnostics;
-        _appUpdateStatus = appUpdateStatus;
-        _updateErrorMessage = updateErrorMessage;
-      });
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _errorMessage = error.toString().replaceFirst('Exception: ', '');
-      });
-    } finally {
-      await gatewayRefresh;
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _openExternalLink(String url) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null) {
-      AppToast.showError(context, context.tr('链接地址无效。'));
-      return;
-    }
-
-    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!opened && mounted) {
-      AppToast.showError(context, context.tr('打开链接失败。'));
-    }
-  }
-
-  Future<void> _downloadOrOpenPackage(String url) async {
-    if (!_isAndroidAppUpdate) {
-      await _openExternalLink(url);
-      return;
-    }
-    if (_packageDownloading) {
-      return;
-    }
-
-    setState(() {
-      _packageDownloading = true;
-      _packageDownloadProgress = null;
-    });
-
-    try {
-      await _apkUpdateInstaller.downloadAndInstall(
-        url,
-        onProgress: (receivedBytes, totalBytes) {
-          if (!mounted || totalBytes == null || totalBytes <= 0) {
-            return;
-          }
-          setState(() {
-            _packageDownloadProgress = (receivedBytes / totalBytes)
-                .clamp(0.0, 1.0)
-                .toDouble();
-          });
-        },
-      );
-      if (!mounted) {
-        return;
-      }
-      AppToast.showSuccess(context, context.tr('APK 下载完成，请继续安装。'));
-    } on ApkUpdateException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      AppToast.showError(context, context.tr(error.message));
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      AppToast.showError(
-        context,
-        error.toString().replaceFirst('Exception: ', ''),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _packageDownloading = false;
-          _packageDownloadProgress = null;
-        });
-      }
-    }
-  }
-
-  Future<void> _openDetailPage(
-    Future<Widget> Function() loadPage, {
-    String? documentUrl,
+  Future<void> _launch(
+    String url, {
+    LaunchMode mode = LaunchMode.externalApplication,
   }) async {
-    // 两个说明入口及 Gateway 操作共享互斥状态，覆盖请求、导航和返回，
-    // 防止慢网络连续点击或切换入口后把多个页面压入同一个导航栈。
-    if (_openingDetail) return;
-    setState(() {
-      _openingDetail = true;
-      _openingDocumentUrl = documentUrl;
-    });
     try {
-      final page = await loadPage();
-      if (!mounted) return;
-      await Navigator.of(
-        context,
-      ).push<void>(MaterialPageRoute(builder: (_) => page));
-    } catch (error) {
-      if (!mounted) return;
-      AppToast.showError(
-        context,
-        error.toString().replaceFirst('Exception: ', ''),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _openingDetail = false;
-          _openingDocumentUrl = null;
-        });
+      if (await launchUrl(Uri.parse(url), mode: mode)) {
+        return;
       }
-    }
+    } catch (_) {}
+    if (mounted) AppToast.showError(context, context.tr('无法打开链接，请稍后重试'));
   }
 
-  Future<void> _openDocumentPage(String url) => _openDetailPage(() async {
-    final document = await _gatewayApi.fetchRenderedDocument(
-      widget.namespace.config,
-      url: url,
-    );
-    return DocumentViewerScreen(document: document);
-  }, documentUrl: url);
-
-  Future<void> _openGatewayUpdate() async {
-    if (_openingDetail) return;
-    await _openDetailPage(
-      () async =>
-          GatewayUpdateScreen(namespace: widget.namespace, api: _gatewayApi),
-    );
-    if (mounted) await _gatewayVersionKey.currentState?.refresh();
-  }
-
-  String _appStatusText() {
-    final appUpdateStatus = _appUpdateStatus;
-    if (appUpdateStatus == null) {
-      return _updateErrorMessage == null
-          ? AppText.current('暂未读取 App 最新版本信息')
-          : _updateErrorMessage!;
-    }
-    if (appUpdateStatus.forceUpgrade) {
-      return AppText.current('当前 App 版本低于最低兼容要求，建议优先升级');
-    }
-    if (appUpdateStatus.hasUpdate) {
-      return _isIosAppUpdate
-          ? AppText.current('发现新版 App，可下载 IPA 更新')
-          : AppText.current('发现新版 App，可下载 APK 更新');
-    }
-    return AppText.current('当前 App 已是最新版本或暂未发布更新');
-  }
-
-  bool get _isIosAppUpdate => defaultTargetPlatform == TargetPlatform.iOS;
-
-  bool get _isAndroidAppUpdate =>
-      defaultTargetPlatform == TargetPlatform.android;
-
-  String get _appPackageLabel => _isIosAppUpdate ? 'IPA' : 'APK';
-
-  String get _appDownloadUrl {
-    final status = _appUpdateStatus;
-    if (status == null) {
-      return '';
-    }
-    return _isIosAppUpdate ? status.ipaUrl : status.apkUrl;
-  }
-
-  bool get _canDownloadAppPackage {
-    final status = _appUpdateStatus;
-    if (status == null || _appDownloadUrl.isEmpty) {
+  Future<bool> _copy() async {
+    if (_copying) return false;
+    _copying = true;
+    try {
+      final info = await _package;
+      final device = await loadPlatformUsageSnapshot();
+      if (!mounted) return false;
+      // 白名单组装，绝不复制安装标识、连接地址和账号。
+      final text = [
+        'rCodex v${info.version} (Build ${info.buildNumber})',
+        if (device != null) ...[device.osVersion, device.model],
+      ].join(' · ');
+      unawaited(HapticFeedback.selectionClick());
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) AppToast.showSuccess(context, context.tr('已复制版本与设备信息'));
+      return true;
+    } catch (_) {
+      if (mounted) AppToast.showError(context, context.tr('复制失败，请重试'));
       return false;
+    } finally {
+      _copying = false;
     }
-    return status.hasUpdate || status.forceUpgrade;
   }
 
-  String get _packageUnavailableText {
-    final status = _appUpdateStatus;
-    if (status != null &&
-        !status.hasUpdate &&
-        !status.forceUpgrade &&
-        _appDownloadUrl.isNotEmpty) {
-      return AppText.current('当前已是最新版本');
-    }
-    return AppText.packageUnavailable(_appPackageLabel);
-  }
-
-  Widget _buildBody(BuildContext context) {
-    final diagnostics = _diagnostics;
-    final status = _appUpdateStatus;
-    final releaseNotesUrl = status?.releaseNotesUrl ?? '';
-    final upgradeDocUrl = diagnostics?.gatewayUpdate?.upgradeDocUrl ?? '';
-    return SettingsPageBody(
-      onRefresh: _loadVersionInfo,
-      children: [
-        if (_loading && diagnostics == null && _errorMessage == null)
-          SettingsLoadingState(label: context.tr('正在读取版本信息'))
-        else if (_errorMessage != null)
-          SettingsErrorState(
-            title: context.tr('无法读取版本信息'),
-            message: _errorMessage,
-            onRetry: _loadVersionInfo,
-            icon: Icons.system_update_alt_rounded,
-          )
-        else ...[
-          SettingsSectionLabel(context.tr('App 版本')),
-          SettingsNotice(
-            icon: Icons.system_update_alt_rounded,
-            message: _appStatusText(),
-          ),
-          const SizedBox(height: 14),
-          SettingsPanel(
+  Future<void> _feedback() async {
+    final copy = await showAppModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              SettingsInfoRow(
-                icon: Icons.info_outline_rounded,
-                title: context.tr('App 版本'),
-                value: status == null
-                    ? context.tr('当前版本未知')
-                    : '${status.currentVersion}'
-                          '${status.hasUpdate ? ' -> ${status.latestVersion}' : ''}',
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: Text(ctx.tr('复制环境信息并前往反馈')),
+                onTap: () => Navigator.pop(ctx, true),
               ),
-              if (diagnostics?.updateSourceUrl.trim().isNotEmpty == true)
-                SettingsInfoRow(
-                  icon: Icons.info_outline_rounded,
-                  title: context.tr('版本源'),
-                  value: diagnostics!.updateSourceUrl,
-                ),
+              ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: Text(ctx.tr('直接打开反馈页面')),
+                onTap: () => Navigator.pop(ctx, false),
+              ),
             ],
           ),
-        ],
-        const SettingsSectionGap(),
-        GatewayVersionSection(
-          key: _gatewayVersionKey,
-          namespace: widget.namespace,
-          api: _gatewayApi,
-          enabled: !_openingDetail,
-          onOpenUpdate: _openGatewayUpdate,
         ),
-        if (diagnostics != null) ...[
-          const SettingsSectionGap(),
-          SettingsSectionLabel(context.tr('状态与维护')),
-          VersionActionPanel(
-            packageLabel: _appPackageLabel,
-            onDownloadPackage: !_canDownloadAppPackage
-                ? null
-                : () => _downloadOrOpenPackage(_appDownloadUrl),
-            unavailableText: _packageUnavailableText,
-            isPackageDownloading: _packageDownloading,
-            packageDownloadProgress: _packageDownloadProgress,
-            onOpenReleaseNotes: _openingDetail || releaseNotesUrl.isEmpty
-                ? null
-                : () => _openDocumentPage(releaseNotesUrl),
-            onOpenGatewayUpgrade: _openingDetail || upgradeDocUrl.isEmpty
-                ? null
-                : () => _openDocumentPage(upgradeDocUrl),
-            openingReleaseNotes: _openingDocumentUrl == releaseNotesUrl,
-            openingGatewayUpgrade: _openingDocumentUrl == upgradeDocUrl,
+      ),
+    );
+    if (copy == null || !mounted) return;
+    if (copy && !await _copy()) return;
+    if (mounted) await _launch('$repo/issues');
+  }
+
+  void _notes() {
+    final c = controller;
+    const url = VersionUpgradeController.releaseNotes;
+    c.openDetail(() async {
+      if (c.namespace == null || c.namespace!.isDemo) {
+        await _launch(url, mode: LaunchMode.inAppBrowserView);
+        return;
+      }
+      try {
+        final doc = await c.document(url);
+        if (!mounted || !c.active) return;
+        await AppRouter.pushPage<void>(
+          context,
+          (_) => DocumentViewerScreen(document: doc),
+        );
+      } catch (_) {
+        if (mounted && c.active) {
+          AppToast.showError(context, context.tr('加载失败，请重试'));
+        }
+      }
+    }, documentUrl: url);
+  }
+
+  Widget _brand(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
+      child: Column(
+        children: [
+          Container(
+            width: 76,
+            height: 76,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const AppBrandMark(
+              size: 64,
+              showSurface: false,
+              showShadow: false,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'rCodex',
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.4,
+            ),
+          ),
+          const SizedBox(height: 8),
+          FutureBuilder<PackageInfo>(
+            future: _package,
+            builder: (context, snapshot) {
+              final info = snapshot.data;
+              final version = info == null
+                  ? controller.appUpdateStatus?.currentVersion
+                  : info.version;
+              return Semantics(
+                button: true,
+                label: context.tr('复制版本与设备信息'),
+                child: TextButton(
+                  onPressed: info == null ? null : _copy,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(44, 44),
+                    foregroundColor: tokens.textSecondary,
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceSoft,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                version == null
+                                    ? '—'
+                                    : info == null
+                                    ? 'v$version'
+                                    : 'v$version (${info.buildNumber})',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: tokens.textSecondary,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Icon(Icons.copy_rounded, size: 13),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _updates(BuildContext context) {
+    final c = controller;
+    final status = c.appUpdateStatus;
+    final service = c.updateService;
+    final available =
+        status != null && (status.hasUpdate || status.forceUpgrade);
+    final android = c.isAndroidAppUpdate;
+    // 窄屏和大字模式下让版本号独占一行，避免操作名和版本号同时被截断。
+    final stacked =
+        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.25;
+    final summary = available
+        ? '${context.tr("发现")} v${status.latestVersion}'
+        : status == null
+        ? null
+        : context.tr('已是最新');
+    final tokens = context.appThemeTokens;
+    return SettingsPanel(
+      children: [
+        if (status?.forceUpgrade == true)
+          SettingsNotice(
+            icon: Icons.system_update_rounded,
+            message: context.tr('当前 App 版本低于最低兼容要求，建议优先升级'),
+          ),
+        SettingsActionRow(
+          icon: Icons.system_update_rounded,
+          title: context.tr('检查更新'),
+          loading: c.loading,
+          showChevron: false,
+          subtitle: c.checkFailed
+              ? context.tr('暂未获取到最新版本')
+              : stacked || c.loading
+              ? summary
+              : null,
+          trailing: c.checkFailed
+              ? Text(context.tr('重试'))
+              : stacked || c.loading
+              ? null
+              : available
+              ? Container(
+                  constraints: const BoxConstraints(maxWidth: 120),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.primarySoft,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    summary!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                )
+              : status != null
+              ? Text(context.tr('已是最新'))
+              : null,
+          onTap: c.loading ? null : c.loadVersionInfo,
+        ),
+        if (android && service.isDownloading)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                LinearProgressIndicator(
+                  value: service.progress,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                Text(
+                  service.progressText(),
+                  style: const TextStyle(
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (android &&
+            (service.isReadyToInstall ||
+                (available && status.apkUrl.isNotEmpty)))
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
+              onPressed: () => c.downloadOrInstallPackage(status?.apkUrl ?? ''),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  context.tr(service.isReadyToInstall ? '立即安装' : '下载更新'),
+                ),
+              ),
+            ),
+          )
+        else if (!android && available)
+          _external(
+            Icons.phone_iphone_rounded,
+            '前往 TestFlight 更新',
+            'https://testflight.apple.com/join/K5SMwqa4',
+          ),
+        SettingsActionRow(
+          icon: Icons.history_rounded,
+          title: context.tr('更新日志'),
+          loading: c.openingDetail,
+          onTap: c.openingDetail ? null : _notes,
+        ),
       ],
     );
   }
 
+  Widget _external(IconData icon, String title, String url, {String? value}) =>
+      SettingsActionRow(
+        icon: icon,
+        title: context.tr(title),
+        showChevron: false,
+        subtitle: value,
+        trailing: const Icon(Icons.open_in_new_rounded, size: 16),
+        onTap: () => _launch(url),
+      );
+
   @override
-  Widget build(BuildContext context) {
-    return SettingsScaffold(
-      scrollBodyBehindAppBar: true,
-      appBar: AppFloatingAppBar(
-        title: Text(context.trCompact('版本与升级')),
-        actions: [
-          IconButton(
-            tooltip: context.trCompact('刷新'),
-            onPressed: _loading ? null : _loadVersionInfo,
-            icon: const Icon(Icons.refresh_rounded),
+  Widget buildPage(
+    BuildContext context,
+    VersionUpgradeController controller,
+  ) => SettingsScaffold(
+    scrollBodyBehindAppBar: true,
+    appBar: AppFloatingAppBar(title: Text(context.tr('关于 rCodex'))),
+    body: SettingsPageBody(
+      children: [
+        _brand(context),
+        SettingsSectionLabel(context.tr('应用更新')),
+        ListenableBuilder(
+          listenable: controller.updateService,
+          builder: (context, _) => _updates(context),
+        ),
+        const SettingsSectionGap(),
+        SettingsSectionLabel(context.tr('官方与开源')),
+        SettingsPanel(
+          children: [
+            _external(Icons.language_rounded, '官方网站', site),
+            _external(
+              Icons.code_rounded,
+              'GitHub 开源仓库',
+              repo,
+              value: 'AGPL-3.0',
+            ),
+            SettingsActionRow(
+              icon: Icons.feedback_outlined,
+              title: context.tr('问题反馈'),
+              onTap: _feedback,
+            ),
+          ],
+        ),
+        const SettingsSectionGap(),
+        SettingsSectionLabel(context.tr('合规与隐私')),
+        SettingsPanel(
+          children: [
+            _external(Icons.privacy_tip_outlined, '隐私政策', '$site/privacy.html'),
+            _external(Icons.description_outlined, '用户协议', '$site/terms.html'),
+            SettingsActionRow(
+              icon: Icons.article_outlined,
+              title: context.tr('开源许可'),
+              onTap: () =>
+                  showLicensePage(context: context, applicationName: 'rCodex'),
+            ),
+          ],
+        ),
+        const SettingsSectionGap(),
+        const SettingsPanel(children: [SettingsPreferenceSwitch(usage: true)]),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Text(
+            '© 2026 rCodex · AGPL-3.0',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: context.appThemeTokens.textMuted,
+            ),
           ),
-        ],
-      ),
-      body: _buildBody(context),
-    );
-  }
+        ),
+      ],
+    ),
+  );
 }

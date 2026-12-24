@@ -61,10 +61,18 @@ function createConsoleHttpError(response, body, message = "") {
 export function createConsoleApi({
   fetchImpl = globalThis.fetch,
   getToken = () => "",
+  getAuthGeneration = getToken,
   onUnauthorized = () => {},
   resolvePath = (path) => path,
 } = {}) {
+  function unauthorizedError(response, body, authGeneration) {
+    // 迟到的 401 仍是原请求的错误，但无权清掉当前登录会话。
+    if (authGeneration === getAuthGeneration()) onUnauthorized();
+    return createConsoleHttpError(response, body, "unauthorized");
+  }
+
   async function requestJson(path, options = {}) {
+    const authGeneration = getAuthGeneration();
     const headers = {
       Accept: "application/json",
       ...(options.headers || {}),
@@ -91,8 +99,7 @@ export function createConsoleApi({
     }
     const body = await response.json().catch(() => ({}));
     if (response.status === 401 && path !== "/auth/login") {
-      onUnauthorized();
-      throw createConsoleHttpError(response, body, "unauthorized");
+      throw unauthorizedError(response, body, authGeneration);
     }
     if (!response.ok) {
       throw createConsoleHttpError(response, body);
@@ -101,6 +108,7 @@ export function createConsoleApi({
   }
 
   async function requestText(path, options = {}) {
+    const authGeneration = getAuthGeneration();
     const headers = {
       Accept: "text/plain",
       ...(options.headers || {}),
@@ -119,8 +127,7 @@ export function createConsoleApi({
       throw error;
     }
     if (response.status === 401) {
-      onUnauthorized();
-      throw createConsoleHttpError(response, {}, "unauthorized");
+      throw unauthorizedError(response, {}, authGeneration);
     }
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));

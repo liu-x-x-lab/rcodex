@@ -57,12 +57,12 @@ class SessionConnectionErrorView extends StatelessWidget {
     super.key,
     required this.message,
     required this.onRetry,
-    required this.onBack,
+    this.onBack,
   });
 
   final String message;
   final VoidCallback onRetry;
-  final VoidCallback onBack;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -106,7 +106,7 @@ class SessionConnectionErrorView extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          context.tr('会话连接失败'),
+                          context.tr('消息加载失败'),
                           style: textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
@@ -129,13 +129,14 @@ class SessionConnectionErrorView extends StatelessWidget {
                       FilledButton.icon(
                         onPressed: onRetry,
                         icon: const Icon(Icons.refresh_rounded),
-                        label: Text(context.trCompact('重新连接')),
+                        label: Text(context.tr('重试')),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: onBack,
-                        icon: const Icon(Icons.arrow_back_rounded),
-                        label: Text(context.trCompact('返回首页')),
-                      ),
+                      if (onBack != null)
+                        OutlinedButton.icon(
+                          onPressed: onBack,
+                          icon: const Icon(Icons.arrow_back_rounded),
+                          label: Text(context.trCompact('返回首页')),
+                        ),
                     ],
                   ),
                 ],

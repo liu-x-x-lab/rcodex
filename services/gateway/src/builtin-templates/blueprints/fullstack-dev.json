@@ -1,0 +1,47 @@
+{
+  "id": "builtin-bp-fullstack-dev",
+  "name": "全栈研发协作组",
+  "description": "开箱即用的标准软件研发团队：系统架构统筹拆单、前后端并行交付、QA 独立验收与运维发布核对。",
+  "category": "engineering",
+  "tags": ["全栈研发", "契约并行", "质量闭环"],
+  "requiresWorkspace": true,
+  "defaultWorktreeMode": "isolated",
+  "orchestration": {
+    "autonomousEnabled": true,
+    "maxAutonomousHops": 16,
+    "guidelines": "# 团队协作约定\n\n1. **架构先行**：新需求或跨模块改动由 @architect 统筹研判现状并定稿接口契约（严守只读不代写业务代码）。\n2. **前后端并行**：契约确定后并行交棒 @frontend 与 @backend 各自在职责边界内编码并完成类型检查与单测。\n3. **独立验收**：开发自测收口后交 @qa 对照需求与边界条件验收；发现阻塞问题附复现路径退回修复。\n4. **发布把关**：需构建打包或上线时交 @ops 核对产物与健康状态，高危变更前须请管理员确认。"
+  },
+  "members": [
+    {
+      "memberKey": "architect",
+      "roleTemplateId": "builtin-role-architect",
+      "role": "lead",
+      "handle": "architect",
+      "focus": "统筹研发节奏、模块边界设计、REST/WebSocket 接口契约定稿与跨端拆单把关"
+    },
+    {
+      "memberKey": "frontend",
+      "roleTemplateId": "builtin-role-frontend",
+      "role": "dev",
+      "handle": "frontend"
+    },
+    {
+      "memberKey": "backend",
+      "roleTemplateId": "builtin-role-backend",
+      "role": "dev",
+      "handle": "backend"
+    },
+    {
+      "memberKey": "qa",
+      "roleTemplateId": "builtin-role-qa",
+      "role": "reviewer",
+      "handle": "qa"
+    },
+    {
+      "memberKey": "ops",
+      "roleTemplateId": "builtin-role-ops",
+      "role": "ops",
+      "handle": "ops"
+    }
+  ]
+}

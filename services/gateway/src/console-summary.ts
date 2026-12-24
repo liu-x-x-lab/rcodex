@@ -12,7 +12,14 @@ import {
   buildConsoleSessionAggregation,
   resolveConsoleModelUsage,
 } from "./console-session-aggregation.js";
-import type { RemoteSession, SessionProvider, SessionStatus } from "./session.js";
+import {
+  isInternalManagedSession,
+  isUserArchivedSession,
+  isVisibleUserSession,
+  type RemoteSession,
+  type SessionProvider,
+  type SessionStatus,
+} from "./session.js";
 import type { SessionTimelineEntry } from "./session-history.js";
 import { buildSessionSummary, type SessionSummary } from "./session-summary.js";
 import type { AppCompatibilityStatus, GatewayUpdateStatus } from "./update-manifest.js";
@@ -658,7 +665,7 @@ export function buildConsoleSummary(input: BuildConsoleSummaryInput): ConsoleSum
 export function buildConsoleSummary(input: BuildConsoleSummaryInput, compact: boolean): CompactSummary | ConsoleSummary;
 export function buildConsoleSummary(input: BuildConsoleSummaryInput, compact = false): CompactSummary | ConsoleSummary {
   const now = input.now ?? new Date();
-  const visibleSessions = input.sessions.filter((session) => !session.hiddenAt);
+  const visibleSessions = input.sessions.filter((session) => isVisibleUserSession(session));
   const tokenTotals = compact ? [] : visibleSessions.map((session) => tokenForSession(input.usageLedgerSnapshot, session.id).total).filter((value) => value > 0);
   const highUsageThreshold = Math.max(100000, Math.round(tokenTotals.sort((left, right) => left - right)[Math.floor(tokenTotals.length * 0.8)] ?? 0));
 
@@ -835,7 +842,7 @@ export function buildConsoleSummary(input: BuildConsoleSummaryInput, compact = f
   return {
     ...shared,
     counts: {
-      sessions: input.sessions.length,
+      sessions: input.sessions.filter((session) => !isInternalManagedSession(session)).length,
       visibleSessions: visibleSessions.length,
       running: visibleSessions.filter((session) => session.status === "running" || session.status === "starting").length,
       waitingApproval: decoratedSessions.reduce((total, item) => total + item.summary.pendingApprovalCount, 0),
@@ -844,7 +851,7 @@ export function buildConsoleSummary(input: BuildConsoleSummaryInput, compact = f
       failed: visibleSessions.filter((session) => session.status === "failed").length,
       cancelled: visibleSessions.filter((session) => session.status === "cancelled").length,
       resumable: visibleSessions.filter((session) => session.canResume && session.resumeStatus === "resumable").length,
-      hidden: input.sessions.filter((session) => session.hiddenAt).length,
+      hidden: input.sessions.filter((session) => isUserArchivedSession(session)).length,
     },
     usage,
     usagePeriods: buildUsagePeriods(input.usageLedgerSnapshot, now),

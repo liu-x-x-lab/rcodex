@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../di/app_scope.dart';
 import '../../l10n/app_text.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_theme_tokens.dart';
@@ -17,6 +18,7 @@ class SessionImageRailDock extends StatefulWidget {
     required this.previewing,
     this.collapseRequestId = 0,
     this.accessibilityFocused = false,
+    this.onExpanded,
   });
 
   final Widget child;
@@ -26,6 +28,7 @@ class SessionImageRailDock extends StatefulWidget {
   final bool previewing;
   final int collapseRequestId;
   final bool accessibilityFocused;
+  final VoidCallback? onExpanded;
 
   @override
   State<SessionImageRailDock> createState() => _SessionImageRailDockState();
@@ -48,17 +51,18 @@ class _SessionImageRailDockState extends State<SessionImageRailDock>
       _foreground &&
       !widget.accessibilityFocused &&
       !(_focused &&
-          FocusManager.instance.highlightMode ==
+          _binding.focusManager.highlightMode ==
               FocusHighlightMode.traditional) &&
       !_wheelScrolling &&
       _pointers.isEmpty;
 
+  late final _binding = AppScope.read(context).binding;
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
-    final state = WidgetsBinding.instance.lifecycleState;
+    _binding.addObserver(this);
+    _binding.focusManager.addHighlightModeListener(_onHighlightMode);
+    final state = _binding.lifecycleState;
     _foreground = state == null || state == AppLifecycleState.resumed;
   }
 
@@ -142,13 +146,14 @@ class _SessionImageRailDockState extends State<SessionImageRailDock>
       _animationDone = false;
     });
     _syncIdle(restart: true);
+    widget.onExpanded?.call();
   }
 
   @override
   void dispose() {
     _idle?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    _binding.removeObserver(this);
+    _binding.focusManager.removeHighlightModeListener(_onHighlightMode);
     super.dispose();
   }
 

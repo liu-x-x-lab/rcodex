@@ -11,7 +11,10 @@ update_metadata="$DESKTOP_ROOT/dist/latest-mac.yml"
 app_path="$DESKTOP_ROOT/dist/mac-arm64/rCodex.app"
 executable_path="$app_path/Contents/MacOS/rCodex"
 asar_path="$app_path/Contents/Resources/app.asar"
-asar_cli="$DESKTOP_ROOT/node_modules/@electron/asar/bin/asar.js"
+asar_cli="$DESKTOP_ROOT/node_modules/@electron/asar/bin/asar.mjs"
+if [ ! -f "$asar_cli" ]; then
+  asar_cli="$DESKTOP_ROOT/node_modules/@electron/asar/bin/asar.js"
+fi
 
 fail() {
   printf '[verify-macos] ERROR: %s\n' "$*" >&2

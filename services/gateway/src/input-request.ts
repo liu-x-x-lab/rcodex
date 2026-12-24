@@ -27,7 +27,7 @@ export interface InputRequest {
   revision?: number;
   backendRequestId?: string | number;
   /** 旧记录缺省为 server-request 且阻塞。异步消息不伪造 RPC id。 */
-  transport?: "server-request" | "async-message" | "claude-tool" | "acp-elicitation";
+  transport?: "server-request" | "async-message" | "claude-tool" | "acp-elicitation" | "codex-elicitation";
   isBlocking?: boolean;
   status: InputRequestStatus;
   summary: string;

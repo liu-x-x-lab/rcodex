@@ -104,6 +104,21 @@ void main() {
       'codex',
       'claude-code',
     ]);
+
+    final withAntigravity = [
+      ...sources,
+      ImportableThreadSourceModel.fromJson({
+        'provider': 'antigravity',
+        'enabled': true,
+        'supported': true,
+        'status': 'available',
+        'itemCount': 2,
+      }),
+    ];
+    expect(importableThreadFilterProviders(const [], withAntigravity), [
+      'codex',
+      'antigravity',
+    ]);
   });
 }
 

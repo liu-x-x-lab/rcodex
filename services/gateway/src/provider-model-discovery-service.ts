@@ -4,7 +4,7 @@ import type { SessionProvider } from "./session.js";
 import type { RuntimeModelOption } from "./runtime-models.js";
 import { describeProviderDefaultModel } from "./provider-model-resolution.js";
 import { resolveProviderModelOptions } from "./provider-model-options.js";
-import { resolveModelReasoning } from "./model-reasoning-policy.js";
+import { resolveExplicitModelCapability, resolveModelReasoning } from "./model-reasoning-policy.js";
 
 export type ProviderModelDiscoverer = (
   provider: StoredProviderConfig,
@@ -32,9 +32,13 @@ export interface ProviderModelDiscoveryOptions {
 
 function configurationKey(provider: StoredProviderConfig, version: string): string {
   // 配置与凭据参与不可逆指纹，缓存和日志不保存明文凭据。
-  // 展示字段不影响上游名单，缓存只绑定运行配置与凭据。
+  // 展示字段不影响上游名单，缓存只绑定运行配置与凭据；AGY 仅依赖宿主机 CLI，保存常用清单与默认模型不使发现缓存失效。
   const { updatedAt: _time, displayName: _name, order: _order,
     ...discoveryConfig } = provider;
+  if (provider.type === "antigravity") {
+    const { models: _models, defaultModel: _defaultModel, modelsSource: _modelsSource, ...agyConfig } = discoveryConfig;
+    return createHash("sha256").update(JSON.stringify([version, agyConfig])).digest("hex");
+  }
   return createHash("sha256").update(JSON.stringify([version, discoveryConfig])).digest("hex");
 }
 
@@ -104,8 +108,21 @@ export class ProviderModelDiscoveryService {
     if (provider.type === "pi-agent") return provider.thinkingLevel || "medium";
     const description = describeProviderDefaultModel(provider);
     const selected = model || description.defaultModel;
-    // 只查本版本 JSON 的明确默认值，不继承上游默认值、不额外请求上游。
-    return selected ? resolveModelReasoning(provider, selected).defaultEffort : undefined;
+    if (!selected) return undefined;
+    // 显式规则优先；官方 Codex 对尚未收录的新模型复用已缓存的 CLI 原生默认档位（零阻塞不发起同步请求）。
+    const explicit = resolveExplicitModelCapability(provider, selected);
+    if (explicit) return explicit.entry.defaultEffort;
+    if (provider.type === "codex") {
+      const key = configurationKey(provider, this.options.runtimeVersion);
+      const cached = this.cache.get(provider.id);
+      if (cached?.key === key) {
+        const found = cached.models.find((item) => item.id === selected);
+        if (found?.reasoning?.source === "codex") {
+          return found.reasoning.defaultEffort;
+        }
+      }
+    }
+    return resolveModelReasoning(provider, selected).defaultEffort;
   }
 
   async getReasoningCapabilities(sessionProvider: SessionProvider | undefined, model: string | undefined,
@@ -144,7 +161,7 @@ export class ProviderModelDiscoveryService {
   }
 
   async getModels(provider: StoredProviderConfig, force = false): Promise<RuntimeModelOption[]> {
-    if (!provider.enabled) return [];
+    if (!isProviderRuntimeEnabled(provider)) return [];
     const key = configurationKey(provider, this.options.runtimeVersion);
     let cached = this.cache.get(provider.id);
     if (cached?.key !== key) {

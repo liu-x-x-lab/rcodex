@@ -110,14 +110,34 @@ test("DeepSeek Harness Agent 模式输入保持有界且拒绝 NUL 字符", () =
   );
 });
 
-test("日常助手拒绝研发 Provider、Skill 和权限模式", () => {
+test("日常助手放开 Antigravity 等兼容运行时，继续忽略工作区并拒绝非法 Provider/Skill/权限模式", () => {
+  for (const provider of ["antigravity", "claude-code", "pi-agent", "deepseek-harness", "deveco-code"] as const) {
+    const parsed = parseStartSessionBody({
+      sessionType: "assistant",
+      prompt: "你好",
+      provider,
+      workspacePath: "/host/should-be-ignored",
+    });
+    assert.equal(parsed.sessionType, "assistant");
+    assert.equal(parsed.provider, provider);
+    assert.equal(parsed.workspacePath, undefined);
+  }
+
+  const byConfigId = parseStartSessionBody({
+    sessionType: "assistant",
+    prompt: "按配置 ID 创建",
+    providerConfigId: "agy-provider-1",
+  });
+  assert.equal(byConfigId.provider, undefined);
+  assert.equal(byConfigId.providerConfigId, "agy-provider-1");
+
   assert.throws(
     () => parseStartSessionBody({
       sessionType: "assistant",
       prompt: "你好",
-      provider: "claude-code",
+      provider: "unknown-experimental",
     }),
-    /assistant_provider_must_be_codex/,
+    /unsupported_provider/,
   );
   assert.throws(
     () => parseStartSessionBody({
@@ -138,11 +158,11 @@ test("日常助手拒绝研发 Provider、Skill 和权限模式", () => {
 });
 
 test("Gateway 创建会话把缺少 Provider 模型映射为稳定错误", async () => {
-  const source = await fs.readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const source = await fs.readFile(new URL("./routes/session-action-routes.ts", import.meta.url), "utf8");
   const routeStart = source.indexOf(
     'if (method === "POST" && url === "/sessions")',
   );
-  const routeEnd = source.indexOf('\n  if (method === "POST") {', routeStart);
+  const routeEnd = source.indexOf("\n  if (matchSessionImportRoute(url)) {", routeStart);
   assert.notEqual(routeStart, -1);
   assert.notEqual(routeEnd, -1);
   const createRoute = source.slice(routeStart, routeEnd);
@@ -156,11 +176,11 @@ test("Gateway 创建会话把缺少 Provider 模型映射为稳定错误", async
 });
 
 test("Gateway 创建会话为工作目录边界错误返回稳定状态和错误码", async () => {
-  const source = await fs.readFile(new URL("./index.ts", import.meta.url), "utf8");
+  const source = await fs.readFile(new URL("./routes/session-action-routes.ts", import.meta.url), "utf8");
   const routeStart = source.indexOf(
     'if (method === "POST" && url === "/sessions")',
   );
-  const routeEnd = source.indexOf('\n  if (method === "POST") {', routeStart);
+  const routeEnd = source.indexOf("\n  if (matchSessionImportRoute(url)) {", routeStart);
   const createRoute = source.slice(routeStart, routeEnd);
 
   assert.match(createRoute, /workspace_not_allowed/);

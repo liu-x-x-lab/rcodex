@@ -1,10 +1,9 @@
+import 'field_clear_action.dart';
 import 'package:flutter/material.dart';
 
+import '../features/auth/state/connection_access.dart';
 import '../l10n/app_text.dart';
 import '../models/auth_config.dart';
-import '../services/gateway_connection_resolver.dart';
-import '../services/gateway_endpoint.dart';
-import '../services/local_storage_service.dart';
 import 'settings_ui.dart';
 import 'settings_segmented_control.dart';
 
@@ -65,6 +64,10 @@ class GatewayConnectionPanel extends StatefulWidget {
     required this.onConfigChanged,
     this.onSave,
     this.popOnSave = true,
+    this.guardDraft = false,
+    this.externalDirty,
+    this.externalChanges,
+    this.externalBusy = false,
     this.showHeader = true,
     this.enabled = true,
   });
@@ -73,7 +76,9 @@ class GatewayConnectionPanel extends StatefulWidget {
   final LocalStorageService storageService;
   final ValueChanged<AuthConfig> onConfigChanged;
   final Future<void> Function(AuthConfig config)? onSave;
-  final bool popOnSave;
+  final bool popOnSave, guardDraft, externalBusy;
+  final bool Function()? externalDirty;
+  final Listenable? externalChanges;
   final bool showHeader;
   final bool enabled;
 
@@ -83,7 +88,9 @@ class GatewayConnectionPanel extends StatefulWidget {
 
 class _GatewayConnectionPanelState extends State<GatewayConnectionPanel> {
   final GatewayConnectionResolver _resolver = const GatewayConnectionResolver();
+  final _primaryControllerFocus = FocusNode();
   late final TextEditingController _primaryController;
+  final _lanControllerFocus = FocusNode();
   late final TextEditingController _lanController;
   late GatewayConnectionMode _selectedMode;
   bool _saving = false;
@@ -120,7 +127,9 @@ class _GatewayConnectionPanelState extends State<GatewayConnectionPanel> {
 
   @override
   void dispose() {
+    _primaryControllerFocus.dispose();
     _primaryController.dispose();
+    _lanControllerFocus.dispose();
     _lanController.dispose();
     super.dispose();
   }
@@ -247,6 +256,25 @@ class _GatewayConnectionPanelState extends State<GatewayConnectionPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final panel = _panel(context);
+    if (!widget.guardDraft) return panel;
+    return SettingsDraftGuard(
+      busy: _saving || widget.externalBusy,
+      changes: Listenable.merge([
+        _primaryController,
+        _lanController,
+        widget.externalChanges,
+      ]),
+      dirty: () =>
+          (widget.externalDirty?.call() ?? false) ||
+          _primaryController.text != widget.config.baseUrl ||
+          _lanController.text != (widget.config.lanBaseUrl ?? '') ||
+          _selectedMode != widget.config.connectionMode,
+      child: panel,
+    );
+  }
+
+  Widget _panel(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -269,11 +297,16 @@ class _GatewayConnectionPanelState extends State<GatewayConnectionPanel> {
           const SizedBox(height: 16),
         ],
         TextField(
+          focusNode: _primaryControllerFocus,
           controller: _primaryController,
           enabled: !_busy,
           keyboardType: TextInputType.url,
           maxLength: GatewayEndpoint.maxUserInputLength,
           decoration: InputDecoration(
+            suffixIcon: FieldClearAction(
+              _primaryController,
+              _primaryControllerFocus,
+            ),
             labelText: context.tr('主地址'),
             hintText: 'https://gateway.example.com',
             helperText: context.tr('支持域名、局域网 IP 和 Relay 地址。'),
@@ -282,10 +315,12 @@ class _GatewayConnectionPanelState extends State<GatewayConnectionPanel> {
         ),
         const SizedBox(height: 12),
         TextField(
+          focusNode: _lanControllerFocus,
           controller: _lanController,
           enabled: !_busy,
           keyboardType: TextInputType.url,
           decoration: InputDecoration(
+            suffixIcon: FieldClearAction(_lanController, _lanControllerFocus),
             labelText: context.tr('局域网地址'),
             hintText: 'http://192.168.1.10:8787',
           ),

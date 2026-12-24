@@ -1,11 +1,13 @@
+import '../features/settings/state/approval_rules_controller.dart';
+import '../widgets/target_controller_state.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/settings_scaffold.dart';
 import '../l10n/app_text.dart';
+import '../l10n/domains/session_text.dart';
 import '../models/approval_rule.dart';
 import '../models/auth_config.dart';
-import '../services/gateway_api.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/approval_rule_console_widgets.dart';
 import '../widgets/settings_ui.dart';
@@ -19,58 +21,20 @@ class ApprovalRulesScreen extends StatefulWidget {
   State<ApprovalRulesScreen> createState() => _ApprovalRulesScreenState();
 }
 
-class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
-  final GatewayApi _gatewayApi = GatewayApi();
-  static const String _allWorkspaceKey = '__all_workspaces__';
-
-  bool _loading = true;
-  bool _deleting = false;
-  String? _errorMessage;
-  List<ApprovalRuleModel> _rules = const [];
-  final Set<String> _expandedRuleIds = <String>{};
-  String _selectedWorkspace = _allWorkspaceKey;
-
+class _ApprovalRulesScreenState extends State<ApprovalRulesScreen>
+    with TargetControllerState<ApprovalRulesScreen, ApprovalRulesController> {
+  ApprovalRulesController get c => controller;
   @override
-  void initState() {
-    super.initState();
-    _loadRules();
-  }
-
-  Future<void> _loadRules() async {
-    setState(() {
-      _loading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final rules = await _gatewayApi.fetchApprovalRules(widget.config);
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _rules = rules;
-      });
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _errorMessage = error.toString().replaceFirst('Exception: ', '');
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
-    }
-  }
-
+  Object identityOf(ApprovalRulesScreen page) => (page.config,);
+  @override
+  ApprovalRulesController createController() =>
+      ApprovalRulesController(config: widget.config);
   Future<void> _deleteRule(ApprovalRuleModel rule) async {
+    final c = this.c;
     final shouldDelete = await showSettingsConfirmDialog(
       context: context,
       title: context.tr('删除自动授权规则'),
-      message: AppText.deleteApprovalRuleMessage(rule.workspacePath),
+      message: SessionText.deleteApprovalRuleMessage(rule.workspacePath),
       confirmLabel: context.tr('删除'),
       destructive: true,
       icon: Icons.delete_outline_rounded,
@@ -80,24 +44,12 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
       return;
     }
 
-    setState(() {
-      _deleting = true;
-    });
-
     try {
-      await _gatewayApi.deleteApprovalRule(widget.config, rule.id);
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _rules = _rules.where((item) => item.id != rule.id).toList();
-        _expandedRuleIds.remove(rule.id);
-      });
-
+      final removed = await c.remove(rule);
+      if (!mounted || !c.active || !removed) return;
       AppToast.showSuccess(context, context.tr('自动授权规则已删除。'));
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || !c.active) {
         return;
       }
 
@@ -105,17 +57,11 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
         context,
         error.toString().replaceFirst('Exception: ', ''),
       );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _deleting = false;
-        });
-      }
     }
   }
 
   String _workspaceLabel(String workspace) {
-    if (workspace == _allWorkspaceKey) {
+    if (workspace == ApprovalRulesController.allWorkspaceKey) {
       return AppText.current('全部项目');
     }
 
@@ -144,19 +90,19 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
   }
 
   Widget _buildRuleCard(ApprovalRuleModel rule) {
-    final isExpanded = _expandedRuleIds.contains(rule.id);
+    final isExpanded = c.expandedRuleIds.contains(rule.id);
     return ApprovalRuleConsoleCard(
       rule: rule,
       workspaceLabel: _workspaceLabel(rule.workspacePath),
       createdAtLabel: _formatTimeLabel(rule.createdAt),
       expanded: isExpanded,
-      deleting: _deleting,
+      deleting: c.deleting,
       onToggleExpanded: () {
-        setState(() {
+        c.change(() {
           if (isExpanded) {
-            _expandedRuleIds.remove(rule.id);
+            c.expandedRuleIds.remove(rule.id);
           } else {
-            _expandedRuleIds.add(rule.id);
+            c.expandedRuleIds.add(rule.id);
           }
         });
       },
@@ -165,26 +111,27 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading && _rules.isEmpty && _errorMessage == null) {
+    if (c.loading && c.rules.isEmpty && c.errorMessage == null) {
       return SettingsLoadingState(label: context.tr('正在读取授权规则'));
     }
-    if (_errorMessage != null && _rules.isEmpty) {
+    if (c.errorMessage != null && c.rules.isEmpty) {
       return SettingsErrorState(
         title: context.tr('无法读取自动授权规则'),
-        message: _errorMessage,
-        onRetry: _loadRules,
+        message: c.errorMessage,
+        onRetry: c.loadRules,
         icon: Icons.verified_user_outlined,
       );
     }
 
     final workspaceOptions = <String>{
-      _allWorkspaceKey,
-      ..._rules.map((rule) => rule.workspacePath),
+      ApprovalRulesController.allWorkspaceKey,
+      ...c.rules.map((rule) => rule.workspacePath),
     }.toList();
-    final filteredRules = _selectedWorkspace == _allWorkspaceKey
-        ? _rules
-        : _rules
-              .where((rule) => rule.workspacePath == _selectedWorkspace)
+    final filteredRules =
+        c.selectedWorkspace == ApprovalRulesController.allWorkspaceKey
+        ? c.rules
+        : c.rules
+              .where((rule) => rule.workspacePath == c.selectedWorkspace)
               .toList();
     final groupedRules = <String, List<ApprovalRuleModel>>{};
     for (final rule in filteredRules) {
@@ -192,7 +139,7 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
           .putIfAbsent(rule.workspacePath, () => <ApprovalRuleModel>[])
           .add(rule);
     }
-    final projectCount = _rules
+    final projectCount = c.rules
         .map((rule) => rule.workspacePath)
         .toSet()
         .length;
@@ -200,27 +147,27 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
     final textTheme = Theme.of(context).textTheme;
 
     return SettingsPageBody(
-      onRefresh: _loadRules,
+      onRefresh: c.loadRules,
       children: [
         ApprovalRulesSummaryStrip(
-          totalRules: _rules.length,
+          totalRules: c.rules.length,
           projectCount: projectCount,
         ),
-        const SizedBox(height: 14),
-        if (_errorMessage != null) ...[
+        const SizedBox(height: 10),
+        if (c.errorMessage != null) ...[
           SettingsNotice(
             title: context.tr('无法读取自动授权规则'),
-            message: _errorMessage!,
+            message: c.errorMessage!,
             tone: SettingsNoticeTone.danger,
           ),
-        ] else if (_rules.isEmpty)
+        ] else if (c.rules.isEmpty)
           const ApprovalRulesEmptyPanel()
         else ...[
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: workspaceOptions.map((workspace) {
-                final isSelected = workspace == _selectedWorkspace;
+                final isSelected = workspace == c.selectedWorkspace;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
@@ -237,18 +184,10 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
                     selectedColor: colorScheme.primary.withValues(alpha: 0.12),
                     backgroundColor: colorScheme.surfaceContainerHighest
                         .withValues(alpha: 0.28),
-                    shape: StadiumBorder(
-                      side: BorderSide(
-                        color: isSelected
-                            ? colorScheme.primary.withValues(alpha: 0.22)
-                            : colorScheme.outlineVariant.withValues(
-                                alpha: 0.38,
-                              ),
-                      ),
-                    ),
+                    shape: StadiumBorder(side: BorderSide.none),
                     onSelected: (_) {
-                      setState(() {
-                        _selectedWorkspace = workspace;
+                      c.change(() {
+                        c.selectedWorkspace = workspace;
                       });
                     },
                   ),
@@ -256,13 +195,13 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
               }).toList(),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           if (filteredRules.isEmpty)
             const ApprovalRulesEmptyPanel(filtered: true)
           else
             ...groupedRules.entries.map((entry) {
               return Padding(
-                padding: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -271,7 +210,7 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
                       final (index, rule) = indexedRule;
                       return Padding(
                         padding: EdgeInsets.only(
-                          bottom: index == entry.value.length - 1 ? 0 : 12,
+                          bottom: index == entry.value.length - 1 ? 0 : 8,
                         ),
                         child: _buildRuleCard(rule),
                       );
@@ -286,15 +225,15 @@ class _ApprovalRulesScreenState extends State<ApprovalRulesScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildPage(BuildContext context, ApprovalRulesController c) {
     return SettingsScaffold(
       scrollBodyBehindAppBar: true,
       appBar: AppFloatingAppBar(
-        title: Text(context.trCompact('自动授权规则')),
+        title: Text(context.tr('自动授权')),
         actions: [
           IconButton(
             tooltip: context.trCompact('刷新'),
-            onPressed: _loading ? null : _loadRules,
+            onPressed: c.loading ? null : c.loadRules,
             icon: const Icon(Icons.refresh_rounded),
           ),
         ],

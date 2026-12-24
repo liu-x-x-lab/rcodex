@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_vibecoding_mobile/models/agent_timeline_item.dart';
 import 'package:remote_vibecoding_mobile/models/session_change.dart';
 import 'package:remote_vibecoding_mobile/services/agent_timeline_window.dart';
+import 'session_screen_sources.dart';
 
 void main() {
   test('最新页合并按 itemId 去重并只保留最近 2000 条', () {
@@ -195,9 +194,7 @@ void main() {
   });
 
   test('SessionDetail build 不再执行 Timeline 全量合并', () {
-    final source = File(
-      'lib/screens/session_detail_screen.dart',
-    ).readAsStringSync();
+    final source = sessionDetailSourceCode();
 
     expect(source, isNot(contains('final effectiveMessages =')));
     expect(source, isNot(contains('messages: effectiveMessages')));

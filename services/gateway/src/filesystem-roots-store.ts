@@ -18,6 +18,7 @@ interface RootsDocument { version: 1; roots: string[] }
 interface RootsStoreOptions {
   save?: (file: string, document: RootsDocument) => void | Promise<void>;
   access?: (directory: string, mode: number) => Promise<void>;
+  warn?: (message: string) => void;
 }
 
 function validatePath(value: unknown): asserts value is string {
@@ -69,14 +70,26 @@ export class FilesystemRootsStore {
       if (!document || document.version !== 1 || !Array.isArray(document.roots)
         || document.roots.length > FILESYSTEM_ROOT_LIMITS.additions) throw new Error("invalid_document");
       const additions: string[] = [];
+      const activeAdditions: string[] = [];
+      const warn = this.options.warn ?? ((message: string) => console.warn(message));
       for (const root of document.roots) {
         validatePath(root);
         // 持久化的是已批准的真实路径；重启不能跟随后来替换的符号链接扩大授权。
-        if (path.resolve(root) !== root || await this.canonicalDirectory(root) !== root) throw new Error("changed_root");
-        if (!this.configured.has(root) && !additions.includes(root)) additions.push(root);
+        if (path.resolve(root) !== root) throw new Error("changed_root");
+        const inspected = await this.inspectPersistedRoot(root);
+        if (inspected === "missing") {
+          warn(`[filesystem-roots] 持久化根目录不存在，启动时已跳过并保留记录: ${root}`);
+          if (!this.configured.has(root) && !additions.includes(root)) additions.push(root);
+          continue;
+        }
+        if (inspected !== root) throw new Error("changed_root");
+        if (!this.configured.has(root)) {
+          if (!additions.includes(root)) additions.push(root);
+          if (!activeAdditions.includes(root)) activeAdditions.push(root);
+        }
       }
       this.additions = additions;
-      this.roots.push(...additions);
+      this.roots.push(...activeAdditions);
       this.loaded = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") { this.loaded = true; return; }
@@ -92,17 +105,22 @@ export class FilesystemRootsStore {
     const operation = this.queue.then(async () => {
       const canonical = await this.canonicalDirectory(input);
       if (canonical.length > FILESYSTEM_ROOT_LIMITS.pathLength) throw new FilesystemRootsError("filesystem_root_invalid", 400);
-      if (!this.roots.includes(canonical)) {
-        if (this.additions.length >= FILESYSTEM_ROOT_LIMITS.additions) throw new FilesystemRootsError("filesystem_roots_limit", 409);
-        const additions = [...this.additions, canonical];
-        try {
-          const document: RootsDocument = { version: 1, roots: additions };
-          if (this.options.save) await this.options.save(this.file, document);
-          else writeJsonFileAtomic(this.file, document, {
-            writeFileSync: (file, content, encoding) => fs.writeFileSync(file, content, { encoding, mode: 0o600, flag: "wx" }),
-          });
-        } catch { throw new FilesystemRootsError("filesystem_roots_storage_failed", 500); }
-        this.additions = additions;
+      // 两侧都是已确认的真实路径。只按路径分隔符匹配，避免历史根被替换为链接后间接扩大授权。
+      const alreadyCovered = this.roots.some((root) => canonical === root ||
+        canonical.startsWith(root.endsWith(path.sep) ? root : root + path.sep));
+      if (!alreadyCovered) {
+        if (!this.additions.includes(canonical)) {
+          if (this.additions.length >= FILESYSTEM_ROOT_LIMITS.additions) throw new FilesystemRootsError("filesystem_roots_limit", 409);
+          const additions = [...this.additions, canonical];
+          try {
+            const document: RootsDocument = { version: 1, roots: additions };
+            if (this.options.save) await this.options.save(this.file, document);
+            else writeJsonFileAtomic(this.file, document, {
+              writeFileSync: (file, content, encoding) => fs.writeFileSync(file, content, { encoding, mode: 0o600, flag: "wx" }),
+            });
+          } catch { throw new FilesystemRootsError("filesystem_roots_storage_failed", 500); }
+          this.additions = additions;
+        }
         // 不重新规范化已有根，避免添加操作间接改变原授权边界。
         this.roots.push(canonical);
       }
@@ -110,6 +128,22 @@ export class FilesystemRootsStore {
     }).finally(() => { this.pending--; });
     this.queue = operation.then(() => undefined, () => undefined);
     return operation;
+  }
+
+  /**
+   * 校验持久化根目录：仅当目标路径本身 ENOENT 时返回 "missing"（保留记录、告警跳过）；
+   * 悬空或被替换的符号链接、非目录、权限异常一律抛出，维持 fail-closed 启动防线。
+   */
+  private async inspectPersistedRoot(root: string): Promise<string | "missing"> {
+    let lst: fs.Stats;
+    try {
+      lst = await fsp.lstat(root);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "missing";
+      throw error;
+    }
+    if (lst.isSymbolicLink() || !lst.isDirectory()) throw new Error("changed_root");
+    return this.canonicalDirectory(root);
   }
 
   private async canonicalDirectory(input: string): Promise<string> {

@@ -1,4 +1,4 @@
-import type { InputRequestQuestion } from "./input-request.js";
+import type { InputRequest, InputRequestQuestion } from "./input-request.js";
 
 export const MAX_INPUT_BYTES = 128 * 1024;
 export const MAX_INPUT_QUESTIONS = 32;
@@ -85,4 +85,40 @@ export function buildInputAnswerPrompt(questions: InputRequestQuestion[], answer
 export function redactInputAnswers(questions: InputRequestQuestion[], answers: Record<string, string[]>): Record<string, string[]> {
   return Object.fromEntries(Object.entries(answers).map(([id, values]) =>
     [id, questions.find((q) => q.id === id)?.isSecret ? ["••••"] : values]));
+}
+
+/** 投影/持久化待回答提问前剥离或脱敏答案字段，防止意外泄漏明文密码/秘钥。 */
+export function sanitizePendingInputRequest(request: InputRequest): InputRequest {
+  if (!request.answers) return { ...request };
+  return {
+    ...request,
+    answers: redactInputAnswers(request.questions, request.answers),
+  };
+}
+
+/** 统一解析 TaskBot / BotGroup 运行时问答提交请求体，校验可选 answers 与控制字段类型。 */
+export function parseResolveInputBody(body: Record<string, unknown>): {
+  answers: Record<string, string[]>;
+  options: {
+    submissionId?: string;
+    skippedQuestionIds?: unknown;
+    continueAfterTurn?: boolean;
+    cancel?: boolean;
+  };
+} {
+  if (body.answers !== undefined && !record(body.answers)) {
+    throw new InputRequestError("invalid_request", "需要提供合法的 answers 对象", 400);
+  }
+  if (body.submissionId !== undefined && typeof body.submissionId !== "string") {
+    throw new InputRequestError("invalid_submission_id", "提交标识不正确", 400);
+  }
+  return {
+    answers: (record(body.answers) ? body.answers : {}) as Record<string, string[]>,
+    options: {
+      ...(typeof body.submissionId === "string" ? { submissionId: body.submissionId } : {}),
+      ...(body.skippedQuestionIds !== undefined ? { skippedQuestionIds: body.skippedQuestionIds } : {}),
+      continueAfterTurn: body.continueAfterTurn === true,
+      cancel: body.cancel === true,
+    },
+  };
 }

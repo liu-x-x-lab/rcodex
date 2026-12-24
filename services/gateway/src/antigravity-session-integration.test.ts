@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
+import { AccountFailoverCoordinator } from "./account-failover-coordinator.js";
 import { AgentContentStore } from "./agent-content-store.js";
 import { AntigravityRuntimeClient } from "./antigravity-runtime-client.js";
 import { ApprovalStore } from "./approval-store.js";
@@ -35,7 +36,11 @@ async function harness(t: TestContext) {
     for (const close of closers) await close();
     await fs.rm(root, { recursive: true, force: true });
   });
-  function boot(mode = "resume") {
+  function boot(mode = "resume", accountFailover?: {
+    coordinator: AccountFailoverCoordinator;
+    resolveActiveAntigravityAccountId: () => string;
+  }) {
+    const boundModes: Array<string | undefined> = [];
     const disk = new GatewayPersistence(dataDir);
     const sessions = new SessionStore(disk.loadSessions(), (list) => disk.saveSessions(list));
     const approvals = new ApprovalStore(disk.loadApprovals(), disk.loadApprovalRules(),
@@ -47,11 +52,15 @@ async function harness(t: TestContext) {
     }, (id, entry) => disk.appendSessionHistory(id, entry));
     const providers = new UnifiedProviderConfigService(disk);
     const children: ChildProcess[] = [];
-    const runtime = new AntigravityRuntimeClient({ spawn: (_command, args, options) => {
-      const child = spawn(process.execPath, [fixture, ...args, mode], options);
-      children.push(child);
-      return child;
-    } });
+    const runtime = new AntigravityRuntimeClient({
+      resolveAccountEnvOverrides: accountFailover ? id => ({ HOME: path.join(root, id) }) : undefined,
+      spawn: (_command, args, options) => {
+        const backup = accountFailover && options.env?.HOME === path.join(root, "backup");
+        const child = spawn(process.execPath, [fixture, ...args, backup ? "permissions-default" : mode], options);
+        children.push(child);
+        return child;
+      },
+    });
     providers.registerRuntimeTester("antigravity", () => runtime.testConfig());
     const manager = new CodexSessionManager(config, sessions, approvals, new InputRequestStore(), history, {
       onNotification() {}, onServerRequest() {},
@@ -61,11 +70,14 @@ async function harness(t: TestContext) {
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     {
       antigravityClient: runtime,
+      accountFailover,
       providerResolver: new SessionProviderResolver(providers),
       contentStore: new AgentContentStore(path.join(dataDir, "agent-content")),
       flushAntigravityBinding: async () => {
         await disk.flushSessions();
-        assert.ok(new GatewayPersistence(dataDir).loadSessions().every((session) => session.providerSessionId));
+        const saved = new GatewayPersistence(dataDir).loadSessions();
+        assert.ok(saved.every((session) => session.providerSessionId));
+        if (accountFailover) boundModes.push(saved[0]?.permissionMode);
       },
     });
     const flush = async () => { await Promise.all([manager.flushAgentPersistence(), disk.flushSessions(), disk.flushSessionHistory()]); };
@@ -76,7 +88,7 @@ async function harness(t: TestContext) {
       await flush();
     };
     closers.push(close);
-    return { manager, disk, providers, children, flush, close };
+    return { manager, disk, providers, children, flush, close, boundModes };
   }
   return {
     boot, cwd,
@@ -106,6 +118,110 @@ async function compactHistory(manager: CodexSessionManager, sessionId: string) {
   });
   return page.events.map((entry) => entry.message);
 }
+
+test("额度耗尽自动切号后，备号仅支持 default 时绑定和运行记录均回退 ask", { timeout: 10000 }, async (t) => {
+  const h = await harness(t);
+  const coordinator = new AccountFailoverCoordinator();
+  let active = "primary";
+  coordinator.registerRuntime("antigravity", "antigravity", {
+    getActiveAccountId: () => active,
+    getCandidates: () => ["primary", "backup"].map(id => ({ id, label: id, hasCredentials: true, loggedIn: true })),
+    switchToAccount: id => { active = id; },
+  });
+  const gateway = h.boot("permissions-quota", { coordinator, resolveActiveAntigravityAccountId: () => active });
+  const provider = gateway.providers.create({ type: "antigravity" });
+  const runningModes: Array<string | undefined> = [];
+  const unsubscribe = gateway.manager.onSessionEvent(event => {
+    if (event.type === "session-status" && event.payload.status === "running") {
+      runningModes.push(event.payload.session.permissionMode);
+    }
+  });
+  t.after(unsubscribe);
+  const done = nextEvent(gateway.manager, "session-finished");
+  const session = await gateway.manager.startSession({
+    provider: "antigravity", providerConfigId: provider.id, workspacePath: h.cwd,
+    prompt: "hello", runtimeConfig: { permissionMode: "auto" },
+  });
+  await done;
+  await gateway.flush();
+  const saved = gateway.disk.loadSessions()[0];
+  assert.equal(saved.id, session.id);
+  assert.equal(saved.status, "completed");
+  assert.equal(saved.antigravityAccountId, "backup");
+  assert.deepEqual(saved.pastProviderSessionIds, [session.providerSessionId]);
+  assert.deepEqual(gateway.boundModes, ["auto", "ask"]);
+  assert.deepEqual(runningModes, ["auto", "ask"]);
+  assert.equal(saved.permissionMode, "ask");
+  const trace = await h.trace();
+  assert.equal(trace.filter(e => e.method === "session/new").length, 2);
+  assert.equal(trace.filter(e => e.method === "session/prompt").length, 2);
+  assert.ok(trace.every(e => !e.full));
+});
+
+test("自动推进仅有 default 时按 ask 落盘，恢复后按新能力重新选择", { timeout: 10000 }, async (t) => {
+  const h = await harness(t);
+  const original = h.boot("permissions-default");
+  const provider = original.providers.create({ type: "antigravity", displayName: "反重力" });
+  const done = nextEvent(original.manager, "session-finished");
+  const session = await original.manager.startSession({
+    provider: "antigravity", providerConfigId: provider.id, workspacePath: h.cwd,
+    prompt: "first", runtimeConfig: { permissionMode: "auto" },
+  });
+  assert.equal(session.permissionMode, "ask");
+  await done;
+  await original.close();
+  assert.equal(original.disk.loadSessions()[0]?.permissionMode, "ask");
+
+  const next = h.boot("permissions-1.5.30");
+  await next.manager.restorePersistedSessions();
+  for (const permissionMode of [undefined, "auto", "ask"] as const) {
+    const finished = nextEvent(next.manager, "session-finished");
+    const resumed = await next.manager.continueSession({
+      sessionId: session.id, prompt: "next", runtimeConfig: permissionMode ? { permissionMode } : undefined,
+    });
+    assert.equal(resumed?.permissionMode, permissionMode ?? "ask");
+    assert.equal(resumed?.providerSessionId, session.providerSessionId);
+    await finished;
+  }
+  const trace = await h.trace();
+  assert.equal(trace.filter(e => e.method === "session/new").length, 1);
+  assert.deepEqual(trace.filter(e => e.params.configId === "mode").map(e => e.params.value), ["accept-edits", "default"]);
+});
+
+test("ACP 主动停机与 CLI 意外退出分别归因，重启标记仅保留到下一轮", { timeout: 10_000 }, async (context) => {
+  const fixture = await harness(context);
+  const gateway = fixture.boot("load");
+  const provider = gateway.providers.create({ type: "antigravity", displayName: "反重力" });
+  const sessionInput = { provider: "antigravity", providerConfigId: provider.id, workspacePath: fixture.cwd } as const;
+
+  const disconnectedDone = nextEvent(gateway.manager, "session-finished");
+  const disconnected = await gateway.manager.startSession({ ...sessionInput, prompt: "disconnect" });
+  await disconnectedDone;
+  assert.equal(gateway.manager.getSessionById(disconnected.id)?.status, "failed");
+  assert.equal(gateway.manager.getSessionById(disconnected.id)?.interruptionReason, undefined);
+
+  const interruptedDone = nextEvent(gateway.manager, "session-finished");
+  const running = await gateway.manager.startSession({ ...sessionInput, prompt: "hang" });
+  assert.equal(running.status, "running");
+  await gateway.close();
+  await interruptedDone;
+  const saved = gateway.disk.loadSessions().find((session) => session.id === running.id);
+  assert.equal(saved?.status, "failed");
+  assert.equal(saved?.interruptionReason, "gateway_restart");
+  assert.ok(gateway.manager.listRecentSessionEvents(running.id, 50).some(({ message }) => (
+    message.type === "session-output" && message.payload.eventType === "error/antigravity"
+      && message.payload.chunk?.includes("Gateway 已重启")
+  )));
+
+  const restarted = fixture.boot("load");
+  await restarted.manager.restorePersistedSessions();
+  const resumedDone = nextEvent(restarted.manager, "session-finished");
+  const resumed = await restarted.manager.continueSession({ sessionId: running.id, prompt: "下一轮" });
+  assert.equal(resumed?.interruptionReason, undefined);
+  await resumedDone;
+  assert.equal(restarted.manager.getSessionById(running.id)?.status, "completed");
+  assert.equal(restarted.manager.getSessionById(running.id)?.interruptionReason, undefined);
+});
 
 test("配置及原生绑定落盘，重启后同 ID 续聊，长回复能分页回读且不重放", { timeout: 10_000 }, async (t) => {
   const h = await harness(t);
@@ -197,9 +313,13 @@ test("未登录和原生恢复失败均不创建替代会话或重发指令", { 
   await original.close();
   const next = h.boot("resume-fail");
   await next.manager.restorePersistedSessions();
+  assert.equal(next.manager.getSessionById(session.id)?.status, "completed");
   await assert.rejects(next.manager.continueSession({ sessionId: session.id, prompt: "second" }), { code: "resume" });
   assert.equal(next.manager.getSessionById(session.id)?.providerSessionId, session.providerSessionId);
-  assert.equal(next.manager.getSessionById(session.id)?.status, "completed");
+  // 续聊进入 starting 后恢复失败，须收敛为失败且不追加用户输入。
+  assert.equal(next.manager.getSessionById(session.id)?.status, "failed");
+  await next.flush();
+  assert.equal(next.disk.loadSessions().find(s => s.id === session.id)?.status, "failed");
   const messages = await compactHistory(next.manager, session.id);
   assert.deepEqual(messages.flatMap((m) => m.type === "session-user-input" ? [m.payload.prompt] : []), ["first"]);
   assert.deepEqual((await h.trace()).map((e) => e.method), ["session/new", "session/prompt", "session/resume"]);
@@ -316,7 +436,7 @@ test("活动会话预置模型配置在下一轮生效，CLI 模型通知同步�
   await manager.continueSession({ sessionId: session.id, prompt: "model-update" });
   await done;
   assert.equal(manager.getSessionById(session.id)?.modelOverride, "model-b");
-  assert.equal(manager.getSessionById(session.id)?.modelLabel, "model-b");
+  assert.equal(manager.getSessionById(session.id)?.modelLabel, "Model B");
 });
 
 test("Antigravity 运行中插话：取消旧轮次不提前结束会话，复用原生会话完成新指令", { timeout: 10_000 }, async (t) => {

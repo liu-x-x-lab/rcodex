@@ -26,6 +26,8 @@ curl -fsSL https://dl.rcodex.org/rcodex/install.sh | sh
 wget -qO- https://dl.rcodex.org/rcodex/install.sh | sh
 ```
 
+OpenHarmony PC（鸿蒙电脑）需先安装系统 Node.js 22 或更高版本（可从应用市场或 HNP 获取），再使用一键安装或下方 npm 安装。后台服务由 Gateway 内置的分离进程管理，暂无开机自启，设备重启后请手动执行 `rcodex-gateway service start`。
+
 Windows 或手工管理环境时，先准备 Node.js 22+ 与 npm，再执行：
 
 ```bash

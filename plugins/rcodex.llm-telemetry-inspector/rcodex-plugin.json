@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "pluginApi": 1,
+  "id": "rcodex.llm-telemetry-inspector",
+  "name": "调用记录",
+  "version": "1.0.0",
+  "description": "查看模型调用明细、首字延迟、缓存命中率与上下文占用。",
+  "engines": { "gateway": ">=2.0.0" },
+  "profile": "sandboxed-ui",
+  "capabilities": ["telemetry:read"],
+  "contributes": {
+    "panels": [
+      {
+        "id": "inspector",
+        "location": "page",
+        "title": "调用记录",
+        "icon": "activity",
+        "entry": "./panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "rcodex.llm-telemetry-inspector.open",
+        "title": "打开调用记录",
+        "handler": "panel:inspector"
+      }
+    ]
+  }
+}

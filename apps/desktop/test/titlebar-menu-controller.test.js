@@ -63,7 +63,9 @@ function createHarness() {
   };
   const controller = new TitlebarMenuController({
     ipcMain,
-    appController,
+    appController: {
+      ...appController,
+    },
     app: { quit: () => calls.push(["quit"]) },
     updateController: {
       checkForUpdates: async (options) => calls.push(["checkUpdate", options]),
@@ -201,4 +203,91 @@ test("Escape 关闭和 shutdown 只销毁菜单并注销 IPC", async () => {
   harness.controller.shutdown();
   assert.equal(harness.ipcMain.handlers.size, 0);
   assert.equal(harness.ipcMain.listenerCount(IPC_CHANNELS.TOGGLE_TITLEBAR_MENU), 0);
+});
+
+test("菜单状态透传并清洗 P2P 字段且支持 retry-p2p 动作", async () => {
+  const ipcMain = new FakeIpcMain();
+  const titlebarSender = {};
+  const calls = [];
+  const parent = new EventEmitter();
+  parent.webContents = titlebarSender;
+  parent.isDestroyed = () => false;
+  const menuWindows = [];
+  const controller = new TitlebarMenuController({
+    ipcMain,
+    appController: {
+      consoleWindow: parent,
+      getGatewayMenuState: async () => ({
+        appVersion: "2.0.5",
+        activeGatewayId: "relay-a",
+        connectionStatus: "connected",
+        connectionLatencyMs: 120.4,
+        connectionPath: "p2p",
+        p2pFamily: "ipv6",
+        p2pRttMs: 22.6,
+        canRetryP2p: true,
+        gateways: [{
+          id: "relay-a",
+          name: "Relay A",
+          origin: "https://relay.rcodex.org/gw-1234567890abcdef",
+        }],
+      }),
+      retryP2p: async () => calls.push(["retry-p2p"]),
+      commandWebContents: () => ({ getZoomLevel: () => 0 }),
+    },
+    app: { quit: () => {} },
+    createMenuWindow: ({ onClosed }) => {
+      const win = new EventEmitter();
+      win.webContents = {};
+      win.destroyed = false;
+      win.isDestroyed = () => win.destroyed;
+      win.destroy = () => {
+        win.destroyed = true;
+        onClosed?.();
+      };
+      menuWindows.push(win);
+      return win;
+    },
+  });
+  controller.start();
+
+  ipcMain.emit(IPC_CHANNELS.TOGGLE_TITLEBAR_MENU, { sender: titlebarSender });
+  await tick();
+  const sender = menuWindows[0].webContents;
+  const state = await ipcMain.invoke(IPC_CHANNELS.GET_TITLEBAR_MENU_STATE, { sender });
+
+  assert.equal(state.connectionPath, "p2p");
+  assert.equal(state.p2pFamily, "ipv6");
+  assert.equal(state.p2pRttMs, 23);
+  assert.equal(state.canRetryP2p, true);
+
+  await ipcMain.invoke(IPC_CHANNELS.RUN_TITLEBAR_MENU_ACTION, { sender }, "retry-p2p");
+  assert.deepEqual(calls, [["retry-p2p"]]);
+  assert.equal(menuWindows[0].destroyed, true);
+  controller.shutdown();
+});
+
+test("测速仅接受菜单 sender，原位执行，关闭取消，切换无需等回包", async () => {
+  const { controller, titlebarSender, windows } = createHarness();
+  let cancelled = false;
+  controller.appController.measureMenuGateway = async () => ({ primary: 19 });
+  controller.appController.cancelMenuTest = () => { cancelled = true; };
+  controller.toggle(titlebarSender);
+  const first = windows[0].webContents;
+  await assert.rejects(controller.runMenuAction(titlebarSender, "measure"));
+  assert.deepEqual(await controller.runMenuAction(first, "measure"), { primary: 19 });
+  assert.equal(windows[0].destroyed, false);
+  controller.dismissListener({ sender: first });
+  assert.equal(cancelled, true);
+  controller.toggle(titlebarSender);
+  const sender = windows[1].webContents;
+  await controller.getMenuState(sender);
+  let finish;
+  controller.appController.activateGateway = () => new Promise((resolve) => { finish = resolve; });
+  const pending = controller.runMenuAction(sender, "activate", "gateway-1");
+  assert.equal(windows[1].destroyed, true);
+  controller.toggle(titlebarSender);
+  finish();
+  await pending;
+  assert.equal(windows[2].destroyed, false);
 });
