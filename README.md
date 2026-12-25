@@ -232,6 +232,11 @@ rcodex-gateway service stop      # 停止后台服务
 
 ---
 
+## 支持
+
+- **Magpie 插件（社区）**：[magpie-agent-rcodex](https://github.com/roMummy/magpie-agent-rcodex) —— 在 Magpie 的 **Agents** 页面选择模型，自动同步到本机 rCodex Gateway，支持多模型切换与可逆恢复。
+- **问题与建议**：欢迎通过 [GitHub Issues](https://github.com/liu-x-x-lab/rcodex/issues) 反馈。
+
 ## 许可证与商业授权
 
 - **开源社区版**：遵循 **GNU AGPL-3.0 (`AGPL-3.0-only`)** 协议（[LICENSE](LICENSE)），面向个人与遵守 AGPL-3.0 条款的开源场景永久免费；修改并对外提供网络服务须按协议公开对应修改源码。第三方组件与字体授权见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

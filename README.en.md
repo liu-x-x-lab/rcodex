@@ -232,6 +232,11 @@ rcodex-gateway service stop      # Stop service
 
 ---
 
+## Support
+
+- **Magpie plugin (community)**: [magpie-agent-rcodex](https://github.com/roMummy/magpie-agent-rcodex) — pick models on Magpie's **Agents** page and sync them to your local rCodex Gateway, with multi-model switching and reversible restore.
+- **Issues &amp; feedback**: [GitHub Issues](https://github.com/liu-x-x-lab/rcodex/issues).
+
 ## License &amp; Enterprise
 
 - **Open Source**: Licensed under **GNU AGPL-3.0 (`AGPL-3.0-only`)** ([LICENSE](LICENSE)) — free for personal and AGPL-compliant use. Network deployments of modified versions must disclose source per AGPL-3.0. Third-party and bundled font notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
