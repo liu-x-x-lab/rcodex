@@ -8,8 +8,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import {
   createPluginHostBridge,
   PLUGIN_HOST_PROTOCOL,
+  PLUGIN_UI_MAX_PAYLOAD_BYTES,
   RCODEX_PLUGIN_API_DTS,
+  validatePluginCopyText,
+  validatePluginDownloadInput,
 } from "../src/lib/plugin-host-bridge.ts"
+import { EN_EXACT_MESSAGES } from "../src/lib/i18n-en.ts"
 import {
   extractActivePluginSlots,
   fitStatusBarPanels,
@@ -820,4 +824,127 @@ test("抽屉切换宽度、视口钳制、LRU 与全局上限，沙箱仅允许�
   const sandbox = fs.readFileSync(new URL("../src/components/plugins/plugin-panel-sandbox.tsx", import.meta.url), "utf8")
   assert.match(sandbox, /sandbox="allow-scripts allow-forms"/)
   assert.doesNotMatch(sandbox, /allow-same-origin|allow-top-navigation|allow-popups/)
+})
+
+test("Host Bridge ui.copyText 与 ui.downloadFile 校验 256KiB 上限、安全扩展名白名单与双语权限文案", async () => {
+  const { bus, iframeWin, postedToIframe, dispatchFrom } = createMockBus()
+  const copied: string[] = []
+  const downloaded: Array<{ filename: string; content: string; mimeType: string }> = []
+
+  const bridge = createPluginHostBridge({
+    context: {
+      pluginId: "rcodex.botgroup-cloner",
+      slotId: "cloner",
+      theme: "light",
+      locale: "zh-CN",
+      grantedCapabilities: ["botgroup:read", "botgroup:write", "ui:notify"],
+    },
+    getContentWindow: () => iframeWin,
+    messageTarget: bus,
+    handshakeTimeoutMs: 5_000,
+    uiHandlers: {
+      getContext: () => ({ theme: "light", locale: "zh-CN" }),
+      notify: () => {},
+      confirm: async () => true,
+      copyText: (text) => {
+        copied.push(text)
+      },
+      downloadFile: (input) => {
+        downloaded.push(input)
+      },
+      openFile: () => {},
+      openPanel: () => {},
+      runCommand: () => {},
+    },
+    invokeRpc: async () => null,
+  })
+
+  dispatchFrom(iframeWin, { protocol: PLUGIN_HOST_PROTOCOL, type: "bridge:hello", apiVersion: 1 })
+
+  // 1. 合法复制与合法下载
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "c-1",
+    method: "ui.copyText",
+    params: { text: "{\"schemaVersion\":1}" },
+  })
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "d-1",
+    method: "ui.downloadFile",
+    params: { filename: "team-template.json", content: "{\"ok\":true}" },
+  })
+  // 2. 超 256KiB 拒绝
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "c-big",
+    method: "ui.copyText",
+    params: { text: "A".repeat(PLUGIN_UI_MAX_PAYLOAD_BYTES + 1) },
+  })
+  // 3. 路径穿越与非法扩展名拒绝
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "d-bad-ext",
+    method: "ui.downloadFile",
+    params: { filename: "evil.html", content: "<script>alert(1)</script>" },
+  })
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "d-traversal",
+    method: "ui.downloadFile",
+    params: { filename: "../escape.json", content: "{}" },
+  })
+
+  await new Promise((r) => setTimeout(r, 20))
+
+  assert.deepEqual(copied, ["{\"schemaVersion\":1}"])
+  assert.equal(downloaded.length, 1)
+  assert.equal(downloaded[0]?.filename, "team-template.json")
+  assert.equal(downloaded[0]?.mimeType, "application/json")
+
+  const resBig = postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "c-big") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resBig.ok, false)
+  assert.equal(resBig.error?.code, "PAYLOAD_TOO_LARGE")
+
+  const resBadExt = postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "d-bad-ext") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resBadExt.ok, false)
+  assert.equal(resBadExt.error?.code, "INVALID_PARAMS")
+
+  const resTraversal = postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "d-traversal") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resTraversal.ok, false)
+  assert.equal(resTraversal.error?.code, "INVALID_PARAMS")
+
+  // 直接单元测试辅助函数
+  assert.equal(validatePluginCopyText({ text: "ok" }), "ok")
+  assert.equal(validatePluginDownloadInput({ filename: "readme.md", content: "# Hi" }).mimeType, "text/markdown")
+  assert.throws(() => validatePluginDownloadInput({ filename: "a.json", content: "{}", mimeType: "text/html" }))
+
+  // SDK 声明与双语权限文案同步
+  assert.match(RCODEX_PLUGIN_API_DTS, /exportTemplate\(/)
+  assert.match(RCODEX_PLUGIN_API_DTS, /importTemplate\(/)
+  assert.match(RCODEX_PLUGIN_API_DTS, /copyText\(/)
+  assert.match(RCODEX_PLUGIN_API_DTS, /downloadFile\(/)
+  const writeLabel = PLUGIN_CAPABILITY_LABELS["botgroup:write"].label
+  assert.ok(EN_EXACT_MESSAGES[writeLabel], `英文词表缺少 botgroup:write 标签翻译: ${writeLabel}`)
+
+  bridge.destroy()
 })

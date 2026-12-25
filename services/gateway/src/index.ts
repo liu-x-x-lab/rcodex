@@ -157,6 +157,11 @@ import {
   PluginRpcError,
   selectActiveWorkspacePath,
 } from "./user-plugins/rpc-service.js";
+import {
+  BotGroupTemplateBridge,
+  type BotGroupImportTemplateInput,
+  type BotGroupPreviewImportInput,
+} from "./user-plugins/botgroup-template-bridge.js";
 import { UserPluginManager } from "./user-plugins/manager.js";
 import { BotAttributionService } from "./user-plugins/bot-roster-attribution.js";
 import { groupTelemetryId, PluginTelemetryService } from "./user-plugins/telemetry-service.js";
@@ -917,6 +922,18 @@ sessionManager.onSessionEvent((message) => {
   });
 });
 
+const botGroupTemplateBridge = new BotGroupTemplateBridge({
+  botGroupStore,
+  taskBotStore,
+  createGroup: (groupInput) => botGroupService.createGroup(groupInput),
+  providers: {
+    list: () => runtimes.unifiedProviderService.getAllProviders(),
+    get: (id) => runtimes.unifiedProviderService.getStoredSnapshot(id),
+  },
+  modelDiscovery: runtimes.modelDiscovery,
+  refreshBotHeartbeat: (botId) => taskBotService.refreshBotHeartbeat(botId),
+});
+
 const userPluginRpcService = new UserPluginRpcService({
   manager: userPluginManager,
   telemetry: pluginTelemetryService,
@@ -1027,6 +1044,15 @@ const userPluginRpcService = new UserPluginRpcService({
       }
       return out;
     },
+    exportTemplate: (groupId) => botGroupTemplateBridge.exportTemplate(groupId),
+    getCloneResources: () => botGroupTemplateBridge.getCloneResources(),
+    previewImport: (input) =>
+      botGroupTemplateBridge.previewImport(input as unknown as BotGroupPreviewImportInput),
+    importTemplate: (pluginId, input) =>
+      botGroupTemplateBridge.importTemplate(
+        pluginId,
+        input as unknown as BotGroupImportTemplateInput,
+      ),
   },
   agents: {
     listModels: async () => {

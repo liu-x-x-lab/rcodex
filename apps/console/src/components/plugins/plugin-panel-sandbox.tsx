@@ -231,6 +231,42 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
               description: input.description,
               confirmText: input.confirmText,
             }),
+          copyText: async (text) => {
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+              try {
+                await navigator.clipboard.writeText(text)
+                return
+              } catch {
+                // 局域网非 HTTPS 环境下退回隐藏 textarea 复制
+              }
+            }
+            const ta = document.createElement("textarea")
+            ta.value = text
+            ta.setAttribute("readonly", "")
+            ta.style.position = "fixed"
+            ta.style.left = "-9999px"
+            ta.style.opacity = "0"
+            document.body.appendChild(ta)
+            ta.select()
+            const ok = document.execCommand("copy")
+            document.body.removeChild(ta)
+            if (!ok) {
+              throw new Error("剪贴板写入失败，请手动复制")
+            }
+          },
+          downloadFile: ({ filename, content, mimeType }) => {
+            const blob = new Blob([content], { type: `${mimeType};charset=utf-8` })
+            const url = URL.createObjectURL(blob)
+            const a = document.createElement("a")
+            a.href = url
+            a.download = filename
+            a.rel = "noopener"
+            a.style.display = "none"
+            document.body.appendChild(a)
+            a.click()
+            document.body.removeChild(a)
+            window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+          },
           openFile: async (relPath, opts) => {
             await callbacksRef.current.onOpenFile?.(relPath, opts)
           },

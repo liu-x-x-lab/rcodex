@@ -103,6 +103,139 @@ export interface RcodesPluginApiV1 {
     getMessages(groupId: string, opts?: { limit?: number }): Promise<Array<{ id: string; sender: string; senderBotId?: string; text: string; createdAt: string }>>;
     postMessage(groupId: string, input: { text: string }): Promise<{ messageId: string }>;
     listDeliverables(groupId: string): Promise<Array<{ name: string; sizeBytes: number; updatedAt: string }>>;
+    exportTemplate(groupId: string): Promise<{
+      template: Record<string, unknown>;
+      markdownText: string;
+      sanitization: {
+        redactedCount: number;
+        findings: Array<{
+          ruleId: string;
+          severity: "block" | "warn";
+          field: string;
+          line: number;
+          matchPreview: string;
+          suggestion: string;
+        }>;
+      };
+    }>;
+    getCloneResources(): Promise<{
+      providers: Array<{
+        providerConfigId: string;
+        provider: string;
+        type: string;
+        displayName: string;
+        defaultModel?: string;
+        models: Array<{
+          id: string;
+          label: string;
+          supportedReasoningEfforts?: string[];
+          defaultEffort?: string;
+        }>;
+      }>;
+      existingBots: Array<{
+        id: string;
+        name: string;
+        description: string;
+        avatar: Record<string, unknown>;
+        provider: string;
+        providerConfigId?: string;
+        model?: string;
+        reasoningEffort?: string;
+        enabled: boolean;
+        groupCount: number;
+      }>;
+      existingGroupNames: string[];
+      limits: {
+        maxGroups: number;
+        maxMembers: number;
+        maxBots: number;
+        maxTemplateBytes: number;
+      };
+    }>;
+    previewImport(input: {
+      template?: Record<string, unknown>;
+      templateJson?: string;
+      overrides?: {
+        groupName?: string;
+        description?: string;
+        capabilityPolicyMode?: "shadow" | "enforced";
+        memberPlans?: Array<{
+          handle: string;
+          mode: "reuse" | "create";
+          reuseBotId?: string;
+          botName?: string;
+          modelSelection?: {
+            provider: string;
+            providerConfigId?: string;
+            model?: string;
+            reasoningEffort?: string | null;
+          };
+        }>;
+      };
+    }): Promise<{
+      valid: boolean;
+      errors: string[];
+      warnings: string[];
+      suggestedGroupName: string;
+      groupNameConflict: boolean;
+      capacity: {
+        groupsCurrent: number;
+        groupsLimit: number;
+        botsCurrent: number;
+        botsLimit: number;
+        willCreateBots: number;
+      };
+      memberResolutions: Array<{
+        handle: string;
+        role: string;
+        mode: "reuse" | "create";
+        botName: string;
+        reuseBotId?: string;
+        mappingStatus: "reused" | "matched" | "fallback" | "needs_selection";
+        resolvedModel?: {
+          provider: string;
+          providerConfigId?: string;
+          providerLabel?: string;
+          model?: string;
+          reasoningEffort?: string | null;
+        };
+        missingSkills: string[];
+        highRiskCapabilities: string[];
+        warnings: string[];
+      }>;
+      missingSkills: Array<{ skillName: string; memberHandles: string[] }>;
+      hasHighRiskCapabilities: boolean;
+    }>;
+    importTemplate(input: {
+      template?: Record<string, unknown>;
+      templateJson?: string;
+      overrides?: {
+        groupName?: string;
+        description?: string;
+        capabilityPolicyMode?: "shadow" | "enforced";
+        memberPlans?: Array<{
+          handle: string;
+          mode: "reuse" | "create";
+          reuseBotId?: string;
+          botName?: string;
+          modelSelection?: {
+            provider: string;
+            providerConfigId?: string;
+            model?: string;
+            reasoningEffort?: string | null;
+          };
+        }>;
+      };
+      clientRequestId: string;
+      confirmedByUser: true;
+    }): Promise<{
+      ok: true;
+      group: Record<string, unknown>;
+      createdBots: Array<Record<string, unknown>>;
+      reusedBotIds: string[];
+      missingSkills: Array<{ skillName: string; memberHandles: string[] }>;
+      warnings: string[];
+    }>;
   };
 
   readonly agents: {
@@ -421,6 +554,8 @@ export interface RcodesPluginApiV1 {
     getContext(): Promise<{ theme: "light" | "dark"; locale: string; initialPayload?: unknown }>;
     notify(input: { level: "info" | "success" | "warning" | "error"; message: string }): Promise<void>;
     confirm(input: { title: string; description?: string; confirmText?: string }): Promise<boolean>;
+    copyText(text: string): Promise<void>;
+    downloadFile(input: { filename: string; content: string; mimeType?: "application/json" | "text/plain" | "text/markdown" }): Promise<void>;
     openFile(relPath: string, opts?: { viewerId?: string }): Promise<void>;
     openPanel(panelId: string, payload?: unknown): Promise<void>;
     runCommand(commandId: string, args?: unknown): Promise<void>;

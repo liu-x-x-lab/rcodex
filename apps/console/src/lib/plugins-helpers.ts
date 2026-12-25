@@ -23,7 +23,7 @@ export const PLUGIN_CAPABILITY_LABELS: Record<
   "session:read": { label: "读取会话记录", highRisk: false },
   "session:write": { label: "发送会话消息", highRisk: true },
   "botgroup:read": { label: "读取协作群消息", highRisk: false },
-  "botgroup:write": { label: "向协作群发消息", highRisk: true },
+  "botgroup:write": { label: "向协作群发消息或克隆建群", highRisk: true },
   "agent:read": { label: "读取智能体与模型列表", highRisk: false },
   "agent:invoke": { label: "调用已配模型推理", highRisk: true },
   "storage:plugin": { label: "读写插件独立存储", highRisk: false },
