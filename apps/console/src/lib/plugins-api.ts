@@ -4,6 +4,7 @@ import {
   isHighRiskPluginCapability,
   isLanHttpGitUrl,
   isPrivateOrLanHostname,
+  parseBridgeErrorObject,
   PLUGIN_CAPABILITY_LABELS,
   PLUGIN_ID_PATTERN,
   slugifyPluginId,
@@ -17,6 +18,7 @@ export {
   isHighRiskPluginCapability,
   isLanHttpGitUrl,
   isPrivateOrLanHostname,
+  parseBridgeErrorObject,
   PLUGIN_CAPABILITY_LABELS,
   PLUGIN_ID_PATTERN,
   slugifyPluginId,
@@ -479,6 +481,11 @@ export function mapHttpErrorToBridgeCode(err: unknown): {
     if (err.status === 413) return { code: "PAYLOAD_TOO_LARGE", message: err.message }
     if (err.status === 408 || err.status === 504) return { code: "TIMEOUT", message: err.message }
     if (err.status === 400 || err.status === 422) return { code: "INVALID_PARAMS", message: err.message }
+  }
+  // 透传本地 ui.* 桥接抛出的结构化错误对象 { code, message, retryAfterMs? }
+  const bridgeErr = parseBridgeErrorObject(err)
+  if (bridgeErr) {
+    return bridgeErr
   }
   const msg = err instanceof Error ? err.message : "Plugin RPC error"
   return { code: "INTERNAL_ERROR", message: msg }
