@@ -55,6 +55,7 @@ export function ProviderModelDualPicker({
   providerHealth = "ready",
   memberCount = 0,
   runningMemberCount = 0,
+  footerHint,
   compact = false,
   nested = false,
   disabled = false,
@@ -72,6 +73,8 @@ export function ProviderModelDualPicker({
   providerHealth?: ModelGroupView["providerHealth"]
   memberCount?: number
   runningMemberCount?: number
+  /** 单智能体场景可覆盖底部静默影响预览文案，省略时沿用分组统计文案 */
+  footerHint?: string
   compact?: boolean
   /** 嵌套在其他 Popover 内时关闭 modal 暗幕，避免双遮罩冲突 */
   nested?: boolean
@@ -478,11 +481,13 @@ export function ProviderModelDualPicker({
         {/* 底部静默影响预览 */}
         <div className="flex items-center justify-between gap-2 border-t border-border/50 bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground tabular-nums">
           <span>
-            {memberCount > 0
-              ? runningMemberCount > 0
-                ? t(`同步 ${memberCount} 人 · ${runningMemberCount} 运行中下轮生效`)
-                : t(`同步 ${memberCount} 人`)
-              : t("空分组，将作为新成员默认配置")}
+            {footerHint
+              ? footerHint
+              : memberCount > 0
+                ? runningMemberCount > 0
+                  ? t(`同步 ${memberCount} 人 · ${runningMemberCount} 运行中下轮生效`)
+                  : t(`同步 ${memberCount} 人`)
+                : t("空分组，将作为新成员默认配置")}
           </span>
         </div>
       </PopoverContent>

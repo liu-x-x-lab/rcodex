@@ -5,7 +5,17 @@ import {
   type ModelGroupSwitchResult,
 } from "@/lib/taskbot-model-group-store"
 import { formatShortEffortLabel } from "@/components/taskbot-model-group-types"
-import type { TaskBotModelGroup } from "@/lib/gateway-api"
+import {
+  gatewayApi,
+  type TaskBot,
+  type TaskBotModelGroup,
+} from "@/lib/gateway-api"
+import {
+  executeSwitchGroupMemberModelAndDetach,
+  executeSwitchStandaloneBotModel,
+  type SingleBotSwitchDeps,
+  type SingleBotSwitchResult,
+} from "@/lib/taskbot-model-group-single-bot"
 
 export function ensureModelGroupToastController() {
   defaultModelGroupStore.setToastController(toast)
@@ -155,4 +165,45 @@ export function showMemberRemovedUndoToast(input: {
   })
 
   defaultModelGroupStore.attachRemoveUndoToastId(groupId, botId, token, toastId)
+}
+
+export async function switchGroupMemberModelAndDetach(input: {
+  group: Pick<TaskBotModelGroup, "id" | "name" | "revision" | "providerDisplayName">
+  bot: TaskBot
+  nextSpec: ModelGroupSpecInput
+  targetLabel?: string
+  t: (text: string) => string
+  deps?: Partial<SingleBotSwitchDeps>
+}): Promise<SingleBotSwitchResult> {
+  return executeSwitchGroupMemberModelAndDetach({
+    ...input,
+    deps: {
+      updateTaskBot: input.deps?.updateTaskBot ?? gatewayApi.updateTaskBot,
+      refreshGroups:
+        input.deps?.refreshGroups ??
+        ((force?: boolean) => defaultModelGroupStore.fetchGroups(force)),
+      refreshBots: input.deps?.refreshBots,
+      notify: input.deps?.notify ?? toast,
+    },
+  })
+}
+
+export async function switchStandaloneBotModel(input: {
+  bot: TaskBot
+  nextSpec: ModelGroupSpecInput
+  targetLabel?: string
+  t: (text: string) => string
+  deps?: Partial<SingleBotSwitchDeps>
+}): Promise<SingleBotSwitchResult> {
+  return executeSwitchStandaloneBotModel({
+    ...input,
+    deps: {
+      updateTaskBot: input.deps?.updateTaskBot ?? gatewayApi.updateTaskBot,
+      refreshGroups:
+        input.deps?.refreshGroups ??
+        ((force?: boolean) => defaultModelGroupStore.fetchGroups(force)),
+      refreshBots: input.deps?.refreshBots,
+      notify: input.deps?.notify ?? toast,
+    },
+  })
 }
