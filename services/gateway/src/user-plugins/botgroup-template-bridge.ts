@@ -78,8 +78,9 @@ const HIGH_RISK_CAPABILITY_SET = new Set<BotGroupCapability>([
 
 const VALID_BOTGROUP_CAPABILITY_SET = new Set<string>(BOTGROUP_CAPABILITIES);
 const PRIVATE_HOST_RE =
-  /(?:^|[^\d.])(?:10(?:\.\d{1,3}){3}|127(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?=$|[^\d.])|[a-z0-9-]+\.(?:local|lan|internal|corp)\b/i;
+  /(?:^|[^\d.])(?:10(?:\.\d{1,3}){3}|127(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?=$|[^\d.])|\blocalhost\b|(?:\[::1\]|(?:^|[:\s])(?:0:0:0:0:0:0:0:1|::1)(?:$|[/:,\s]))|[a-z0-9-]+\.(?:local|lan|internal|corp)\b/i;
 const DRIVE_PATH_RE = /(?:^|[:\s])[A-Za-z]:[\\/]/;
+const WINDOWS_UNC_SCOPE_RE = /(?:^|:)\s*\\\\[^\\\s]+\\[^\\\s]+/;
 const UNIX_ABS_SCOPE_RE = /(?:^|:)\s*(?:\/|~\/)/;
 
 export interface BotGroupTemplateBotV1 {
@@ -323,14 +324,36 @@ function checkForbiddenPathFields(rawInput: unknown): void {
   }
   const templateGroup = asObject(templateObj?.group);
 
-  const candidates = [root, overrides, templateObj, templateGroup];
+  const candidates: Array<Record<string, unknown> | undefined> = [
+    root,
+    overrides,
+    templateObj,
+    templateGroup,
+  ];
+  if (Array.isArray(overrides?.memberPlans)) {
+    for (const plan of overrides.memberPlans) {
+      candidates.push(asObject(plan));
+    }
+  }
+  if (Array.isArray(templateObj?.members)) {
+    for (const member of templateObj.members) {
+      const mObj = asObject(member);
+      candidates.push(mObj);
+      candidates.push(asObject(mObj?.bot));
+    }
+  }
+
   for (const obj of candidates) {
     if (!obj) continue;
-    if (obj.workspacePath !== undefined || obj.managedDataRoot !== undefined) {
+    if (
+      obj.workspacePath !== undefined
+      || obj.managedDataRoot !== undefined
+      || obj.repoKnowledgePaths !== undefined
+    ) {
       throw new PluginRpcError(
         400,
         "INVALID_PARAMS",
-        "安全策略禁止通过模板导入绑定宿主机路径（workspacePath / managedDataRoot）",
+        "安全策略禁止通过模板导入绑定宿主机路径（workspacePath / managedDataRoot / repoKnowledgePaths）",
       );
     }
   }
@@ -347,7 +370,7 @@ function filterSafeResourceScopes(
     const scope = rawScope.trim();
     if (!scope) continue;
     let blockedRule: SanitizationFinding["ruleId"] | null = null;
-    if (DRIVE_PATH_RE.test(scope)) {
+    if (DRIVE_PATH_RE.test(scope) || WINDOWS_UNC_SCOPE_RE.test(scope)) {
       blockedRule = "abs_windows_path";
     } else if (UNIX_ABS_SCOPE_RE.test(scope) || scope.includes("..")) {
       blockedRule = "abs_unix_path";
@@ -845,6 +868,9 @@ export class BotGroupTemplateBridge {
         .map((s) => s.id || s.name)
         .filter((s): s is string => typeof s === "string" && s.trim().length > 0 && !s.includes("/") && !s.includes("\\"));
       const providerCfg = bot?.providerConfigId ? this.deps.providers.get(bot.providerConfigId) : undefined;
+      const safeProviderLabel = providerCfg?.displayName
+        ? sanitizeExportText(providerCfg.displayName, `members[${i}].bot.providerLabel`, findings)
+        : undefined;
 
       members.push({
         handle: member.handle,
@@ -861,7 +887,7 @@ export class BotGroupTemplateBridge {
           avatar: parseTemplateAvatarSnapshot(bot?.avatar, botName || member.handle),
           ...(skillNames.length > 0 ? { skills: Array.from(new Set(skillNames)) } : {}),
           ...(bot?.provider ? { provider: bot.provider } : {}),
-          ...(providerCfg?.displayName ? { providerLabel: providerCfg.displayName } : {}),
+          ...(safeProviderLabel ? { providerLabel: safeProviderLabel } : {}),
           ...(bot?.model ? { model: bot.model } : {}),
           ...(bot?.reasoningEffort !== undefined
             ? { reasoningEffort: bot.reasoningEffort as SessionReasoningEffort | null }
@@ -1091,6 +1117,7 @@ export class BotGroupTemplateBridge {
     capacityExceeded: boolean;
   }> {
     assertPayloadSizeLimit(input);
+    checkForbiddenPathFields(input);
     const template = parseTemplateFromInput(input);
     const overrides = asObject(input.overrides) as BotGroupImportOverridesInput | undefined;
 
@@ -1216,6 +1243,12 @@ export class BotGroupTemplateBridge {
           continue;
         }
         usedReuseBotIds.add(reuseBot.id);
+        const reuseWarnings: string[] = [];
+        if (reuseBot.enabled === false) {
+          const disabledWarn = `成员 @${member.handle} 复用的智能体「${reuseBot.name}」当前处于已停用状态，请确认是否启用或更换`;
+          reuseWarnings.push(disabledWarn);
+          warnings.push(disabledWarn);
+        }
         plannedMembers.push({
           mode: "reuse",
           member,
@@ -1238,7 +1271,7 @@ export class BotGroupTemplateBridge {
           },
           missingSkills: [],
           highRiskCapabilities: highRiskCaps,
-          warnings: [],
+          warnings: reuseWarnings,
         });
         continue;
       }

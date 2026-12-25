@@ -446,8 +446,9 @@ textarea {
   flex-wrap: wrap;
 }
 
-.member-ident {
-  display: flex;
+.member-ident,
+.member-status-badges {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;

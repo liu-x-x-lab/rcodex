@@ -149,6 +149,7 @@ export function validatePluginDownloadInput(params: Record<string, unknown>): {
     rawFilename.includes("/") ||
     rawFilename.includes("\\") ||
     rawFilename.includes("..") ||
+    /[:*?"<>|]/.test(rawFilename) ||
     hasControlChar(rawFilename)
   ) {
     throw { code: "INVALID_PARAMS" as BridgeErrorCode, message: "filename must be a safe basename without path separators" }
@@ -299,6 +300,12 @@ export function createPluginHostBridge(
       })
     }
     if (method === "ui.copyText") {
+      if (!options.context.grantedCapabilities.includes("ui:notify")) {
+        throw {
+          code: "PERMISSION_DENIED" as BridgeErrorCode,
+          message: 'ui.copyText requires capability "ui:notify"',
+        }
+      }
       const text = validatePluginCopyText(p)
       if (!options.uiHandlers.copyText) {
         throw { code: "NOT_FOUND" as BridgeErrorCode, message: "copyText is not available" }
@@ -307,6 +314,12 @@ export function createPluginHostBridge(
       return null
     }
     if (method === "ui.downloadFile") {
+      if (!options.context.grantedCapabilities.includes("ui:notify")) {
+        throw {
+          code: "PERMISSION_DENIED" as BridgeErrorCode,
+          message: 'ui.downloadFile requires capability "ui:notify"',
+        }
+      }
       const validated = validatePluginDownloadInput(p)
       if (!options.uiHandlers.downloadFile) {
         throw { code: "NOT_FOUND" as BridgeErrorCode, message: "downloadFile is not available" }

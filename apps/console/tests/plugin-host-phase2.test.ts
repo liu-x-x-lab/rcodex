@@ -933,10 +933,13 @@ test("Host Bridge ui.copyText 与 ui.downloadFile 校验 256KiB 上限、安全�
   assert.equal(resTraversal.ok, false)
   assert.equal(resTraversal.error?.code, "INVALID_PARAMS")
 
-  // 直接单元测试辅助函数
+  // 直接单元测试辅助函数（含 Windows 保留字符拦截）
   assert.equal(validatePluginCopyText({ text: "ok" }), "ok")
   assert.equal(validatePluginDownloadInput({ filename: "readme.md", content: "# Hi" }).mimeType, "text/markdown")
   assert.throws(() => validatePluginDownloadInput({ filename: "a.json", content: "{}", mimeType: "text/html" }))
+  for (const badName of ["a:b.json", "a*b.json", "a?b.json", 'a"b.json', "a<b.json", "a>b.json", "a|b.json"]) {
+    assert.throws(() => validatePluginDownloadInput({ filename: badName, content: "{}" }), `应拦截非法文件名 ${badName}`)
+  }
 
   // SDK 声明与双语权限文案同步
   assert.match(RCODEX_PLUGIN_API_DTS, /exportTemplate\(/)
@@ -947,4 +950,78 @@ test("Host Bridge ui.copyText 与 ui.downloadFile 校验 256KiB 上限、安全�
   assert.ok(EN_EXACT_MESSAGES[writeLabel], `英文词表缺少 botgroup:write 标签翻译: ${writeLabel}`)
 
   bridge.destroy()
+
+  // 未授 ui:notify 能力时，ui.copyText 与 ui.downloadFile 必须被 PERMISSION_DENIED 拦截
+  const bus2 = createMockBus()
+  let deniedCopyCount = 0
+  let deniedDownloadCount = 0
+  const deniedMethods: string[] = []
+  const restrictedBridge = createPluginHostBridge({
+    context: {
+      pluginId: "acme.no-ui-cap",
+      slotId: "panel",
+      theme: "light",
+      locale: "zh-CN",
+      grantedCapabilities: ["botgroup:read"],
+    },
+    getContentWindow: () => bus2.iframeWin,
+    messageTarget: bus2.bus,
+    handshakeTimeoutMs: 5_000,
+    uiHandlers: {
+      getContext: () => ({ theme: "light", locale: "zh-CN" }),
+      notify: () => {},
+      confirm: async () => true,
+      copyText: () => {
+        deniedCopyCount += 1
+      },
+      downloadFile: () => {
+        deniedDownloadCount += 1
+      },
+      openFile: () => {},
+      openPanel: () => {},
+      runCommand: () => {},
+    },
+    invokeRpc: async () => null,
+    onPermissionDenied: (method) => {
+      deniedMethods.push(method)
+    },
+  })
+
+  bus2.dispatchFrom(bus2.iframeWin, { protocol: PLUGIN_HOST_PROTOCOL, type: "bridge:hello", apiVersion: 1 })
+  bus2.dispatchFrom(bus2.iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: restrictedBridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "deny-copy",
+    method: "ui.copyText",
+    params: { text: "secret" },
+  })
+  bus2.dispatchFrom(bus2.iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: restrictedBridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "deny-dl",
+    method: "ui.downloadFile",
+    params: { filename: "out.json", content: "{}" },
+  })
+
+  await new Promise((r) => setTimeout(r, 20))
+
+  assert.equal(deniedCopyCount, 0)
+  assert.equal(deniedDownloadCount, 0)
+  assert.deepEqual(deniedMethods, ["ui.copyText", "ui.downloadFile"])
+  const resDenyCopy = bus2.postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "deny-copy") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  const resDenyDl = bus2.postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "deny-dl") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resDenyCopy.ok, false)
+  assert.equal(resDenyCopy.error?.code, "PERMISSION_DENIED")
+  assert.equal(resDenyDl.ok, false)
+  assert.equal(resDenyDl.error?.code, "PERMISSION_DENIED")
+
+  restrictedBridge.destroy()
 })

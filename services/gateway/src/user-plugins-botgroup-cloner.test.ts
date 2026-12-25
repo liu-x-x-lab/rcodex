@@ -220,7 +220,14 @@ test("exportTemplate 强脱敏：剥离宿主机路径、密钥、内网 IP 与�
         handle: "lead",
         focus: "把关架构，访问 192.168.1.99",
         capabilities: [], // 显式零授权
-        resourceScopes: ["path:services/gateway/**", "path:/etc/passwd", "path:../escape", "host:10.1.2.3"],
+        resourceScopes: [
+          "path:services/gateway/**",
+          "path:/etc/passwd",
+          "path:../escape",
+          "host:10.1.2.3",
+          "host:localhost:8787",
+          "path:\\\\fileserver\\share\\repo",
+        ],
         policyVersion: 2,
       },
       {
@@ -249,28 +256,42 @@ test("exportTemplate 强脱敏：剥离宿主机路径、密钥、内网 IP 与�
     createGroup,
     providers: {
       list: () => providers,
-      get: (id) => providers.find((p) => p.id === id),
+      get: (id) => {
+        const found = providers.find((p) => p.id === id);
+        if (found?.id === "prov-codex-1") {
+          return { ...found, displayName: "内网线路 192.168.8.8 sk-proj-PROVIDERLABELSECRET999999" };
+        }
+        return found;
+      },
     },
   });
 
   const exported = await bridge.exportTemplate("grp-src");
   const jsonText = JSON.stringify(exported.template);
 
-  // 严禁泄露任何宿主机路径、providerConfigId、上传头像路径、密钥或内网 IP
+  // 严禁泄露任何宿主机路径、providerConfigId、上传头像路径、密钥或内网 IP（含 providerLabel、localhost 与 UNC 路径）
   assert.doesNotMatch(jsonText, /workspacePath/);
   assert.doesNotMatch(jsonText, /managedDataRoot/);
   assert.doesNotMatch(jsonText, /prov-codex-1/);
   assert.doesNotMatch(jsonText, /prov-claude-1/);
   assert.doesNotMatch(jsonText, /av-user-upload-123/);
   assert.doesNotMatch(jsonText, /sk-proj-SECRETTOKEN/);
+  assert.doesNotMatch(jsonText, /sk-proj-PROVIDERLABELSECRET/);
   assert.doesNotMatch(jsonText, /sk-ant-api03-/);
   assert.doesNotMatch(jsonText, /192\.168\.10\.22/);
+  assert.doesNotMatch(jsonText, /192\.168\.8\.8/);
   assert.doesNotMatch(jsonText, /192\.168\.1\.99/);
+  assert.doesNotMatch(jsonText, /localhost/i);
+  assert.doesNotMatch(jsonText, /fileserver/i);
   assert.doesNotMatch(jsonText, /\/Users\/example/);
   assert.doesNotMatch(jsonText, /\/etc\/passwd/);
   assert.doesNotMatch(jsonText, /\.\.\/escape/);
   assert.doesNotMatch(jsonText, /10\.1\.2\.3/);
   assert.doesNotMatch(jsonText, /SKILL\.md/);
+  assert.ok(
+    exported.sanitization.findings.some((f) => f.field === "members[0].bot.providerLabel"),
+    "providerLabel 脱敏命中应记录到 findings",
+  );
 
   // 保留合法相对 resourceScope 与 capabilities: [] vs undefined 语义
   assert.deepEqual(exported.template.members[0]?.capabilities, []);
@@ -562,7 +583,72 @@ test("importTemplate 混合复用/新建、原子回滚无孤儿 Bot、默认 sh
       err.statusCode === 400 && err.bridgeCode === "INVALID_PARAMS",
   );
 
-  // 5. 超 128 KiB 模板直接报 413 PAYLOAD_TOO_LARGE
+  // 5. previewImport 与 importTemplate 共用路径禁令：拦截 members[] / members[].bot / overrides.memberPlans[] 偷渡字段
+  for (const badInput of [
+    {
+      template: {
+        ...validTemplate,
+        members: [{ ...validTemplate.members[0]!, workspacePath: "/tmp/leak" }, validTemplate.members[1]!],
+      } as unknown as BotGroupTemplateV1,
+    },
+    {
+      template: {
+        ...validTemplate,
+        members: [
+          { ...validTemplate.members[0]!, bot: { ...validTemplate.members[0]!.bot, repoKnowledgePaths: ["/etc/hosts"] } },
+          validTemplate.members[1]!,
+        ],
+      } as unknown as BotGroupTemplateV1,
+    },
+    {
+      template: validTemplate,
+      overrides: {
+        groupName: "新群4",
+        memberPlans: [{ handle: "dev", mode: "create", managedDataRoot: "/tmp/evil" }],
+      } as unknown as BotGroupPreviewImportInput["overrides"],
+    },
+  ]) {
+    await assert.rejects(
+      () => bridge.previewImport(badInput),
+      (err: { statusCode?: number; bridgeCode?: string }) =>
+        err.statusCode === 400 && err.bridgeCode === "INVALID_PARAMS",
+    );
+  }
+
+  // 6. 复用已停用 Bot（enabled: false）时在 previewImport 输出告警
+  bots.set("bot-disabled", {
+    id: "bot-disabled",
+    name: "已停用成员",
+    description: "",
+    avatar: createFakeAvatar(),
+    provider: "codex",
+    providerConfigId: "prov-codex-1",
+    model: "gpt-5.4",
+    enabled: false,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  } as TaskBotPublicView);
+  const disabledPreview = await bridge.previewImport({
+    template: validTemplate,
+    overrides: {
+      groupName: "复用停用测试群",
+      memberPlans: [
+        { handle: "lead", mode: "reuse", reuseBotId: "bot-disabled" },
+        { handle: "dev", mode: "create" },
+      ],
+    },
+  });
+  assert.equal(disabledPreview.valid, true);
+  assert.ok(
+    disabledPreview.warnings.some((w) => w.includes("已停用")),
+    "复用已停用 Bot 应追加提示 warning",
+  );
+  assert.ok(
+    disabledPreview.memberResolutions[0]?.warnings.some((w) => w.includes("已停用")),
+    "成员级 resolution 也应包含已停用提示",
+  );
+
+  // 7. 超 128 KiB 模板直接报 413 PAYLOAD_TOO_LARGE
   const hugeJson = JSON.stringify({
     ...validTemplate,
     group: { ...validTemplate.group, description: "A".repeat(BOTGROUP_TEMPLATE_MAX_BYTES + 1024) },
@@ -794,6 +880,7 @@ test("外部插件 rcodex.botgroup-cloner 清单校验、默认禁用、Logo 转
     );
     assert.doesNotMatch(panelJs, /\.innerHTML\b/, "插件脚本不得使用 innerHTML 以防 XSS");
     assert.doesNotThrow(() => new Function(panelJs), "panel.js 必须通过语法解析");
+    assert.match(panelJs, /function patchMemberCardsFromPreview\(/, "预检刷新必须走按节点原地增量更新");
     const enMatch = panelJs.match(/\ben:\s*\{([\s\S]*?)\n\s*\},\n\s*\};/);
     assert.ok(enMatch, "panel.js 必须包含英文词表 I18N.en");
     assert.doesNotMatch(enMatch[1]!, /[\u4e00-\u9fff]/, "英文词表不得残留中文字符");

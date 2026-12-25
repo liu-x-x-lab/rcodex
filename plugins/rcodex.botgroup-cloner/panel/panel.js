@@ -51,6 +51,7 @@
       modeReuse: "复用现有 Bot",
       botNameLabel: "新建名称",
       reuseBotLabel: "选择现有 Bot",
+      disabledBotTag: " [已停用]",
       providerLabel: "模型源",
       modelLabel: "模型",
       effortLabel: "推理档位",
@@ -139,6 +140,7 @@
       modeReuse: "Reuse Existing Bot",
       botNameLabel: "New Bot Name",
       reuseBotLabel: "Existing Bot",
+      disabledBotTag: " [Disabled]",
       providerLabel: "Provider",
       modelLabel: "Model",
       effortLabel: "Reasoning Effort",
@@ -528,6 +530,8 @@
   function schedulePreview() {
     resetRequestId();
     $("submit-error").classList.add("is-hidden");
+    state.previewLoading = true;
+    renderPreviewSummary();
     if (state.previewTimer) clearTimeout(state.previewTimer);
     state.previewTimer = setTimeout(function () {
       runPreviewImmediate(false);
@@ -560,23 +564,20 @@
         state.preview = res;
       }
 
-      // 将服务端降级后的 reasoningEffort 同步回草稿，保持展示一致
+      // 仅在草稿已有 modelSelection 且服务端执行了降级时同步 reasoningEffort，避免覆盖用户显式清空项
       if (state.preview && Array.isArray(state.preview.memberResolutions)) {
         state.preview.memberResolutions.forEach(function (mr) {
           var plan = state.memberPlans.find(function (p) { return p.handle === mr.handle; });
-          if (plan && plan.mode === "create" && mr.resolvedModel) {
-            plan.modelSelection = {
-              provider: mr.resolvedModel.provider,
-              providerConfigId: mr.resolvedModel.providerConfigId,
-              model: mr.resolvedModel.model,
-              reasoningEffort: mr.resolvedModel.reasoningEffort !== undefined ? mr.resolvedModel.reasoningEffort : null,
-            };
+          if (plan && plan.mode === "create" && plan.modelSelection && mr.resolvedModel) {
+            plan.modelSelection.reasoningEffort = mr.resolvedModel.reasoningEffort !== undefined
+              ? mr.resolvedModel.reasoningEffort
+              : null;
           }
         });
       }
 
       state.previewLoading = false;
-      renderMemberCards();
+      patchMemberCardsFromPreview();
       renderPreviewSummary();
     } catch (err) {
       if (seq !== state.previewSeq) return;
@@ -586,6 +587,96 @@
       errEl.textContent = (err && err.message) || tr().errGeneric;
       errEl.classList.remove("is-hidden");
       $("btn-submit-import").disabled = true;
+    }
+  }
+
+  function renderStatusBadgesInto(holder, res) {
+    var t = tr();
+    holder.textContent = "";
+    if (!res) return;
+    var stBadge = document.createElement("span");
+    var stClass = "badge";
+    var stText = t.statusMatched;
+    if (res.mappingStatus === "reused") {
+      stClass = "badge badge-ok";
+      stText = t.statusReused;
+    } else if (res.mappingStatus === "matched") {
+      stClass = "badge badge-ok";
+      stText = t.statusMatched;
+    } else if (res.mappingStatus === "fallback") {
+      stClass = "badge badge-warn";
+      stText = t.statusFallback;
+    } else if (res.mappingStatus === "needs_selection") {
+      stClass = "badge badge-err";
+      stText = t.statusNeedsSelection;
+    }
+    stBadge.className = stClass;
+    stBadge.textContent = stText;
+    holder.appendChild(stBadge);
+
+    if (res.highRiskCapabilities && res.highRiskCapabilities.length > 0) {
+      var hrBadge = document.createElement("span");
+      hrBadge.className = "badge badge-warn";
+      hrBadge.textContent = t.highRiskTag;
+      holder.appendChild(hrBadge);
+    }
+  }
+
+  function renderMemberNotesInto(noteEl, res) {
+    var t = tr();
+    noteEl.textContent = "";
+    var notes = [];
+    if (res && Array.isArray(res.warnings)) {
+      notes = notes.concat(res.warnings);
+    }
+    if (res && Array.isArray(res.missingSkills) && res.missingSkills.length > 0) {
+      notes.push(t.missingSkillsPrefix + res.missingSkills.join(", "));
+    }
+    if (notes.length === 0) {
+      noteEl.classList.add("is-hidden");
+      return;
+    }
+    noteEl.classList.remove("is-hidden");
+    notes.forEach(function (n) {
+      var p = document.createElement("div");
+      p.textContent = n;
+      noteEl.appendChild(p);
+    });
+  }
+
+  /** 按节点原地增量更新成员卡片状态徽章、告警与降级档位，保留输入框焦点与中文 IME 组合态。 */
+  function patchMemberCardsFromPreview() {
+    var container = $("member-list");
+    var cards = container.querySelectorAll(".member-card");
+    if (cards.length !== state.memberPlans.length) {
+      renderMemberCards();
+      return;
+    }
+    var resolutions = (state.preview && state.preview.memberResolutions) || [];
+    for (var i = 0; i < cards.length; i += 1) {
+      var card = cards[i];
+      var handle = card.dataset.handle;
+      var plan = state.memberPlans[i];
+      if (!plan || plan.handle !== handle) {
+        renderMemberCards();
+        return;
+      }
+      var res = resolutions.find(function (r) { return r.handle === handle; });
+      card.classList.toggle("has-issue", Boolean(res && res.mappingStatus === "needs_selection"));
+
+      var badgeHolder = card.querySelector(".member-status-badges");
+      if (badgeHolder) renderStatusBadgesInto(badgeHolder, res);
+
+      var noteEl = card.querySelector(".member-notes");
+      if (noteEl) renderMemberNotesInto(noteEl, res);
+
+      if (plan.mode === "create" && plan.modelSelection) {
+        var effortSel = card.querySelector('select[data-field="effort"]');
+        var nextEffort = plan.modelSelection.reasoningEffort || "";
+        if (effortSel && document.activeElement !== effortSel && effortSel.value !== nextEffort) {
+          effortSel.value = nextEffort;
+        }
+      }
     }
   }
 
@@ -601,6 +692,7 @@
       var res = resolutions.find(function (r) { return r.handle === plan.handle; });
       var card = document.createElement("div");
       card.className = "member-card" + (res && res.mappingStatus === "needs_selection" ? " has-issue" : "");
+      card.dataset.handle = plan.handle;
 
       // Header
       var head = document.createElement("div");
@@ -619,34 +711,10 @@
       roleBadge.textContent = plan.role;
       ident.appendChild(roleBadge);
 
-      if (res) {
-        var stBadge = document.createElement("span");
-        var stClass = "badge";
-        var stText = t.statusMatched;
-        if (res.mappingStatus === "reused") {
-          stClass = "badge badge-ok";
-          stText = t.statusReused;
-        } else if (res.mappingStatus === "matched") {
-          stClass = "badge badge-ok";
-          stText = t.statusMatched;
-        } else if (res.mappingStatus === "fallback") {
-          stClass = "badge badge-warn";
-          stText = t.statusFallback;
-        } else if (res.mappingStatus === "needs_selection") {
-          stClass = "badge badge-err";
-          stText = t.statusNeedsSelection;
-        }
-        stBadge.className = stClass;
-        stBadge.textContent = stText;
-        ident.appendChild(stBadge);
-
-        if (res.highRiskCapabilities && res.highRiskCapabilities.length > 0) {
-          var hrBadge = document.createElement("span");
-          hrBadge.className = "badge badge-warn";
-          hrBadge.textContent = t.highRiskTag;
-          ident.appendChild(hrBadge);
-        }
-      }
+      var badgeHolder = document.createElement("span");
+      badgeHolder.className = "member-status-badges";
+      renderStatusBadgesInto(badgeHolder, res);
+      ident.appendChild(badgeHolder);
 
       head.appendChild(ident);
 
@@ -702,7 +770,10 @@
         existingBots.forEach(function (b) {
           var o = document.createElement("option");
           o.value = b.id;
-          o.textContent = b.name + " (" + b.provider + (b.model ? " / " + b.model : "") + ")";
+          o.textContent =
+            b.name
+            + (b.enabled === false ? t.disabledBotTag : "")
+            + " (" + b.provider + (b.model ? " / " + b.model : "") + ")";
           sReuse.appendChild(o);
         });
         sReuse.value = plan.reuseBotId || "";
@@ -816,6 +887,7 @@
         var lEffort = document.createElement("label");
         lEffort.textContent = t.effortLabel;
         var sEffort = document.createElement("select");
+        sEffort.dataset.field = "effort";
         var eOpt0 = document.createElement("option");
         eOpt0.value = "";
         eOpt0.textContent = t.effortDefault;
@@ -840,24 +912,11 @@
 
       card.appendChild(controls);
 
-      // Member-specific warnings/missing skills
-      var notes = [];
-      if (res && Array.isArray(res.warnings)) {
-        notes = notes.concat(res.warnings);
-      }
-      if (res && Array.isArray(res.missingSkills) && res.missingSkills.length > 0) {
-        notes.push(t.missingSkillsPrefix + res.missingSkills.join(", "));
-      }
-      if (notes.length > 0) {
-        var noteEl = document.createElement("div");
-        noteEl.className = "member-notes";
-        notes.forEach(function (n) {
-          var p = document.createElement("div");
-          p.textContent = n;
-          noteEl.appendChild(p);
-        });
-        card.appendChild(noteEl);
-      }
+      // Member-specific warnings/missing skills (always mounted for in-place incremental patching)
+      var noteEl = document.createElement("div");
+      noteEl.className = "member-notes is-hidden";
+      renderMemberNotesInto(noteEl, res);
+      card.appendChild(noteEl);
 
       card.dataset.index = String(idx);
       container.appendChild(card);
@@ -1180,30 +1239,35 @@
     });
 
     $("btn-submit-import").addEventListener("click", async function () {
-      if (state.submitting || !state.template || !state.preview || !state.preview.valid) return;
+      if (state.submitting || state.previewLoading || !state.template || !state.preview || !state.preview.valid) return;
       var t = tr();
       var createCount = state.memberPlans.filter(function (x) { return x.mode === "create"; }).length;
       var reuseCount = state.memberPlans.length - createCount;
 
-      var confirmed = await window.rcodex.ui.confirm({
-        title: t.confirmTitle,
-        description: t.confirmDesc(
-          state.groupName,
-          createCount,
-          reuseCount,
-          state.policyMode,
-          Boolean(state.preview.hasHighRiskCapabilities),
-        ),
-        confirmText: t.confirmBtn,
-      });
-      if (!confirmed) return;
-
-      if (!state.clientRequestId) resetRequestId();
+      // 在拉起二次确认前即上锁，防止确认框期间双击重入；任意异常均在 catch/finally 复位
       state.submitting = true;
       $("submit-error").classList.add("is-hidden");
       renderPreviewSummary();
 
       try {
+        var confirmed = await window.rcodex.ui.confirm({
+          title: t.confirmTitle,
+          description: t.confirmDesc(
+            state.groupName,
+            createCount,
+            reuseCount,
+            state.policyMode,
+            Boolean(state.preview.hasHighRiskCapabilities),
+          ),
+          confirmText: t.confirmBtn,
+        });
+        if (!confirmed) {
+          state.submitting = false;
+          renderPreviewSummary();
+          return;
+        }
+
+        if (!state.clientRequestId) resetRequestId();
         var result = await window.rcodex.botgroups.importTemplate({
           template: state.template,
           overrides: buildOverridesPayload(),
