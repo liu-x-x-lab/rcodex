@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>协作群克隆</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="topbar-main">
+          <h1 id="page-title">协作群克隆</h1>
+          <p id="page-subtitle" class="subtitle"></p>
+        </div>
+        <div class="topbar-actions">
+          <div class="tabs" role="tablist" aria-label="功能切换">
+            <button id="tab-export" class="tab-btn is-active" role="tab" aria-selected="true" type="button"></button>
+            <button id="tab-import" class="tab-btn" role="tab" aria-selected="false" type="button"></button>
+          </div>
+          <button id="btn-refresh" class="btn btn-ghost" type="button"></button>
+        </div>
+      </header>
+
+      <div id="global-banner" class="banner is-hidden" role="alert"></div>
+
+      <main class="content">
+        <!-- Tab 1: 导出模板 -->
+        <section id="view-export" class="panel-view" role="tabpanel" aria-labelledby="tab-export">
+          <div class="surface-card">
+            <div class="toolbar">
+              <div class="field grow">
+                <label id="lbl-export-group" for="export-group-select"></label>
+                <select id="export-group-select"></select>
+              </div>
+              <div class="field format-toggle">
+                <span id="lbl-export-format" class="field-label"></span>
+                <div class="segmented" role="group">
+                  <button id="fmt-markdown" class="seg-btn is-active" type="button"></button>
+                  <button id="fmt-json" class="seg-btn" type="button"></button>
+                </div>
+              </div>
+            </div>
+
+            <div id="export-empty" class="empty-state is-hidden"></div>
+
+            <div id="export-result" class="export-body is-hidden">
+              <div class="status-strip">
+                <span id="export-sanitize-badge" class="badge"></span>
+                <div class="action-group">
+                  <button id="btn-copy-export" class="btn btn-secondary" type="button"></button>
+                  <button id="btn-download-export" class="btn btn-secondary" type="button"></button>
+                  <button id="btn-use-for-clone" class="btn btn-primary" type="button"></button>
+                </div>
+              </div>
+
+              <details id="export-findings-box" class="findings-box is-hidden">
+                <summary id="export-findings-summary"></summary>
+                <ul id="export-findings-list" class="findings-list"></ul>
+              </details>
+
+              <pre id="export-preview" class="code-preview"></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 2: 导入 / 克隆 -->
+        <section id="view-import" class="panel-view is-hidden" role="tabpanel" aria-labelledby="tab-import">
+          <div class="surface-card">
+            <div class="source-header">
+              <div class="segmented" role="group">
+                <button id="src-local" class="seg-btn is-active" type="button"></button>
+                <button id="src-json" class="seg-btn" type="button"></button>
+              </div>
+              <div id="capacity-meter" class="capacity-meter"></div>
+            </div>
+
+            <!-- 方式 A：本机源群一键克隆 -->
+            <div id="import-local-box" class="source-box">
+              <div class="toolbar">
+                <div class="field grow">
+                  <label id="lbl-clone-source" for="clone-source-select"></label>
+                  <select id="clone-source-select"></select>
+                </div>
+                <button id="btn-load-source" class="btn btn-secondary" type="button"></button>
+              </div>
+            </div>
+
+            <!-- 方式 B：粘贴或上传脱敏 JSON -->
+            <div id="import-json-box" class="source-box is-hidden">
+              <div class="field">
+                <div class="field-head">
+                  <label id="lbl-json-input" for="import-json-textarea"></label>
+                  <div class="action-group">
+                    <input id="import-file-input" type="file" accept=".json,application/json" hidden />
+                    <button id="btn-upload-json" class="btn btn-ghost btn-sm" type="button"></button>
+                    <button id="btn-parse-json" class="btn btn-secondary btn-sm" type="button"></button>
+                  </div>
+                </div>
+                <textarea id="import-json-textarea" rows="6" spellcheck="false"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div id="import-editor" class="import-editor is-hidden">
+            <!-- 基本配置 -->
+            <div class="surface-card">
+              <div class="section-head">
+                <h2 id="sec-basic-title"></h2>
+              </div>
+              <div class="form-grid">
+                <div class="field">
+                  <label id="lbl-target-name" for="target-group-name"></label>
+                  <input id="target-group-name" type="text" maxlength="80" />
+                  <p id="target-name-hint" class="field-hint is-hidden"></p>
+                </div>
+                <div class="field">
+                  <label id="lbl-policy-mode" for="target-policy-mode"></label>
+                  <select id="target-policy-mode">
+                    <option value="shadow"></option>
+                    <option value="enforced"></option>
+                  </select>
+                </div>
+                <div class="field span-full">
+                  <label id="lbl-target-desc" for="target-group-desc"></label>
+                  <textarea id="target-group-desc" rows="2" maxlength="500"></textarea>
+                </div>
+              </div>
+            </div>
+
+            <!-- 成员映射与模型配置 -->
+            <div class="surface-card">
+              <div class="section-head wrap">
+                <h2 id="sec-members-title"></h2>
+                <div class="action-group">
+                  <button id="btn-reuse-all" class="btn btn-ghost btn-sm" type="button"></button>
+                  <button id="btn-create-all" class="btn btn-ghost btn-sm" type="button"></button>
+                  <button id="btn-apply-default-model" class="btn btn-secondary btn-sm" type="button"></button>
+                </div>
+              </div>
+              <div id="member-list" class="member-list"></div>
+            </div>
+
+            <!-- 预检结果与提交栏 -->
+            <div class="surface-card">
+              <div id="preview-errors" class="notice notice-error is-hidden" role="alert"></div>
+              <div id="preview-warnings" class="notice notice-warn is-hidden"></div>
+              <div id="submit-error" class="notice notice-error is-hidden" role="alert"></div>
+
+              <div class="submit-bar">
+                <div id="submit-summary" class="submit-summary"></div>
+                <div class="action-group">
+                  <button id="btn-reset-import" class="btn btn-ghost" type="button"></button>
+                  <button id="btn-submit-import" class="btn btn-primary" type="button" disabled></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 成功回执卡片 -->
+          <div id="import-success" class="surface-card success-card is-hidden">
+            <h2 id="success-title"></h2>
+            <p id="success-desc" class="subtitle"></p>
+            <dl id="success-meta" class="meta-grid"></dl>
+            <div id="success-warnings" class="notice notice-warn is-hidden"></div>
+            <div class="action-group">
+              <button id="btn-clone-another" class="btn btn-primary" type="button"></button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="panel.js"></script>
+  </body>
+</html>

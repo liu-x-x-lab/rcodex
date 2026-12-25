@@ -17,6 +17,7 @@ import {
 } from "./user-plugins/botgroup-template-bridge.js";
 import { UserPluginManager } from "./user-plugins/manager.js";
 import { USER_PLUGIN_MANIFEST_FILENAME } from "./user-plugins/manifest.js";
+import { UserPluginRouteService } from "./user-plugins/route.js";
 import { UserPluginRpcService } from "./user-plugins/rpc-service.js";
 import { HOST_BRIDGE_BOOTSTRAP_JS } from "./user-plugins/sandbox-bundle.js";
 
@@ -717,6 +718,85 @@ test("UserPluginRpcService 鉴权、审计与 botgroups.importTemplate 5次/分�
     assert.match(HOST_BRIDGE_BOOTSTRAP_JS, /ui\.copyText/);
     assert.match(HOST_BRIDGE_BOOTSTRAP_JS, /ui\.downloadFile/);
     assert.ok(Buffer.byteLength(HOST_BRIDGE_BOOTSTRAP_JS, "utf8") <= 6 * 1024);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("外部插件 rcodex.botgroup-cloner 清单校验、默认禁用、Logo 转码、沙箱 Bundle CSP 注入与脚本安全检查", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rcodex-cloner-bundle-"));
+  const pluginsDir = path.join(root, "plugins");
+  const stateDir = path.join(root, "state");
+  const skillsDir = path.join(root, "skills");
+  await Promise.all([
+    fs.mkdir(pluginsDir, { recursive: true }),
+    fs.mkdir(stateDir, { recursive: true }),
+    fs.mkdir(skillsDir, { recursive: true }),
+  ]);
+
+  try {
+    const repoPluginsDir = path.resolve(process.cwd(), "../../plugins");
+    const manager = new UserPluginManager({
+      pluginsDir,
+      stateDir,
+      skillsTargetDir: skillsDir,
+      bundledPluginsDir: repoPluginsDir,
+      gatewayVersion: "2.2.5",
+    });
+    const route = new UserPluginRouteService(manager);
+    await manager.initialize();
+
+    const plugin = manager.getPlugin("rcodex.botgroup-cloner");
+    assert.ok(plugin, "应物化外部插件 rcodex.botgroup-cloner");
+    assert.equal(plugin?.schemaVersion, 2);
+    assert.equal(plugin?.enabled, false, "含 botgroup:write 的插件默认必须处于禁用态");
+    assert.deepEqual(plugin?.capabilities.declaredCapabilities, ["botgroup:read", "botgroup:write", "ui:notify"]);
+    assert.equal(plugin?.capabilities.panels[0]?.id, "cloner");
+    assert.equal(plugin?.capabilities.panels[0]?.placement, "sidebar.nav");
+    assert.match(plugin?.capabilities.panels[0]?.logoDataUri ?? "", /^data:image\/svg\+xml;base64,/);
+    assert.equal(plugin?.capabilities.commands[0]?.handler, "panel:cloner");
+
+    // 校验图标体积 <= 4 KiB
+    const iconStat = await fs.stat(path.join(repoPluginsDir, "rcodex.botgroup-cloner", "icon.svg"));
+    assert.ok(iconStat.size <= 4 * 1024);
+
+    // 启用并获取沙箱 Bundle，校验 CSP、Host Bridge 注入、内联 CSS/JS 与 304 ETag
+    await manager.enablePlugin("rcodex.botgroup-cloner", { confirmPermissions: true });
+    const bundleRes = await route.handle({
+      method: "GET",
+      pathname: "/user-plugins/rcodex.botgroup-cloner/panels/cloner/bundle",
+    });
+    assert.equal(bundleRes?.statusCode, 200);
+    const html = String(bundleRes?.rawBody?.data);
+    assert.match(html, /Content-Security-Policy/);
+    assert.match(html, /data-rcodex-bridge="v1"/);
+    assert.match(html, /botgroups\.exportTemplate/);
+    assert.match(html, /botgroups\.importTemplate/);
+    assert.match(html, /ui\.copyText/);
+    assert.match(html, /ui\.downloadFile/);
+    assert.match(html, /\.member-card/);
+    assert.match(html, /rcodex\.botgroup-template/);
+    assert.doesNotMatch(html, /https?:\/\//i, "沙箱插件不得包含外部网络引用");
+
+    const etag = bundleRes?.rawBody?.headers?.ETag;
+    assert.ok(etag);
+    const notMod = await route.handle({
+      method: "GET",
+      pathname: "/user-plugins/rcodex.botgroup-cloner/panels/cloner/bundle",
+      ifNoneMatch: etag,
+    });
+    assert.equal(notMod?.statusCode, 304);
+
+    // 脚本静态安全与双语检查：无 innerHTML，语法合法，英文词表无残留中文
+    const panelJs = await fs.readFile(
+      path.join(repoPluginsDir, "rcodex.botgroup-cloner", "panel", "panel.js"),
+      "utf8",
+    );
+    assert.doesNotMatch(panelJs, /\.innerHTML\b/, "插件脚本不得使用 innerHTML 以防 XSS");
+    assert.doesNotThrow(() => new Function(panelJs), "panel.js 必须通过语法解析");
+    const enMatch = panelJs.match(/\ben:\s*\{([\s\S]*?)\n\s*\},\n\s*\};/);
+    assert.ok(enMatch, "panel.js 必须包含英文词表 I18N.en");
+    assert.doesNotMatch(enMatch[1]!, /[\u4e00-\u9fff]/, "英文词表不得残留中文字符");
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
