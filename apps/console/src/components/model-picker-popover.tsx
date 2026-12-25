@@ -87,7 +87,7 @@ export function useModelCatalog(): ModelCatalogProvider[] {
 export function getReasoningOptionsForModel(
   model?: ModelCatalogModel
 ): Array<{ value: string; label: string }> {
-  if (!model) return []
+  if (!model || model.reasoning?.status === "unsupported") return []
   const efforts = model.reasoning?.efforts
   if (Array.isArray(efforts) && efforts.length > 0) {
     return efforts.map((e) => ({

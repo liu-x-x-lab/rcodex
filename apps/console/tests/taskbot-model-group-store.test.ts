@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createTaskBotModelGroupStore } from "../src/lib/taskbot-model-group-store.ts"
+import {
+  getReasoningOptionsFromModel,
+  resolveActiveModelIdForGroup,
+  resolveEffortForModelSelection,
+} from "../src/components/taskbot-model-group-types.ts"
 import type { TaskBotModelGroup } from "../src/lib/gateway-api.ts"
 
 function makeGroup(overrides: Partial<TaskBotModelGroup> = {}): TaskBotModelGroup {
@@ -403,5 +408,152 @@ test("移出成员撤销强制使用增量 addBotIds 且 transferFromOtherGroups
     transferFromOtherGroups: false,
     expectedRevision: 3,
   })
+  store.dispose()
+})
+
+test("乐观切换默认模型时禁用回落旧 group.effectiveModel，避免连点快切提交旧档位 400", () => {
+  const serverGroup = {
+    providerConfigId: "ag-main",
+    effectiveModel: "gemini-4-neon",
+  }
+
+  // 1. 乐观切回同 Provider 默认模型（model: null）时，使用目录 defaultModel 而非旧 effectiveModel
+  assert.equal(
+    resolveActiveModelIdForGroup({
+      activeSpec: { providerConfigId: "ag-main", model: null },
+      group: serverGroup,
+      activeProvider: {
+        provider: "antigravity",
+        providerConfigId: "ag-main",
+        label: "Antigravity",
+        enabled: true,
+        defaultModel: "gemini-3-flash",
+        models: [],
+      },
+      isOptimistic: true,
+    }),
+    "gemini-3-flash"
+  )
+
+  // 2. 乐观跨 Provider 切默认模型且目标无 defaultModel 时返回空串，绝不借用旧组 effectiveModel
+  assert.equal(
+    resolveActiveModelIdForGroup({
+      activeSpec: { providerConfigId: "other-provider", model: null },
+      group: serverGroup,
+      activeProvider: {
+        provider: "codex",
+        providerConfigId: "other-provider",
+        label: "Other",
+        enabled: true,
+        defaultModel: "",
+        models: [],
+      },
+      isOptimistic: true,
+    }),
+    ""
+  )
+
+  // 3. 非乐观态且同 providerConfigId 下 model 为空，仍允许使用后端 effectiveModel
+  assert.equal(
+    resolveActiveModelIdForGroup({
+      activeSpec: { providerConfigId: "ag-main", model: null },
+      group: serverGroup,
+      activeProvider: {
+        provider: "antigravity",
+        providerConfigId: "ag-main",
+        label: "Antigravity",
+        enabled: true,
+        defaultModel: "",
+        models: [],
+      },
+      isOptimistic: false,
+    }),
+    "gemini-4-neon"
+  )
+})
+
+test("选择模型对齐推理档位：兼容保留、不兼容回落默认或 null、不支持推理严格置 null", () => {
+  const neon = {
+    id: "gemini-4-neon",
+    label: "Gemini 4 Neon",
+    reasoning: {
+      status: "supported" as const,
+      source: "antigravity-acp" as const,
+      defaultEffort: "high",
+      efforts: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Med" },
+        { id: "high", label: "High" },
+        { id: "xhigh", label: "XHigh" },
+      ],
+    },
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+  }
+  const flash = {
+    id: "gemini-3-flash",
+    label: "Gemini 3 Flash",
+    reasoning: {
+      status: "supported" as const,
+      source: "antigravity-acp" as const,
+      defaultEffort: "medium",
+      efforts: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Med" },
+        { id: "high", label: "High" },
+      ],
+    },
+    supportedReasoningEfforts: ["low", "medium", "high"],
+  }
+  const noReasoning = {
+    id: "gemini-no-reasoning",
+    label: "Gemini No Reasoning",
+    reasoning: {
+      status: "unsupported" as const,
+      source: "antigravity-acp" as const,
+      efforts: [],
+    },
+    supportedReasoningEfforts: ["high"],
+  }
+
+  assert.equal(resolveEffortForModelSelection(neon, "xhigh"), "xhigh")
+  assert.equal(resolveEffortForModelSelection(flash, "xhigh"), "medium")
+  assert.equal(resolveEffortForModelSelection(flash, "high"), "high")
+  assert.deepEqual(getReasoningOptionsFromModel(noReasoning), [])
+  assert.equal(resolveEffortForModelSelection(noReasoning, "xhigh"), null)
+})
+
+test("连续快切遇 400 失败自动回滚乐观态且不污染本地状态", async () => {
+  const node = createNodeStub()
+  const initial = makeGroup({
+    revision: 3,
+    provider: "antigravity",
+    providerConfigId: "ag-main",
+    model: "gemini-4-neon",
+    effectiveModel: "gemini-4-neon",
+    reasoningEffort: "high",
+  })
+
+  const store = createTaskBotModelGroupStore({
+    ...node,
+    listGroups: async () => ({ ok: true, groups: [initial] }),
+    patchGroup: async () => {
+      throw Object.assign(new Error("目标模型不支持该推理档位"), { status: 400 })
+    },
+  })
+
+  store.upsertGroups([initial])
+  const failed = await store.enqueueModelSwitch("mg_1", {
+    provider: "antigravity",
+    providerConfigId: "ag-main",
+    model: "gemini-3-flash",
+    reasoningEffort: "xhigh",
+  })
+
+  assert.equal(failed.ok, false)
+  assert.equal(failed.conflict, false)
+  assert.equal(store.getSnapshot().optimisticSpecByGroupId["mg_1"], undefined)
+  assert.equal(store.getSnapshot().groupsById.get("mg_1")?.model, "gemini-4-neon")
+  assert.equal(store.getSnapshot().groupsById.get("mg_1")?.reasoningEffort, "high")
+  assert.equal(store.getSnapshot().groupsById.get("mg_1")?.revision, 3)
   store.dispose()
 })

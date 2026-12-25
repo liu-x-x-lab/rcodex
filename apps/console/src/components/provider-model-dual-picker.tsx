@@ -27,10 +27,10 @@ import type {
   ModelCatalogProvider,
 } from "@/components/model-picker-popover"
 import {
-  getReasoningOptionsFromModel,
   healthLabel,
   matchExactModelInProvider,
   matchQuotaForProvider,
+  resolveEffortForModelSelection,
   resolveSameModelOrDefaultForProvider,
   type ModelGroupView,
 } from "@/components/taskbot-model-group-types"
@@ -205,17 +205,7 @@ export function ProviderModelDualPicker({
   }
 
   function commitModel(prov: ModelCatalogProvider, model: ModelCatalogModel) {
-    const effortOptions = getReasoningOptionsFromModel(model)
-    const keepEffort =
-      value.reasoningEffort &&
-      effortOptions.some((opt) => opt.value === value.reasoningEffort)
-        ? value.reasoningEffort
-        : effortOptions.length > 0
-          ? model.reasoning?.defaultEffort &&
-            effortOptions.some((opt) => opt.value === model.reasoning?.defaultEffort)
-            ? model.reasoning.defaultEffort
-            : null
-          : null
+    const keepEffort = resolveEffortForModelSelection(model, value.reasoningEffort)
     onSelect(
       {
         provider: prov.provider,

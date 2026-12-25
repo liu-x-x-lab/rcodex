@@ -770,7 +770,7 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
   await taskBots.createBot({ id: "bot-a", name: "甲", provider: "codex", model: "m1" });
   await taskBots.createBot({ id: "bot-b", name: "乙", provider: "codex", model: "m1" });
 
-  const agProvider = provider("antigravity-main", ["gemini-4-neon", "gemini-3-flash"], {
+  const agProvider = provider("antigravity-main", ["gemini-4-neon", "gemini-3-flash", "gemini-no-reasoning"], {
     type: "antigravity",
     defaultModel: "gemini-4-neon",
   });
@@ -818,6 +818,17 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
         ],
       },
       supportedReasoningEfforts: ["low", "medium", "high"],
+    },
+    {
+      id: "gemini-no-reasoning",
+      label: "Gemini No Reasoning",
+      source: "antigravity-acp",
+      reasoning: {
+        status: "unsupported",
+        source: "antigravity-acp",
+        efforts: [],
+      },
+      supportedReasoningEfforts: [],
     },
   ]);
 
@@ -895,7 +906,7 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
   assert.equal(batchRes.committed, true);
   assert.equal((await service.get(codexGroup.group.id)).reasoningEffort, "xhigh");
 
-  // 5. 同 Provider 切换到不支持 xhigh 的模型且未显式传 reasoningEffort 时，自动清空继承档位而非 400
+  // 5. 同 Provider 换模型（省略 reasoningEffort）：不兼容旧档位自动置 null，兼容旧档位保留，不支持推理模型自动置 null
   const switchedToFlash = await service.switch(created.group.id, {
     providerConfigId: "antigravity-main",
     model: "gemini-3-flash",
@@ -904,8 +915,61 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
   assert.equal(switchedToFlash.group.model, "gemini-3-flash");
   assert.equal(switchedToFlash.group.reasoningEffort, null);
 
-  // 6. 显式传入不支持的档位（ultra / 非法字符串 / gemini-3-flash 的 xhigh）稳定返回 400 且零落盘
-  const beforeInvalidRev = switchedToFlash.group.revision;
+  // 切回/撤销：按 recentSwitches[0].from 切回 gemini-4-neon + xhigh，再切到 high 后换 gemini-3-flash（兼容档位应保留 high）
+  const revertFrom = switchedToFlash.group.recentSwitches?.[0]?.from;
+  assert.ok(revertFrom);
+  assert.equal(revertFrom.model, "gemini-4-neon");
+  assert.equal(revertFrom.reasoningEffort, "xhigh");
+  const revertedToXHigh = await service.switch(created.group.id, {
+    provider: revertFrom.provider,
+    providerConfigId: revertFrom.providerConfigId,
+    model: revertFrom.model ?? null,
+    reasoningEffort: revertFrom.reasoningEffort ?? null,
+    expectedRevision: switchedToFlash.group.revision,
+  });
+  assert.equal(revertedToXHigh.group.model, "gemini-4-neon");
+  assert.equal(revertedToXHigh.group.reasoningEffort, "xhigh");
+
+  // 连续快切：high -> gemini-3-flash（省略 effort 保留兼容 high）-> gemini-no-reasoning（省略 effort 清空为 null）
+  const stepHigh = await service.switch(created.group.id, {
+    providerConfigId: "antigravity-main",
+    model: "gemini-4-neon",
+    reasoningEffort: "high",
+    expectedRevision: revertedToXHigh.group.revision,
+  });
+  assert.equal(stepHigh.group.reasoningEffort, "high");
+  const stepFlashKeepHigh = await service.switch(created.group.id, {
+    providerConfigId: "antigravity-main",
+    model: "gemini-3-flash",
+    expectedRevision: stepHigh.group.revision,
+  });
+  assert.equal(stepFlashKeepHigh.group.model, "gemini-3-flash");
+  assert.equal(stepFlashKeepHigh.group.reasoningEffort, "high");
+  const stepUnsupportedModel = await service.switch(created.group.id, {
+    providerConfigId: "antigravity-main",
+    model: "gemini-no-reasoning",
+    expectedRevision: stepFlashKeepHigh.group.revision,
+  });
+  assert.equal(stepUnsupportedModel.group.model, "gemini-no-reasoning");
+  assert.equal(stepUnsupportedModel.group.reasoningEffort, null);
+  assert.equal((await taskBots.requireBot("bot-a")).model, "gemini-no-reasoning");
+  assert.equal((await taskBots.requireBot("bot-a")).reasoningEffort, null);
+
+  // 6. 显式传入不支持的档位（含不支持推理的模型、ultra、非法字符串、gemini-3-flash 的 xhigh）稳定返回 400 且无部分写入
+  const beforeInvalidRev = stepUnsupportedModel.group.revision;
+  const replaceSpy = t.mock.method(service.store, "replace");
+  const updateBotSpy = t.mock.method(taskBots, "updateBot");
+  await assert.rejects(
+    () => service.switch(created.group.id, {
+      providerConfigId: "antigravity-main",
+      model: "gemini-no-reasoning",
+      reasoningEffort: "high",
+      expectedRevision: beforeInvalidRev,
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
   for (const badEffort of ["ultra", "invalid-effort-xyz", "xhigh"]) {
     await assert.rejects(
       () => service.switch(created.group.id, {
@@ -930,11 +994,14 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
       && error.code === "model_group_invalid_reasoning_effort"
       && error.statusCode === 400,
   );
+  // PATCH 同时改名 + 移出成员 + 非法档位：校验失败必须整请求零落盘、不改名不移成员
   const routeBadRes = await handleTaskBotModelGroupRoute({
     method: "PATCH",
     pathname: `/taskbots/model-groups/${created.group.id}`,
     authorized: true,
     readBody: async () => ({
+      name: "不应写入的新名称",
+      removeBotIds: ["bot-b"],
       providerConfigId: "antigravity-main",
       model: "gemini-4-neon",
       reasoningEffort: "ultra",
@@ -943,14 +1010,27 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
   }, service);
   assert.equal(routeBadRes?.status, 400);
   assert.equal((routeBadRes?.body as Record<string, unknown>).error, "model_group_invalid_reasoning_effort");
-  assert.equal((await service.get(created.group.id)).revision, beforeInvalidRev);
+  const unchangedGroup = await service.get(created.group.id);
+  assert.equal(unchangedGroup.revision, beforeInvalidRev);
+  assert.equal(unchangedGroup.name, "研发主力");
+  assert.deepEqual(unchangedGroup.memberBotIds, ["bot-a", "bot-b"]);
+  assert.equal(replaceSpy.mock.callCount(), 0);
+  assert.equal(updateBotSpy.mock.callCount(), 0);
+  replaceSpy.mock.restore();
+  updateBotSpy.mock.restore();
 
-  // 7. 批量换源命中非法档位时整批零落盘并返回 400
+  // 7. 批量换源命中非法档位时整批零落盘并返回 400（两组成员与分组均不部分写入）
   const codexGroup2 = await service.create({
     name: "Codex 备组2",
     providerConfigId: "provider-a",
     model: "m1",
   });
+  const codexGroup3 = await service.create({
+    name: "Codex 备组3",
+    providerConfigId: "provider-a",
+    model: "m1",
+  });
+  const batchReplaceSpy = t.mock.method(service.store, "replace");
   await assert.rejects(
     () => service.batchSwitch({
       clientRequestId: "req-ag-bad-effort",
@@ -961,6 +1041,12 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
           groupId: codexGroup2.group.id,
           expectedRevision: codexGroup2.group.revision,
           model: "gemini-4-neon",
+          reasoningEffort: "xhigh",
+        },
+        {
+          groupId: codexGroup3.group.id,
+          expectedRevision: codexGroup3.group.revision,
+          model: "gemini-4-neon",
           reasoningEffort: "ultra" as never,
         },
       ],
@@ -969,7 +1055,30 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
       && error.code === "model_group_invalid_reasoning_effort"
       && error.statusCode === 400,
   );
+  assert.equal(batchReplaceSpy.mock.callCount(), 0);
   assert.equal((await service.get(codexGroup2.group.id)).providerConfigId, "provider-a");
+  assert.equal((await service.get(codexGroup3.group.id)).providerConfigId, "provider-a");
+  batchReplaceSpy.mock.restore();
+
+  // 8. supportsReasoningEffort 抛异常时安全降级为 400（不泄漏 500）且零落盘
+  const flakyService = new TaskBotModelGroupService({
+    taskBotStore: taskBots,
+    providers: { getStored: (id) => providerMap.get(id) },
+    supportsReasoningEffort: async () => {
+      throw new Error("discovery_boom");
+    },
+  });
+  await assert.rejects(
+    () => flakyService.create({
+      name: "异常探测组",
+      providerConfigId: "antigravity-main",
+      model: "gemini-4-neon",
+      reasoningEffort: "xhigh",
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
 });
 
 test("模型分组：未注入 modelDiscovery 时回退静态 resolveModelReasoning 兼容行为", async t => {

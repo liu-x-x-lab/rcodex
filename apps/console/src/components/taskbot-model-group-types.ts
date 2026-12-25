@@ -243,7 +243,7 @@ export function findProviderInCatalog(
 export function getReasoningOptionsFromModel(
   model?: ModelCatalogModel
 ): Array<{ value: string; label: string }> {
-  if (!model) return []
+  if (!model || model.reasoning?.status === "unsupported") return []
   const efforts = model.reasoning?.efforts
   if (Array.isArray(efforts) && efforts.length > 0) {
     return efforts.map((e) => ({
@@ -259,6 +259,56 @@ export function getReasoningOptionsFromModel(
     }))
   }
   return []
+}
+
+/**
+ * 解析卡片/浮窗推理滑轨对应的生效模型 ID：
+ * - 乐观切换态（如切回默认模型或跨 Provider 切默认模型，activeSpec.model 为空）时，
+ *   禁止回落旧的 group.effectiveModel，必须仅使用目标 Provider 目录的 defaultModel，
+ *   避免连续快切时沿用旧模型档位列表提交 400。
+ */
+export function resolveActiveModelIdForGroup(input: {
+  activeSpec: { providerConfigId: string; model?: string | null }
+  group: Pick<ModelGroupView, "providerConfigId" | "effectiveModel">
+  activeProvider?: ModelCatalogProvider
+  isOptimistic: boolean
+}): string {
+  if (input.activeSpec.model) return input.activeSpec.model
+  const canUseServerEffective =
+    !input.isOptimistic &&
+    input.activeSpec.providerConfigId === input.group.providerConfigId
+  return (
+    (canUseServerEffective ? input.group.effectiveModel : undefined) ||
+    input.activeProvider?.defaultModel ||
+    ""
+  )
+}
+
+/**
+ * 选择具体模型时对齐推理档位：
+ * - 不支持推理（status === "unsupported" 或无可选档位）时显式返回 null；
+ * - 目标模型支持原档位时保留，否则回落目标模型 defaultEffort（需在可选列表中）或 null。
+ */
+export function resolveEffortForModelSelection(
+  model: ModelCatalogModel,
+  preferredEffort?: string | null
+): string | null {
+  const effortOptions = getReasoningOptionsFromModel(model)
+  if (effortOptions.length === 0) return null
+  if (
+    preferredEffort &&
+    effortOptions.some((opt) => opt.value === preferredEffort)
+  ) {
+    return preferredEffort
+  }
+  const defaultEffort = model.reasoning?.defaultEffort
+  if (
+    defaultEffort &&
+    effortOptions.some((opt) => opt.value === defaultEffort)
+  ) {
+    return defaultEffort
+  }
+  return null
 }
 
 const SHORT_EFFORT_MAP: Record<string, string> = {
