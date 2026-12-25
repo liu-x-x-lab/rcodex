@@ -23,6 +23,16 @@ import {
   type BotGroupMessage,
   type BotGroupRole,
 } from "./botgroup-types.js";
+import {
+  canMemberCommitLocal,
+  canMemberCreatePr,
+  canMemberDelegate,
+  canMemberExecuteTest,
+  canMemberPushFeature,
+  canMemberRequestApproval,
+  canMemberReviewCode,
+  canMemberWriteCode,
+} from "./botgroup-write-guard.js";
 
 const ROLE_LABELS: Record<BotGroupRole, string> = {
   lead: "技术负责人（Lead）",
@@ -589,7 +599,32 @@ export function buildGroupChatStaticInstructions(input: {
   const autonomousEnabled = input.group.orchestration.autonomousEnabled !== false;
   const hasOtherMembers = input.group.members.some((m) => m.botId !== input.member.botId);
   const isCodeRepoGroup = Boolean(input.group.workspacePath?.trim());
-  const isImplementerRole = input.member.role === "dev" || input.member.role === "ops";
+  const policyMode = input.group.capabilityPolicyMode ?? "shadow";
+  const canWriteCode = canMemberWriteCode(input.member, policyMode);
+  const canCommitLocal = canMemberCommitLocal(input.member, policyMode);
+  const canPushFeature = canMemberPushFeature(input.member, policyMode);
+  const canCreatePr = canMemberCreatePr(input.member, policyMode);
+  const canReviewCode = canMemberReviewCode(input.member, policyMode);
+  const canExecuteTest = canMemberExecuteTest(input.member, policyMode);
+  const canDelegate = canMemberDelegate(input.member, policyMode);
+  const canRequestApproval = canMemberRequestApproval(input.member, policyMode);
+  const isImplementerRole = canWriteCode;
+  const deliveryCapabilitiesLabel = [
+    canPushFeature ? "推送特性分支（`git.push_feature`）" : "",
+    canCreatePr ? "创建 PR（`pr.create`）" : "",
+  ].filter(Boolean).join(" / ");
+  const hasDeliveryWithoutWrite = !canWriteCode && Boolean(deliveryCapabilitiesLabel);
+  const isReadOnlyReviewer = !canWriteCode && !canPushFeature && !canCreatePr && canReviewCode;
+  const isReadOnlyTester = !canWriteCode && !canPushFeature && !canCreatePr && !canReviewCode && canExecuteTest;
+  const resourceScopeNote = policyMode === "enforced" && input.member.resourceScopes !== undefined
+    ? input.member.resourceScopes.length === 0
+      ? "- **受限资源作用域（零授权）**：当前成员 `resourceScopes` 为空数组，严禁对任何仓库/分支/路径执行写入操作。"
+      : `- **受限资源作用域**：仅允许在 \`${input.member.resourceScopes.join("`、`")}\` 授权范围内操作，越界写入将被系统拦截并回退。`
+    : "";
+  const actionCapabilityNote = [
+    !canDelegate ? "- **委派权限受限**：当前策略未授予 `orchestrate.delegate`，禁止发起跨成员委派交棒。" : "",
+    !canRequestApproval ? "- **拍板发起受限**：当前策略未授予 `approval.request`，禁止发起管理员拍板问询。" : "",
+  ].filter(Boolean).join("\n");
   const guidelinesSection = input.group.orchestration.guidelines?.trim()
     ? `## 本群团队协作约定\n${input.group.orchestration.guidelines.trim()}`
     : "";
@@ -603,15 +638,41 @@ export function buildGroupChatStaticInstructions(input: {
             input.worktreeInfo
               ? `- **群共享隔离工作树红线**：本群所有代码修改、构建与产物**必须严格落盘在当前隔离工作树**（\`${input.worktreeInfo.workspacePath}\`，分支 \`${input.worktreeInfo.branch || "botgroup"}\`），同群成员共享同一工作树与改动；**严禁**绕过当前目录直接修改主仓库（\`${input.worktreeInfo.sourceRepoPath}\`）。提交或上线合入主分支前须先在群隔离分支完成验证。`
               : "",
-            "- **研发本地提交铁律（未 commit 禁宣称完成）**：完成独立模块并通过相关类型检查与单测后，**必须立即**在当前工作树执行本地 `git commit`（中文提交信息）；仅精准暂存本次自己修改与新建的未跟踪文件，**严禁**顺手混入他人并行改动或无关文件；未完成本地 `git commit` 前**严禁**宣称“已完成/已收口”，回执与交棒必须附上真实提交号（commit hash）与改动文件清单。严格区分“本地 `git commit`”与“推远端/上线”：本地 commit 必须自主完成，但**严禁**擅自 `git push` 或重启正式服务；需合入上线或下游验证时，必须在回复最末尾附 `botgroup-action` 交棒对应成员。",
+            canCommitLocal
+              ? `- **研发本地提交铁律（未 commit 禁宣称完成）**：完成独立模块并通过相关类型检查与单测后，**必须立即**在当前工作树执行本地 \`git commit\`（中文提交信息）；仅精准暂存本次自己修改与新建的未跟踪文件，**严禁**顺手混入他人并行改动或无关文件；未完成本地 \`git commit\` 前**严禁**宣称“已完成/已收口”，回执与交棒必须附上真实提交号（commit hash）与改动文件清单。严格区分“本地 \`git commit\`”与“推远端/上线”：本地 commit 必须自主完成，${canPushFeature ? "特性分支推送仅限已授权范围" : "但**严禁**擅自 `git push`"}，且严禁擅自重启正式服务；需合入上线或下游验证时，必须在回复最末尾附 \`botgroup-action\` 交棒对应成员。`
+              : "- **代码改动权限边界**：你具备源码编辑权限，但未配置本地 `git.commit_local` 权限；完成修改与验证后交由有提交权限的成员执行本地提交。",
           ].filter(Boolean).join("\n")
-          : [
-            `- **非研发只读代码红线（系统层已启守卫）**：你属于非研发职能（${roleDisplayLabel(input.member.role)}），可在当前代码仓工作树内**只读**查阅源码与定位问题，但**严禁修改、创建、删除工作树内的任何生产源码或配置文件，严禁执行项目构建或提交代码**（即使管理员要求“快速微调/不出高保真稿”，也只能给出精准修改要点并 \`delegate\` 给群内研发落地；越权修改会被系统自动回退）。`,
-            "- **牵头派单精简与提交置顶纪律**：向研发派发 `delegate` 任务时，**严禁**以“避免并发争锁/等统一合入”为由要求研发暂不 commit 或先别提交；派单 `task` 须精简聚焦（长规格先落盘再传精确路径），并将「自测通过后立即本地 `git commit` + 下游交棒目标」**置顶**放在 `task` 最前部。",
-            input.deliverablesDir
-              ? `- **专属交付目录（交互稿 / 视觉原型 / PRD / 报告）**：请将 HTML 交互稿、视觉原型、PRD 或评审文档直接写入独立交付目录 \`${input.deliverablesDir}\`（位于 Git 工作树之外），管理员可在群文件「交付物」标签页直接预览下载。`
-              : "",
-          ].filter(Boolean).join("\n"),
+          : hasDeliveryWithoutWrite
+            ? [
+              `- **交付权限边界（可${deliveryCapabilitiesLabel}，禁改源码）**：你属于 ${roleDisplayLabel(input.member.role)}，当前策略允许在核验通过后执行 ${deliveryCapabilitiesLabel}，但未授权修改工作树生产源码（无 \`code.write\`${canCommitLocal ? "" : "、无 `git.commit_local`"}）；发现源码缺陷请定位并 \`delegate\` 给群内研发落地。`,
+              input.deliverablesDir
+                ? `- **专属交付目录**：核查报告或发布说明可写入独立交付目录 \`${input.deliverablesDir}\`。`
+                : "",
+            ].filter(Boolean).join("\n")
+            : isReadOnlyReviewer
+              ? [
+                `- **只读代码评审红线（系统层已启守卫）**：你当前仅具备只读评审权限（\`code.review\`，${roleDisplayLabel(input.member.role)}，显式排除 \`code.write\` 与 \`git.commit_local\`），可在工作树内**只读**查阅源码与 diff，**严禁修改源码、执行项目构建或执行 git commit**；发现缺陷请给出精准要点并 \`delegate\` 给群内研发修复。`,
+                "- **牵头派单精简与提交置顶纪律**：向研发派发 `delegate` 任务时，**严禁**以“避免并发争锁/等统一合入”为由要求研发暂不 commit 或先别提交；派单 `task` 须精简聚焦，并将「自测通过后立即本地 `git commit` + 下游交棒目标」**置顶**放在 `task` 最前部。",
+                input.deliverablesDir
+                  ? `- **专属交付目录（评审报告 / 架构方案）**：请将评审报告与方案文档写入独立交付目录 \`${input.deliverablesDir}\`。`
+                  : "",
+              ].filter(Boolean).join("\n")
+              : isReadOnlyTester
+                ? [
+                  `- **独立测试验证红线（可 \`test.execute\`，禁改源码）**：你当前具备独立测试执行权限（\`test.execute\`，${roleDisplayLabel(input.member.role)}），可在工作树内运行测试与性能校验命令，但未授权修改源码或提交代码（无 \`code.write\` / \`git.commit_local\`）；发现缺陷请附复现路径并 \`delegate\` 给研发修复。`,
+                  input.deliverablesDir
+                    ? `- **专属交付目录（测试报告 / 验活截图）**：请将测试报告写入独立交付目录 \`${input.deliverablesDir}\`。`
+                    : "",
+                ].filter(Boolean).join("\n")
+                : [
+                  `- **非研发只读代码红线（系统层已启守卫）**：你属于非研发职能（${roleDisplayLabel(input.member.role)}），可在当前代码仓工作树内**只读**查阅源码与定位问题，但**严禁修改、创建、删除工作树内的任何生产源码或配置文件，严禁执行项目构建或提交代码**（即使管理员要求“快速微调/不出高保真稿”，也只能给出精准修改要点并 \`delegate\` 给群内研发落地；越权修改会被系统自动回退）。`,
+                  "- **牵头派单精简与提交置顶纪律**：向研发派发 `delegate` 任务时，**严禁**以“避免并发争锁/等统一合入”为由要求研发暂不 commit 或先别提交；派单 `task` 须精简聚焦（长规格先落盘再传精确路径），并将「自测通过后立即本地 `git commit` + 下游交棒目标」**置顶**放在 `task` 最前部。",
+                  input.deliverablesDir
+                    ? `- **专属交付目录（交互稿 / 视觉原型 / PRD / 报告）**：请将 HTML 交互稿、视觉原型、PRD 或评审文档直接写入独立交付目录 \`${input.deliverablesDir}\`（位于 Git 工作树之外），管理员可在群文件「交付物」标签页直接预览下载。`
+                    : "",
+                ].filter(Boolean).join("\n"),
+        resourceScopeNote,
+        actionCapabilityNote,
         "- **零冗余热身**：进入群任务直接瞄准目标代码/问题；**严禁**开局通读 `brainstorming`、`writing-plans` 等长流程 skill，也不要反复重复 `cat AGENTS.md` / `AGENTS.local.md` 或做无关的 `git pull` / 全仓目录遍历。",
         "- **同回合工具执行铁律**：需要读文件、改代码、跑测试或构建时，**严禁**仅输出“先看/现在跑/接下来…”等过渡旁白就结束回合；必须在同回合内直接调用工具拿到结果后再汇报。",
         "- **精准定点读取**：优先用 `rg` 精准定位符号，或直接按队友提供的文件路径与行段读取，避免整文件反复重读与无效命令堆砌。",
@@ -661,8 +722,12 @@ export function buildGroupChatStaticInstructions(input: {
       ? [
         "## 群聊低消耗协作准则",
         isImplementerRole
-          ? "- 直奔问题与目标文件，禁止开局通读无关长流程 skill 或重复全仓扫描；常规回复控制在 200~400 字内，结论先行。自测通过后立即仅针对本次改动（含新增文件）执行本地 `git commit` 并附提交号，未 commit 前不宣称完成，禁自 `git push`。"
-          : `- 你属于非研发职能（${roleDisplayLabel(input.member.role)}），仅可只读查阅代码，严禁修改工作树源码或执行构建；交付物请写入独立交付目录${input.deliverablesDir ? `（\`${input.deliverablesDir}\`）` : ""}。`,
+          ? canCommitLocal
+            ? "- 直奔问题与目标文件，禁止开局通读无关长流程 skill 或重复全仓扫描；常规回复控制在 200~400 字内，结论先行。自测通过后立即仅针对本次改动（含新增文件）执行本地 `git commit` 并附提交号，未 commit 前不宣称完成，禁自 `git push`。"
+            : "- 直奔问题与目标文件，完成修改与验证后交由具备本地提交权限的成员执行 `git commit`，禁自 `git push`。"
+          : hasDeliveryWithoutWrite
+            ? `- 你当前具备 ${deliveryCapabilitiesLabel} 交付权限，但未授权修改工作树生产源码；核查发现源码问题请交由群内研发落地。`
+            : `- 你属于非研发职能（${roleDisplayLabel(input.member.role)}），仅可只读查阅代码，严禁修改工作树源码或执行构建；交付物请写入独立交付目录${input.deliverablesDir ? `（\`${input.deliverablesDir}\`）` : ""}。`,
         "- 需要读文件或执行命令时，严禁仅输出“先看/现在跑/接下来…”等旁白，必须同回合调用工具拿到结果后再汇报。",
         "- 若问题与你的职责无关或无实质补充，只输出 `[PASS]`。",
       ]

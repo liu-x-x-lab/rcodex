@@ -28,6 +28,11 @@ import {
   isBotGroupProgressMessage,
   mapWithConcurrency,
   normalizeMemberHandle,
+  normalizeBotGroupCapabilities,
+  normalizeBotGroupResourceScopes,
+  normalizeBotGroupSpecialties,
+  parseBotGroupCapabilityPolicyMode,
+  parseBotGroupPolicyVersion,
   parseBotGroupRole,
   parseBotGroupWorktreeMode,
   parseGlobalSettings,
@@ -341,9 +346,34 @@ function defaultMessageIndex(nowIso: string): BotGroupMessageIndex {
   };
 }
 
-/** 兼容读取历史上曾落盘旧字段（如 deployProfile / 旧编排字段）的 group.json。 */
+/**
+ * 严格校验已落盘成员权限扩展字段：
+ * 非法能力键、非数组 capabilities/resourceScopes 或非法 policyVersion 必须抛校验错拒绝生效，禁止静默降级或丢权。
+ */
+function normalizeStoredMember(raw: BotGroupMemberBinding): BotGroupMemberBinding {
+  const specialties = normalizeBotGroupSpecialties(raw.specialties, true);
+  const capabilities = normalizeBotGroupCapabilities(raw.capabilities, true);
+  const resourceScopes = normalizeBotGroupResourceScopes(raw.resourceScopes, true);
+  const policyVersion = parseBotGroupPolicyVersion(raw.policyVersion, true);
+  return {
+    botId: raw.botId,
+    role: raw.role,
+    handle: raw.handle,
+    focus: raw.focus,
+    ...(specialties ? { specialties } : {}),
+    ...(capabilities !== undefined ? { capabilities } : {}),
+    ...(resourceScopes !== undefined ? { resourceScopes } : {}),
+    ...(policyVersion !== undefined ? { policyVersion } : {}),
+  };
+}
+
+/** 兼容读取历史上曾落盘旧字段（如 deployProfile / 旧编排字段）的 group.json；策略字段非法时直接拒绝生效。 */
 function normalizeStoredGroupConfig(raw: BotGroupConfig | undefined): BotGroupConfig | undefined {
   if (!raw || typeof raw !== "object") return undefined;
+  const capabilityPolicyMode =
+    raw.capabilityPolicyMode !== undefined
+      ? parseBotGroupCapabilityPolicyMode(raw.capabilityPolicyMode)
+      : undefined;
   return {
     id: raw.id,
     name: raw.name,
@@ -363,7 +393,8 @@ function normalizeStoredGroupConfig(raw: BotGroupConfig | undefined): BotGroupCo
     ...(typeof raw.managedDataRoot === "string" && raw.managedDataRoot.trim() && path.isAbsolute(raw.managedDataRoot.trim())
       ? { managedDataRoot: path.resolve(raw.managedDataRoot.trim()) }
       : {}),
-    members: Array.isArray(raw.members) ? raw.members : [],
+    ...(capabilityPolicyMode !== undefined ? { capabilityPolicyMode } : {}),
+    members: Array.isArray(raw.members) ? raw.members.map(normalizeStoredMember) : [],
     orchestration: parseOrchestrationConfig(raw.orchestration),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
@@ -372,6 +403,7 @@ function normalizeStoredGroupConfig(raw: BotGroupConfig | undefined): BotGroupCo
 
 function normalizeMembers(
   rawMembers: CreateBotGroupInput["members"],
+  existingMembers?: readonly BotGroupMemberBinding[],
 ): BotGroupMemberBinding[] {
   if (!Array.isArray(rawMembers) || rawMembers.length === 0) {
     throw new BotGroupValidationError("研发群至少需要包含 1 名成员", "botgroup_members_required", 400);
@@ -383,6 +415,9 @@ function normalizeMembers(
       400,
     );
   }
+  const existingByBotId = new Map<string, BotGroupMemberBinding>(
+    (existingMembers ?? []).map((member) => [member.botId.toLowerCase(), member]),
+  );
   const seenBotIds = new Set<string>();
   const usedHandles = new Set<string>();
   const members: BotGroupMemberBinding[] = [];
@@ -408,11 +443,29 @@ function normalizeMembers(
     }
     usedHandles.add(handle.toLowerCase());
 
+    // 旧客户端全量更新成员列表时可能未携带新权限扩展字段，必须保留该成员既有显式授权，防止只读 dev 恢复写权限。
+    const prev = existingByBotId.get(botId);
+    const specialties = item.specialties !== undefined
+      ? normalizeBotGroupSpecialties(item.specialties, true)
+      : prev?.specialties;
+    const capabilities = item.capabilities !== undefined
+      ? normalizeBotGroupCapabilities(item.capabilities, true)
+      : prev?.capabilities;
+    const resourceScopes = item.resourceScopes !== undefined
+      ? normalizeBotGroupResourceScopes(item.resourceScopes, true)
+      : prev?.resourceScopes;
+    const policyVersion = item.policyVersion !== undefined
+      ? parseBotGroupPolicyVersion(item.policyVersion, true)
+      : prev?.policyVersion;
     members.push({
       botId,
       role,
       handle,
       focus: String(item.focus ?? "").trim().slice(0, 300),
+      ...(specialties ? { specialties } : {}),
+      ...(capabilities !== undefined ? { capabilities } : {}),
+      ...(resourceScopes !== undefined ? { resourceScopes } : {}),
+      ...(policyVersion !== undefined ? { policyVersion } : {}),
     });
   }
 
@@ -620,11 +673,24 @@ export class BotGroupStore {
     await this.ensureRoot();
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true }).catch(() => []);
     const groupDirs = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith("_"));
-    const loaded = await mapWithConcurrency(groupDirs, 16, async (entry) =>
-      normalizeStoredGroupConfig(
-        await readJsonFile<BotGroupConfig>(path.join(this.rootDir, entry.name, "group.json")),
-      ),
-    );
+    const loaded = await mapWithConcurrency(groupDirs, 16, async (entry) => {
+      try {
+        return normalizeStoredGroupConfig(
+          await readJsonFile<BotGroupConfig>(path.join(this.rootDir, entry.name, "group.json")),
+        );
+      } catch (error) {
+        if (error instanceof BotGroupValidationError) {
+          // 策略配置非法时拒绝生效且不降级为 shadow，记录错误并跳过损坏群以免拖垮其他群。
+          console.error("[botgroup-store-invalid-policy]", JSON.stringify({
+            groupDir: entry.name,
+            code: error.code,
+            message: error.message,
+          }));
+          return undefined;
+        }
+        throw error;
+      }
+    });
     const groups = loaded.filter((cfg): cfg is BotGroupConfig => Boolean(cfg));
     for (const cfg of groups) {
       this.rememberGroupManagedRoot(cfg);
@@ -689,6 +755,9 @@ export class BotGroupStore {
       enabled: input.enabled !== false,
       ...(sourceBlueprintId ? { sourceBlueprintId } : {}),
       ...(managedDataRoot ? { managedDataRoot } : {}),
+      ...(input.capabilityPolicyMode !== undefined
+        ? { capabilityPolicyMode: parseBotGroupCapabilityPolicyMode(input.capabilityPolicyMode) }
+        : {}),
       members: normalizeMembers(input.members),
       orchestration: parseOrchestrationConfig(input.orchestration),
       createdAt: nowIso,
@@ -743,7 +812,14 @@ export class BotGroupStore {
         : existing.description,
       ...(workspacePath ? { workspacePath, worktreeMode: nextWorktreeMode } : { workspacePath: undefined, worktreeMode: undefined }),
       enabled: input.enabled !== undefined ? Boolean(input.enabled) : existing.enabled,
-      members: input.members !== undefined ? normalizeMembers(input.members) : existing.members,
+      ...(input.capabilityPolicyMode !== undefined
+        ? { capabilityPolicyMode: parseBotGroupCapabilityPolicyMode(input.capabilityPolicyMode) }
+        : existing.capabilityPolicyMode !== undefined
+          ? { capabilityPolicyMode: existing.capabilityPolicyMode }
+          : {}),
+      members: input.members !== undefined
+        ? normalizeMembers(input.members, existing.members)
+        : existing.members,
       orchestration: input.orchestration !== undefined
         ? parseOrchestrationConfig(input.orchestration, existing.orchestration)
         : existing.orchestration,

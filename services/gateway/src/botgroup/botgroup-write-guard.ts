@@ -3,12 +3,18 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import type {
-  BotGroupGitChangeCommit,
-  BotGroupGitChangeFile,
-  BotGroupGitChangesMeta,
-  BotGroupGitCommitState,
-  BotGroupRole,
+import {
+  normalizeBotGroupCapabilities,
+  normalizeBotGroupResourceScopes,
+  parseBotGroupCapabilityPolicyMode,
+  type BotGroupCapability,
+  type BotGroupCapabilityPolicyMode,
+  type BotGroupGitChangeCommit,
+  type BotGroupGitChangeFile,
+  type BotGroupGitChangesMeta,
+  type BotGroupGitCommitState,
+  type BotGroupMemberBinding,
+  type BotGroupRole,
 } from "./botgroup-types.js";
 
 const execFileAsync = promisify(execFile);
@@ -41,6 +47,772 @@ export interface UnauthorizedWriteGuardResult {
   headChanged: boolean;
 }
 
+/**
+ * 老配置缺省 capabilities（undefined）时的 role 兼容推导集合。
+ * 安全红线：严禁自动新增 git.push_feature / pr.create / deploy.production。
+ */
+const LEGACY_ROLE_CAPABILITIES: Record<BotGroupRole, readonly BotGroupCapability[]> = {
+  dev: [
+    "code.write",
+    "code.review",
+    "test.execute",
+    "artifact.write",
+    "git.commit_local",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  ops: [
+    "code.write",
+    "code.review",
+    "test.execute",
+    "artifact.write",
+    "git.commit_local",
+    "deploy.verify",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  lead: [
+    "code.review",
+    "artifact.write",
+    "deploy.verify",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  reviewer: [
+    "code.review",
+    "artifact.write",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  specialist: [
+    "artifact.write",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+};
+
+/**
+ * 新配置显式推荐权限模板（面向 enforced 模式迁移与配置示例）：
+ * - ops_delivery 显式排除 code.write 与 git.commit_local；
+ * - architect_readonly 显式排除 code.write 与 git.commit_local；
+ * - qa_tester 独立持有 test.execute，不具备源码写权。
+ */
+export const RECOMMENDED_PROFILE_CAPABILITIES = {
+  lead: [
+    "code.review",
+    "artifact.write",
+    "deploy.verify",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  dev_implementer: [
+    "code.write",
+    "code.review",
+    "test.execute",
+    "artifact.write",
+    "git.commit_local",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  architect_readonly: [
+    "code.review",
+    "artifact.write",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  ops_delivery: [
+    "code.review",
+    "artifact.write",
+    "git.push_feature",
+    "pr.create",
+    "deploy.verify",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  qa_tester: [
+    "test.execute",
+    "artifact.write",
+    "deploy.verify",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+  designer: [
+    "artifact.write",
+    "orchestrate.delegate",
+    "approval.request",
+  ],
+} as const satisfies Record<string, readonly BotGroupCapability[]>;
+
+export interface ResolvedMemberCapabilities {
+  policyMode: BotGroupCapabilityPolicyMode;
+  source: "explicit" | "legacy_role";
+  capabilities: ReadonlySet<BotGroupCapability>;
+  legacyCapabilities: ReadonlySet<BotGroupCapability>;
+  /** 实际生效的能力集合：shadow 模式恒等于 legacyCapabilities；enforced 模式按显式能力执行。 */
+  effectiveCapabilities: ReadonlySet<BotGroupCapability>;
+  /** 显式配置与旧 role 推导存在差异时返回结构化 diff（不含任何敏感信息）。 */
+  shadowDiff: {
+    added: BotGroupCapability[];
+    removed: BotGroupCapability[];
+  } | null;
+}
+
+/**
+ * 统一成员权限解析器（角色 / 职能 / 权限三元分离唯一真源）：
+ * - 老配置 capabilities === undefined 时按 role 推导兼容集合（不新增高危远端/发布权限）；
+ * - 新配置显式 capabilities: [] 代表零授权，严禁回退到 role 默认值；
+ * - 非法 policyMode 或非法 capabilities 必须抛 BotGroupValidationError 拒绝生效，严禁静默降级为 shadow 或回退扩权；
+ * - 身份文件、模型输出或队友派单均不可在此扩权。
+ */
+export function resolveMemberCapabilities(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): ResolvedMemberCapabilities {
+  const policyMode = parseBotGroupCapabilityPolicyMode(groupPolicyMode, "shadow");
+  const legacyCapabilities = new Set<BotGroupCapability>(
+    LEGACY_ROLE_CAPABILITIES[member.role] ?? [],
+  );
+  const normalizedExplicit = normalizeBotGroupCapabilities(member.capabilities, true);
+  const isExplicit = normalizedExplicit !== undefined;
+  const capabilities = isExplicit
+    ? new Set<BotGroupCapability>(normalizedExplicit)
+    : new Set<BotGroupCapability>(legacyCapabilities);
+
+  const added: BotGroupCapability[] = [];
+  const removed: BotGroupCapability[] = [];
+  if (isExplicit) {
+    for (const cap of capabilities) {
+      if (!legacyCapabilities.has(cap)) added.push(cap);
+    }
+    for (const cap of legacyCapabilities) {
+      if (!capabilities.has(cap)) removed.push(cap);
+    }
+  }
+  const shadowDiff = added.length > 0 || removed.length > 0
+    ? { added, removed }
+    : null;
+
+  return {
+    policyMode,
+    source: isExplicit ? "explicit" : "legacy_role",
+    capabilities,
+    legacyCapabilities,
+    effectiveCapabilities: policyMode === "enforced" ? capabilities : legacyCapabilities,
+    shadowDiff,
+  };
+}
+
+export interface CapabilityGateDecision {
+  allowed: boolean;
+  code: "capability_denied" | null;
+  statusCode: 200 | 403;
+  capability: BotGroupCapability;
+  policyMode: BotGroupCapabilityPolicyMode;
+  source: "explicit" | "legacy_role";
+  /** shadow 模式下当前放行但切换 enforced 后将被拒绝时为 true，供外层记录灰度差异。 */
+  shadowDenied: boolean;
+  reason: string | null;
+}
+
+/**
+ * 统一能力门禁判定函数：
+ * - enforced 模式下缺少对应 capability 时硬拒绝并返回 capability_denied / 403；
+ * - shadow 模式下沿用旧 role 推导，同时标记 shadowDenied 供日志观测。
+ */
+export function evaluateMemberCapabilityGate(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  capability: BotGroupCapability,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): CapabilityGateDecision {
+  const resolved = resolveMemberCapabilities(member, groupPolicyMode);
+  const hasEffective = resolved.effectiveCapabilities.has(capability);
+  const hasExplicit = resolved.capabilities.has(capability);
+  const shadowDenied = resolved.policyMode === "shadow" && hasEffective && !hasExplicit;
+
+  if (!hasEffective) {
+    return {
+      allowed: false,
+      code: "capability_denied",
+      statusCode: 403,
+      capability,
+      policyMode: resolved.policyMode,
+      source: resolved.source,
+      shadowDenied: false,
+      reason: `成员缺少 ${capability} 权限`,
+    };
+  }
+  return {
+    allowed: true,
+    code: null,
+    statusCode: 200,
+    capability,
+    policyMode: resolved.policyMode,
+    source: resolved.source,
+    shadowDenied,
+    reason: null,
+  };
+}
+
+export function hasMemberCapability(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  capability: BotGroupCapability,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return resolveMemberCapabilities(member, groupPolicyMode).effectiveCapabilities.has(capability);
+}
+
+export function canMemberWriteCode(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "code.write", groupPolicyMode);
+}
+
+export function canMemberCommitLocal(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "git.commit_local", groupPolicyMode);
+}
+
+export function canMemberPushFeature(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "git.push_feature", groupPolicyMode);
+}
+
+export function canMemberCreatePr(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "pr.create", groupPolicyMode);
+}
+
+export function canMemberReviewCode(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "code.review", groupPolicyMode);
+}
+
+export function canMemberExecuteTest(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "test.execute", groupPolicyMode);
+}
+
+export function canMemberVerifyDeploy(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "deploy.verify", groupPolicyMode);
+}
+
+export function canMemberDeployProduction(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "deploy.production", groupPolicyMode);
+}
+
+export function canMemberDelegate(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "orchestrate.delegate", groupPolicyMode);
+}
+
+export function canMemberRequestApproval(
+  member: Pick<BotGroupMemberBinding, "role" | "capabilities">,
+  groupPolicyMode: BotGroupCapabilityPolicyMode = "shadow",
+): boolean {
+  return hasMemberCapability(member, "approval.request", groupPolicyMode);
+}
+
+export interface ResourceScopeTarget {
+  repo?: string;
+  branch?: string;
+  paths?: readonly string[];
+}
+
+export interface ResourceScopeCheckResult {
+  allowed: boolean;
+  code: "capability_denied" | null;
+  statusCode: 200 | 403;
+  matchedScopes: string[];
+  violatedTargets: string[];
+  reason: string | null;
+}
+
+/** 归一化受检相对路径并防御 `..` 路径穿越或绝对路径逃逸。 */
+function normalizeScopedRelativePath(rawPath: string): string | null {
+  const replaced = rawPath.trim().replace(/\\/g, "/");
+  if (!replaced || replaced.startsWith("/") || /^[A-Za-z]:\//.test(replaced)) {
+    return null;
+  }
+  const segments = replaced.split("/").filter((seg) => seg !== "" && seg !== ".");
+  if (segments.length === 0) return null;
+  for (const seg of segments) {
+    if (seg === "..") return null;
+  }
+  return segments.join("/");
+}
+
+function escapeRegExpChar(ch: string): string {
+  return ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 线性受限通配符匹配器：
+ * - path 维度启用 slashSensitive（`*` 匹配单段，`**` 跨目录段）；
+ * - repo / branch 维度允许 `*` 匹配任意字符序列（符合 Git refspec `fix/*` 习惯）。
+ */
+function matchScopedWildcard(pattern: string, value: string, slashSensitive: boolean): boolean {
+  const cleanPattern = pattern.trim();
+  if (!cleanPattern) return false;
+  if (cleanPattern === "*" && !slashSensitive) return true;
+  if (cleanPattern === "**") return true;
+  let regexSrc = "^";
+  for (let i = 0; i < cleanPattern.length; i += 1) {
+    const ch = cleanPattern[i]!;
+    if (ch === "*") {
+      if (cleanPattern[i + 1] === "*") {
+        // 兼容 `dir/**` 匹配 dir 下任意层级（含直接子文件）
+        if (slashSensitive && cleanPattern[i + 2] === "/") {
+          regexSrc += "(?:.*/)?";
+          i += 2;
+        } else {
+          regexSrc += ".*";
+          i += 1;
+        }
+      } else {
+        regexSrc += slashSensitive ? "[^/]*" : ".*";
+      }
+    } else if (ch === "?") {
+      regexSrc += slashSensitive ? "[^/]" : ".";
+    } else {
+      regexSrc += escapeRegExpChar(ch);
+    }
+  }
+  regexSrc += "$";
+  return new RegExp(regexSrc).test(value);
+}
+
+/**
+ * 成员 resourceScopes 基础路径 / 仓库 / 分支匹配校验纯函数：
+ * - resourceScopes === undefined：兼容未配置作用域的老配置，放行；
+ * - resourceScopes: []（显式空数组）：拒绝所有受控资源操作，不放行；
+ * - 规则格式支持 `repo:<pattern>`、`branch:<pattern>`、`path:<pattern>` 及无前缀相对路径；
+ * - 所有已配置维度均须命中，无匹配 scope 时拒绝越界并返回 capability_denied / 403。
+ */
+export function evaluateMemberResourceScope(
+  resourceScopes: readonly string[] | undefined,
+  target: ResourceScopeTarget,
+  options: { checkPathsOnlyWhenProvided?: boolean } = {},
+): ResourceScopeCheckResult {
+  if (resourceScopes === undefined) {
+    return {
+      allowed: true,
+      code: null,
+      statusCode: 200,
+      matchedScopes: [],
+      violatedTargets: [],
+      reason: null,
+    };
+  }
+
+  const normalizedScopes = normalizeBotGroupResourceScopes(resourceScopes, true) ?? [];
+  if (normalizedScopes.length === 0) {
+    return {
+      allowed: false,
+      code: "capability_denied",
+      statusCode: 403,
+      matchedScopes: [],
+      violatedTargets: ["<empty_resource_scopes>"],
+      reason: "成员 resourceScopes 为空数组，拒绝所有受控资源操作。",
+    };
+  }
+
+  const repoRules: Array<{ raw: string; pattern: string }> = [];
+  const branchRules: Array<{ raw: string; pattern: string }> = [];
+  const pathRules: Array<{ raw: string; pattern: string }> = [];
+  let hasGlobalWildcard = false;
+  let hasUnrecognizedRule = false;
+
+  for (const scope of normalizedScopes) {
+    if (scope === "*") {
+      hasGlobalWildcard = true;
+      continue;
+    }
+    const colonIdx = scope.indexOf(":");
+    if (colonIdx > 0) {
+      const prefix = scope.slice(0, colonIdx).toLowerCase();
+      const pattern = scope.slice(colonIdx + 1).trim();
+      if (!pattern) {
+        hasUnrecognizedRule = true;
+        continue;
+      }
+      if (prefix === "repo") {
+        repoRules.push({ raw: scope, pattern });
+      } else if (prefix === "branch") {
+        branchRules.push({ raw: scope, pattern });
+      } else if (prefix === "path") {
+        pathRules.push({ raw: scope, pattern: pattern.replace(/\\/g, "/").replace(/^\.\//, "") });
+      } else {
+        hasUnrecognizedRule = true;
+      }
+    } else {
+      pathRules.push({ raw: scope, pattern: scope.replace(/\\/g, "/").replace(/^\.\//, "") });
+    }
+  }
+
+  if (hasGlobalWildcard && normalizedScopes.length === 1) {
+    // 仅当显式仅配置单个 "*" 时才视为全局放行；即便如此，仍对显式传入的 paths 执行穿越防御校验。
+    if (target.paths && target.paths.length > 0) {
+      const invalidPaths: string[] = [];
+      for (const rawPath of target.paths) {
+        if (!normalizeScopedRelativePath(rawPath)) {
+          invalidPaths.push(`path:${rawPath}`);
+        }
+      }
+      if (invalidPaths.length > 0) {
+        return {
+          allowed: false,
+          code: "capability_denied",
+          statusCode: 403,
+          matchedScopes: [],
+          violatedTargets: invalidPaths,
+          reason: `操作路径包含非法绝对路径或穿越段：${invalidPaths.join("、")}`,
+        };
+      }
+    }
+    return {
+      allowed: true,
+      code: null,
+      statusCode: 200,
+      matchedScopes: ["*"],
+      violatedTargets: [],
+      reason: null,
+    };
+  }
+
+  if (repoRules.length === 0 && branchRules.length === 0 && pathRules.length === 0) {
+    return {
+      allowed: false,
+      code: "capability_denied",
+      statusCode: 403,
+      matchedScopes: [],
+      violatedTargets: [hasUnrecognizedRule ? "<unrecognized_scope>" : "<no_matching_scope>"],
+      reason: "成员 resourceScopes 无可匹配的仓库、分支或路径规则。",
+    };
+  }
+
+  const matched = new Set<string>();
+  const violatedTargets: string[] = [];
+
+  if (repoRules.length > 0) {
+    const repoRaw = target.repo?.trim();
+    if (!repoRaw) {
+      violatedTargets.push("repo:<missing>");
+    } else {
+      const repoCandidates = new Set<string>([repoRaw, path.basename(repoRaw)]);
+      let repoMatched = false;
+      for (const rule of repoRules) {
+        for (const candidate of repoCandidates) {
+          if (matchScopedWildcard(rule.pattern, candidate, false)) {
+            matched.add(rule.raw);
+            repoMatched = true;
+          }
+        }
+      }
+      if (!repoMatched) {
+        violatedTargets.push(`repo:${repoRaw}`);
+      }
+    }
+  }
+
+  if (branchRules.length > 0) {
+    const branchRaw = target.branch?.trim();
+    if (!branchRaw) {
+      violatedTargets.push("branch:<missing>");
+    } else {
+      let branchMatched = false;
+      for (const rule of branchRules) {
+        if (matchScopedWildcard(rule.pattern, branchRaw, false)) {
+          matched.add(rule.raw);
+          branchMatched = true;
+        }
+      }
+      if (!branchMatched) {
+        violatedTargets.push(`branch:${branchRaw}`);
+      }
+    }
+  }
+
+  if (pathRules.length > 0) {
+    if (target.paths === undefined) {
+      // 回合前预检仅验证 repo/branch 维度时允许延后到回合后路径检查；普通直接校验缺少 paths 时拒绝放行。
+      if (!options.checkPathsOnlyWhenProvided) {
+        violatedTargets.push("path:<missing>");
+      }
+    } else if (target.paths.length === 0) {
+      if (!options.checkPathsOnlyWhenProvided) {
+        violatedTargets.push("path:<empty>");
+      }
+    } else {
+      for (const rawPath of target.paths) {
+        const cleanPath = normalizeScopedRelativePath(rawPath);
+        if (!cleanPath) {
+          violatedTargets.push(`path:${rawPath}`);
+          continue;
+        }
+        let pathMatched = false;
+        for (const rule of pathRules) {
+          if (matchScopedWildcard(rule.pattern, cleanPath, true)) {
+            matched.add(rule.raw);
+            pathMatched = true;
+          }
+        }
+        if (!pathMatched) {
+          violatedTargets.push(`path:${cleanPath}`);
+        }
+      }
+    }
+  }
+
+  if (violatedTargets.length > 0) {
+    return {
+      allowed: false,
+      code: "capability_denied",
+      statusCode: 403,
+      matchedScopes: Array.from(matched),
+      violatedTargets,
+      reason: `操作目标越出成员 resourceScopes 授权范围：${violatedTargets.join("、")}`,
+    };
+  }
+
+  return {
+    allowed: true,
+    code: null,
+    statusCode: 200,
+    matchedScopes: Array.from(matched),
+    violatedTargets: [],
+    reason: null,
+  };
+}
+
+export interface ResourceScopeWriteGuardResult {
+  detected: boolean;
+  code: "capability_denied" | null;
+  statusCode: 200 | 403;
+  violatedPaths: string[];
+  committedViolatedPaths: string[];
+  revertedPaths: string[];
+  unrevertedPaths: string[];
+  headChanged: boolean;
+  reason: string | null;
+}
+
+/**
+ * enforced 模式下检查研发成员本轮实际触碰的文件（含未提交改动与回合内新增 git commit 改动）是否越出 resourceScopes：
+ * - 回合后实采当前 HEAD 分支，防回合内切分支绕过；
+ * - 同步检查 `before.headSha..after.headSha` 提交差异，防越界修改后立即 git commit 绕过；
+ * - 对未提交的越界新增文件按 allowRevert 决定是否自动回退（并发研发时 allowRevert=false 禁止误删队友代码）；
+ * - 工作树核验异常时 fail-closed 返回 capability_denied / 403，严禁静默放行。
+ */
+export async function inspectAndGuardResourceScopeWrites(input: {
+  workspacePath: string;
+  before: GitWriteSnapshot | null;
+  resourceScopes: readonly string[] | undefined;
+  repo?: string;
+  branch?: string;
+  allowRevert: boolean;
+}): Promise<ResourceScopeWriteGuardResult> {
+  if (input.resourceScopes === undefined) {
+    return {
+      detected: false,
+      code: null,
+      statusCode: 200,
+      violatedPaths: [],
+      committedViolatedPaths: [],
+      revertedPaths: [],
+      unrevertedPaths: [],
+      headChanged: false,
+      reason: null,
+    };
+  }
+  if (!input.before) {
+    return {
+      detected: true,
+      code: "capability_denied",
+      statusCode: 403,
+      violatedPaths: [],
+      committedViolatedPaths: [],
+      revertedPaths: [],
+      unrevertedPaths: [],
+      headChanged: false,
+      reason: "缺失回合前 Git 快照，无法完成 resourceScopes 越界核验（拒绝静默放行）。",
+    };
+  }
+  const after = await captureGitWriteSnapshot(input.workspacePath);
+  if (!after) {
+    return {
+      detected: true,
+      code: "capability_denied",
+      statusCode: 403,
+      violatedPaths: [],
+      committedViolatedPaths: [],
+      revertedPaths: [],
+      unrevertedPaths: [],
+      headChanged: false,
+      reason: "回合后 Git 工作树快照采集失败，无法完成 resourceScopes 越界核验（拒绝静默放行）。",
+    };
+  }
+
+  const { newlyDirtied, modifiedPreexisting } = diffSnapshotsForTouched(input.before, after);
+  const dirtyTouched = [...newlyDirtied, ...modifiedPreexisting];
+  const headChanged = Boolean(
+    input.before.headSha && after.headSha && input.before.headSha !== after.headSha,
+  );
+
+  // 逐提交收集 before.headSha..after.headSha 区间内全部触碰路径（覆盖“中途提交越界文件后又删回/恢复”的绕过场景）
+  const committedPathSetRaw = new Set<string>();
+  if (headChanged) {
+    try {
+      const [diffRaw, logRaw] = await Promise.all([
+        runGitCommand(
+          ["-c", "core.quotepath=false", "diff", "--name-only", "-z", `${input.before.headSha}..${after.headSha}`],
+          after.repoRoot,
+        ),
+        runGitCommand(
+          ["-c", "core.quotepath=false", "log", "-m", "--format=", "--name-only", "-z", `${input.before.headSha}..${after.headSha}`],
+          after.repoRoot,
+        ),
+      ]);
+      for (const rawOutput of [diffRaw, logRaw]) {
+        for (const token of rawOutput.split("\0")) {
+          // git log --format= --name-only -z 在多提交之间可能附带前导/尾随换行符，需去除边界换行
+          const clean = token.replace(/^[\r\n]+|[\r\n]+$/g, "").trim();
+          if (clean) committedPathSetRaw.add(clean);
+        }
+      }
+    } catch {
+      return {
+        detected: true,
+        code: "capability_denied",
+        statusCode: 403,
+        violatedPaths: [],
+        committedViolatedPaths: [],
+        revertedPaths: [],
+        unrevertedPaths: [],
+        headChanged: true,
+        reason: "回合内 HEAD 发生变化且提交历史差异核验失败，拒绝静默放行。",
+      };
+    }
+  }
+  const committedPaths = Array.from(committedPathSetRaw);
+
+  const allPathSet = new Set<string>([
+    ...dirtyTouched.map((entry) => entry.relPath),
+    ...committedPaths,
+  ]);
+  if (allPathSet.size === 0 && !headChanged) {
+    return {
+      detected: false,
+      code: null,
+      statusCode: 200,
+      violatedPaths: [],
+      committedViolatedPaths: [],
+      revertedPaths: [],
+      unrevertedPaths: [],
+      headChanged: false,
+      reason: null,
+    };
+  }
+
+  // 优先实采当前 HEAD 实际分支，防止回合内切到未授权分支后沿用回合前旧分支名绕过
+  const liveBranchRaw = await runGitCommand(["rev-parse", "--abbrev-ref", "HEAD"], after.repoRoot)
+    .then((s) => s.trim())
+    .catch(() => "");
+  const branch = liveBranchRaw || input.branch;
+  const repo = input.repo ?? path.basename(after.repoRoot);
+  const allPaths = Array.from(allPathSet);
+  const check = evaluateMemberResourceScope(
+    input.resourceScopes,
+    {
+      repo,
+      ...(branch ? { branch } : {}),
+      ...(allPaths.length > 0 ? { paths: allPaths } : {}),
+    },
+    ...(allPaths.length === 0 ? [{ checkPathsOnlyWhenProvided: true }] : []),
+  );
+  if (check.allowed) {
+    return {
+      detected: false,
+      code: null,
+      statusCode: 200,
+      violatedPaths: [],
+      committedViolatedPaths: [],
+      revertedPaths: [],
+      unrevertedPaths: [],
+      headChanged,
+      reason: null,
+    };
+  }
+
+  const violatedPathSet = new Set<string>();
+  const nonPathViolation = check.violatedTargets.some((t) => !t.startsWith("path:"));
+  if (nonPathViolation) {
+    for (const p of allPaths) violatedPathSet.add(p);
+  } else {
+    for (const target of check.violatedTargets) {
+      if (target.startsWith("path:")) {
+        violatedPathSet.add(target.slice("path:".length));
+      }
+    }
+  }
+
+  const committedPathSet = new Set(committedPaths);
+  const committedViolatedPaths = committedPaths.filter((p) => violatedPathSet.has(p));
+  const revertedPaths: string[] = [];
+  const unrevertedPathSet = new Set<string>(committedViolatedPaths);
+
+  for (const entry of modifiedPreexisting) {
+    if (violatedPathSet.has(entry.relPath)) {
+      unrevertedPathSet.add(entry.relPath);
+    }
+  }
+  for (const entry of newlyDirtied) {
+    if (!violatedPathSet.has(entry.relPath)) continue;
+    if (input.allowRevert) {
+      const ok = await revertSingleNewEntry(after.repoRoot, entry);
+      if (ok) revertedPaths.push(entry.relPath);
+      else unrevertedPathSet.add(entry.relPath);
+    } else {
+      unrevertedPathSet.add(entry.relPath);
+    }
+  }
+  // 若非路径维度越界且有已提交文件但未被上述遍历覆盖，全部记入 unreverted
+  for (const p of violatedPathSet) {
+    if (committedPathSet.has(p)) unrevertedPathSet.add(p);
+  }
+
+  return {
+    detected: true,
+    code: "capability_denied",
+    statusCode: 403,
+    violatedPaths: Array.from(violatedPathSet),
+    committedViolatedPaths,
+    revertedPaths,
+    unrevertedPaths: Array.from(unrevertedPathSet),
+    headChanged,
+    reason: check.reason,
+  };
+}
+
+/** @deprecated 请改用 resolveMemberCapabilities / canMemberWriteCode。 */
 export function isImplementerGroupRole(role: BotGroupRole): boolean {
   return role === "dev" || role === "ops";
 }

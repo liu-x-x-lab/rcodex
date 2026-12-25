@@ -20,6 +20,9 @@ export interface BotGroupActionContext {
   nameByBotId: Map<string, string>;
   allowDelegate: boolean;
   allowAskUser: boolean;
+  /** enforced 模式下因缺少 orchestrate.delegate / approval.request 被拒时标记，以返回 capability_denied / 403。 */
+  delegateCapabilityDenied?: boolean;
+  askUserCapabilityDenied?: boolean;
   /** 与仲裁器共用纯函数计算的可委派目标白名单，供工具层同步预检。 */
   allowedTargetBotIds?: ReadonlySet<string>;
   /** 本轮允许委派的最大目标数（min(3, remainingHops)）。 */
@@ -39,6 +42,7 @@ export type BotGroupAction =
 /** MCP 动作拒绝原因只保留安全枚举，供同回合补偿与诊断使用。 */
 export type BotGroupActionToolRejection =
   | "invalid_scope"
+  | "capability_denied"
   | "delegate_not_allowed"
   | "ask_user_not_allowed"
   | "invalid_handoffs"
@@ -223,6 +227,19 @@ export class BotGroupActionToolPolicy {
     }
     if (operation === "botgroup_delegate") {
       if (!turn.allowDelegate) {
+        if (turn.delegateCapabilityDenied) {
+          this.recordRejection(turn, "capability_denied", {
+            operation: "botgroup_delegate",
+            targets: this.extractRejectedTargets(turn, args.handoffs, "capability_denied"),
+          });
+          return {
+            ok: false as const,
+            error: "capability_denied" as const,
+            statusCode: 403 as const,
+            capability: "orchestrate.delegate" as const,
+            allowedTargetBotIds: [],
+          };
+        }
         this.recordRejection(turn, "delegate_not_allowed", {
           operation: "botgroup_delegate",
           targets: this.extractRejectedTargets(turn, args.handoffs, "delegate_not_allowed"),
@@ -338,6 +355,15 @@ export class BotGroupActionToolPolicy {
       return { ok: false as const, error: "unknown_operation" as const };
     }
     if (!turn.allowAskUser) {
+      if (turn.askUserCapabilityDenied) {
+        this.recordRejection(turn, "capability_denied", { operation: "botgroup_ask_user" });
+        return {
+          ok: false as const,
+          error: "capability_denied" as const,
+          statusCode: 403 as const,
+          capability: "approval.request" as const,
+        };
+      }
       this.recordRejection(turn, "ask_user_not_allowed", { operation: "botgroup_ask_user" });
       return { ok: false as const, error: "ask_user_not_allowed" as const };
     }
