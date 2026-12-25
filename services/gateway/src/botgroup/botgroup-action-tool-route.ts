@@ -32,6 +32,7 @@ export class BotGroupActionToolRouteService {
       args as Record<string, unknown>,
     );
     if (result.error === "invalid_scope") return { statusCode: 400, body: result };
+    if (result.error === "capability_denied") return { statusCode: 403, body: result };
     return { statusCode: result.error === "unauthorized" ? 401 : 200, body: result };
   }
 }

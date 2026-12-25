@@ -153,10 +153,15 @@ import {
   type RefreshGroupWorktreeResult,
 } from "./botgroup-worktree.js";
 import {
+  canMemberVerifyDeploy,
+  canMemberWriteCode,
   captureGitWriteSnapshot,
   collectImplementerGitChanges,
+  evaluateMemberCapabilityGate,
+  evaluateMemberResourceScope,
+  inspectAndGuardResourceScopeWrites,
   inspectAndGuardUnauthorizedWrites,
-  isImplementerGroupRole,
+  resolveMemberCapabilities,
   type GitWriteSnapshot,
 } from "./botgroup-write-guard.js";
 import {
@@ -3587,6 +3592,7 @@ export class BotGroupService {
     workspacePath?: string;
     permissionMode: string;
     memberRole: string;
+    capabilitiesSignature?: string;
     identity: string;
     soul: string;
     skillsSignature: string;
@@ -3603,6 +3609,7 @@ export class BotGroupService {
           input.workspacePath ?? "",
           input.permissionMode,
           input.memberRole,
+          ...(input.capabilitiesSignature ? [input.capabilitiesSignature] : []),
           input.identity,
           input.soul,
           input.skillsSignature,
@@ -3765,7 +3772,9 @@ export class BotGroupService {
       const remainingHopsAtStart = this.deliveryCoordinator.getRemainingHops(group.id, primaryGeneration)
         ?? Math.max(0, maxAutonomousHops - primaryEffectiveHop);
       const allowedVerifyTargets = new Set(
-        availableMembers.filter((m) => m.role === "lead" || m.role === "ops").map((m) => m.botId),
+        availableMembers
+          .filter((m) => canMemberVerifyDeploy(m, group.capabilityPolicyMode))
+          .map((m) => m.botId),
       );
       const waveEligibility = delivery && scope ? {
         participantBotIds: delivery.w.participantBotIds,
@@ -3779,21 +3788,57 @@ export class BotGroupService {
         allowedVerifyTargets,
         wave: waveEligibility,
       });
+      const delegateCapGate = evaluateMemberCapabilityGate(
+        resolved.member,
+        "orchestrate.delegate",
+        group.capabilityPolicyMode,
+      );
+      const askUserCapGate = evaluateMemberCapabilityGate(
+        resolved.member,
+        "approval.request",
+        group.capabilityPolicyMode,
+      );
+      if (delegateCapGate.shadowDenied || askUserCapGate.shadowDenied) {
+        console.warn("[botgroup-capability-shadow-diff]", JSON.stringify({
+          groupId: group.id,
+          botId: resolved.bot.id,
+          role: resolved.member.role,
+          policyMode: "shadow",
+          wouldDenyCapabilities: [
+            ...(delegateCapGate.shadowDenied ? ["orchestrate.delegate"] : []),
+            ...(askUserCapGate.shadowDenied ? ["approval.request"] : []),
+          ],
+        }));
+      }
       const actionContext: BotGroupActionContext = {
         groupId: group.id,
         botId: resolved.bot.id,
         members: availableMembers,
         nameByBotId,
-        allowDelegate: !item.recoveryOnly && !item.todo?.planOnly && !parallel && remainingHopsAtStart > 0 && allowedTargetBotIds.size > 0,
-        allowAskUser: !parallel && !this.deliveryCoordinator.shouldDeferAskUserToFanIn(
+        allowDelegate: delegateCapGate.allowed && !item.recoveryOnly && !item.todo?.planOnly && !parallel && remainingHopsAtStart > 0 && allowedTargetBotIds.size > 0,
+        allowAskUser: askUserCapGate.allowed && !parallel && !this.deliveryCoordinator.shouldDeferAskUserToFanIn(
           group.id, primaryGeneration, resolved.bot.id, primaryEffectiveHop, primarySourceItems,
         ),
+        ...(!delegateCapGate.allowed ? { delegateCapabilityDenied: true } : {}),
+        ...(!askUserCapGate.allowed ? { askUserCapabilityDenied: true } : {}),
         allowedTargetBotIds,
         maxDelegateCount: Math.min(3, Math.max(0, remainingHopsAtStart)),
         origin: scope?.origin ?? (isScheduledGeneration ? "schedule" : "human"),
         allowedVerifyTargets,
         ...(waveEligibility ? { wave: waveEligibility } : {}),
       };
+      const resolvedMemberCapsForBootstrap = resolveMemberCapabilities(
+        resolved.member,
+        group.capabilityPolicyMode,
+      );
+      const capabilitiesSignature =
+        resolvedMemberCapsForBootstrap.policyMode === "enforced"
+          ? JSON.stringify({
+              mode: resolvedMemberCapsForBootstrap.policyMode,
+              caps: Array.from(resolvedMemberCapsForBootstrap.effectiveCapabilities).sort(),
+              scopes: resolved.member.resourceScopes ?? null,
+            })
+          : undefined;
       const staticInstructions = (item.todo?.planOnly ? "[TODO_AUTO_PLAN_ONLY] 只读分析并提请拍板，禁止写入、派发、推送或重启。\n" : "") + buildGroupChatStaticInstructions({
         group,
         member: resolved.member,
@@ -3814,6 +3859,7 @@ export class BotGroupService {
         workspacePath: effectiveWorkspace,
         permissionMode: item.todo?.planOnly ? "ask" : resolved.bot.permissionMode,
         memberRole: resolved.member.role,
+        ...(capabilitiesSignature ? { capabilitiesSignature } : {}),
         identity: resolved.coreFiles.identity.trim(),
         soul: resolved.coreFiles.soul.trim(),
         skillsSignature: formatBotGroupSkillsSignature(resolved.bot.skills),
@@ -4495,7 +4541,8 @@ export class BotGroupService {
       await persistTurnSession(turn, turnCountCurrent);
 
       const initialOutcome = await resolveTurnOutcome(turn);
-      if (initialOutcome.passed) {
+      let resourceScopeDenied = turn.resourceScopeDenied;
+      if (initialOutcome.passed && !resourceScopeDenied) {
         await outcome("passed");
         for (const gen of ctx.getActiveGenerations()) {
           if (ctx.isCancelled(gen)) continue;
@@ -4550,8 +4597,8 @@ export class BotGroupService {
         && !turn.toolAction
         && !repairableToolRejection,
       );
-      if (isHardToolRejected) {
-        // 无论是否 enforced 模式，工具层硬拒绝一律禁止正文块回落。
+      if (isHardToolRejected || resourceScopeDenied) {
+        // 无论是否 enforced 模式，工具层硬拒绝或 resourceScopes 越权（403）一律禁止正文块回落与继续交棒。
         candidateHandoffs = [];
         effectiveAction = "reply";
         effectiveQuestion = undefined;
@@ -4560,6 +4607,7 @@ export class BotGroupService {
 
       const canSelfContinue =
         autonomousEnabled
+        && !resourceScopeDenied
         && !isScheduledGeneration
         && !isSynthesisTurn
         && !turn.toolRejected
@@ -4591,12 +4639,16 @@ export class BotGroupService {
       const remainingHopsBeforeDecision = this.deliveryCoordinator.getRemainingHops(group.id, primaryGeneration)
         ?? Math.max(0, maxAutonomousHops - primaryEffectiveHop);
       const allowAutoHandoffs =
-        !item.recoveryOnly && !item.todo?.planOnly && !isSynthesisTurn
+        !resourceScopeDenied
+        && delegateCapGate.allowed
+        && !item.recoveryOnly && !item.todo?.planOnly && !isSynthesisTurn
         && availableMembers.length > 1
         && remainingHopsBeforeDecision > 0
         && !hasOtherActiveBranches;
       const allowAutoAskUserFallback =
-        availableMembers.length > 1
+        !resourceScopeDenied
+        && askUserCapGate.allowed
+        && availableMembers.length > 1
         && !hasOtherActiveBranches
         && !wouldDeferToFanIn
         && finalContent !== "（无回复内容）";
@@ -4745,6 +4797,21 @@ export class BotGroupService {
             if (selfContinueTurn.cancelled || isTurnCancelled()) return;
             selfContinueCount += 1;
             const nextOutcome = await resolveTurnOutcome(selfContinueTurn);
+            if (selfContinueTurn.resourceScopeDenied) {
+              // 自我续跑触发 resourceScopes 越权（403）时，必须在去重/PASS/再次续跑前立即锁定拒绝态并转失败落账
+              turn = selfContinueTurn;
+              resourceScopeDenied = selfContinueTurn.resourceScopeDenied;
+              turnCountCurrent = selfContinueTurn.reusedSession ? turnCountCurrent + 1 : 1;
+              finalContent = nextOutcome.finalContent;
+              candidateHandoffs = [];
+              effectiveAction = "reply";
+              effectiveQuestion = undefined;
+              effectiveAskUserOptions = undefined;
+              actionParseError = undefined;
+              autoOrchestrated = false;
+              autoAskUserRecovered = false;
+              break;
+            }
             if (selfContinueTurn.failureReason) {
               turn = selfContinueTurn;
               turnCountCurrent = selfContinueTurn.reusedSession ? turnCountCurrent + 1 : 1;
@@ -4913,6 +4980,83 @@ export class BotGroupService {
           this.shadowMetrics.actionDifferences++;
         }
       }
+      let capabilityDeniedAction = false;
+      if (!delegateCapGate.allowed && (candidateHandoffs.length > 0 || effectiveAction === "delegate")) {
+        capabilityDeniedAction = true;
+        downgradedReason = "capability_denied";
+        for (const h of candidateHandoffs) {
+          droppedTargets.push({ botId: h.botId, reason: "capability_denied" });
+        }
+        candidateHandoffs = [];
+        if (effectiveAction === "delegate") effectiveAction = "reply";
+        console.warn("[botgroup-capability-denied]", JSON.stringify({
+          groupId: group.id,
+          botId: resolved.bot.id,
+          role: resolved.member.role,
+          capability: "orchestrate.delegate",
+          statusCode: delegateCapGate.statusCode,
+          source: actionSource,
+        }));
+      } else if (delegateCapGate.shadowDenied && candidateHandoffs.length > 0) {
+        console.warn("[botgroup-capability-shadow-diff]", JSON.stringify({
+          groupId: group.id,
+          botId: resolved.bot.id,
+          role: resolved.member.role,
+          policyMode: "shadow",
+          action: "delegate",
+          capability: "orchestrate.delegate",
+          wouldDeny: true,
+          targetCount: candidateHandoffs.length,
+        }));
+      }
+      if (!askUserCapGate.allowed && effectiveAction === "ask_user") {
+        capabilityDeniedAction = true;
+        downgradedReason = "capability_denied";
+        effectiveAction = "reply";
+        effectiveQuestion = undefined;
+        effectiveAskUserOptions = undefined;
+        console.warn("[botgroup-capability-denied]", JSON.stringify({
+          groupId: group.id,
+          botId: resolved.bot.id,
+          role: resolved.member.role,
+          capability: "approval.request",
+          statusCode: askUserCapGate.statusCode,
+          source: actionSource,
+        }));
+      } else if (askUserCapGate.shadowDenied && effectiveAction === "ask_user") {
+        console.warn("[botgroup-capability-shadow-diff]", JSON.stringify({
+          groupId: group.id,
+          botId: resolved.bot.id,
+          role: resolved.member.role,
+          policyMode: "shadow",
+          action: "ask_user",
+          capability: "approval.request",
+          wouldDeny: true,
+        }));
+      }
+      if (turn.toolRejected && turn.toolRejection === "capability_denied") {
+        capabilityDeniedAction = true;
+        downgradedReason = "capability_denied";
+      }
+      if (turn.resourceScopeDenied) {
+        // 越权写入（403）必须阻断交付状态机，严禁继续向下游交棒或发起拍板
+        capabilityDeniedAction = true;
+        downgradedReason = "capability_denied";
+        for (const h of initialOutcome.candidateHandoffs) {
+          if (!droppedTargets.some((d) => d.botId === h.botId && d.reason === "capability_denied")) {
+            droppedTargets.push({ botId: h.botId, reason: "capability_denied" });
+          }
+        }
+        for (const h of candidateHandoffs) {
+          if (!droppedTargets.some((d) => d.botId === h.botId && d.reason === "capability_denied")) {
+            droppedTargets.push({ botId: h.botId, reason: "capability_denied" });
+          }
+        }
+        candidateHandoffs = [];
+        effectiveAction = "reply";
+        effectiveQuestion = undefined;
+        effectiveAskUserOptions = undefined;
+      }
       if (item.recoveryOnly || item.todo?.planOnly) {
         if (candidateHandoffs.length > 0) {
           const reason = item.recoveryOnly ? "recovery_only" : "plan_only";
@@ -5028,7 +5172,8 @@ export class BotGroupService {
         && !turnInterrupted
         && validHandoffs.length === 0;
       const shouldRecordActionArbitration =
-        (turnInterrupted && Boolean(turn.toolAction))
+        capabilityDeniedAction
+        || (turnInterrupted && Boolean(turn.toolAction))
         || (!deferred && (droppedTargets.length > 0 || (Boolean(downgradedReason) && hadDelegateIntent)));
       const actionArbitrationMeta = shouldRecordActionArbitration
         ? {
@@ -5210,6 +5355,9 @@ export class BotGroupService {
       if (turn.gitChanges) {
         meta.gitChanges = turn.gitChanges;
       }
+      if (turn.resourceScopeDenied) {
+        meta.resourceScopeDenied = turn.resourceScopeDenied;
+      }
       if (turn.plan) {
         meta.plan = turn.plan;
       }
@@ -5256,7 +5404,7 @@ export class BotGroupService {
               throw new Error("任务状态已变化");
             }
             if (deferred) w.suggestions.push({ id: delivery.intentId, kind: deferred, sourceSeq: botMessage.seq });
-            if (evidence && !turnInterrupted && !synthesisDelegateUnapproved) {
+            if (evidence && !turnInterrupted && !synthesisDelegateUnapproved && !turn.resourceScopeDenied) {
               w.evidence = { ...evidence, turnId: turn.turnId!, completedAtSeq: botMessage.seq };
               for (const suggestion of w.suggestions) suggestion.handledAtSeq = botMessage.seq;
             }
@@ -5267,6 +5415,30 @@ export class BotGroupService {
                   w.dispatchedTargets.push(i.targetBotId);
                 }
               }
+            }
+            if (turn.resourceScopeDenied) {
+              // 同步原子结案当前意图为 failed 并置任务 needs_attention，防止后续 outcome 因 status!=="running" 跳过导致孤儿 dispatched
+              const deniedIntent = t.intents.find((i) => i.intentId === delivery.intentId);
+              if (deniedIntent && inFlight(deniedIntent)) {
+                deniedIntent.status = "failed";
+                deniedIntent.resultMessageSeq = botMessage.seq;
+                deniedIntent.updatedAt = new Date().toISOString();
+                if (deniedIntent.delivery === "synthesis") {
+                  w.synthesisResultSeq = botMessage.seq;
+                  w.synthesisState = "attention";
+                } else {
+                  w.branchResults[ctx.targetBotId] = {
+                    botId: ctx.targetBotId,
+                    intentId: delivery.intentId,
+                    status: "failed",
+                    resultSeq: botMessage.seq,
+                  };
+                  w.revision++;
+                }
+              }
+              t.status = "needs_attention";
+              t.attentionReason = "capability_denied";
+              if (!t.resultMessageSeqs.includes(botMessage.seq)) t.resultMessageSeqs.push(botMessage.seq);
             }
             if (synthesisDelegateUnapproved) {
               // 同步结案本轮汇总意图，杜绝永久停留在 dispatched（inFlight）孤儿态。
@@ -5283,8 +5455,12 @@ export class BotGroupService {
               if (!t.resultMessageSeqs.includes(botMessage.seq)) t.resultMessageSeqs.push(botMessage.seq);
             }
           });
-          if (!synthesisDelegateUnapproved) {
-            await outcome(turnInterrupted ? "failed" : "completed", botMessage.seq, meta.askUser === true);
+          if (!synthesisDelegateUnapproved && !turn.resourceScopeDenied) {
+            await outcome(
+              turnInterrupted ? "failed" : "completed",
+              botMessage.seq,
+              meta.askUser === true,
+            );
           }
         } catch (error) {
           if (handoffReservation) this.deliveryCoordinator.rollbackPreparedHandoffs(handoffReservation);
@@ -5382,7 +5558,7 @@ export class BotGroupService {
         } else {
           this.memoryBridge.recordTurnAsync(memoryScopeCtx, turnPayload);
         }
-        if (isImplementerGroupRole(resolved.member.role) && projectInfo) {
+        if (canMemberWriteCode(resolved.member, group.capabilityPolicyMode) && projectInfo) {
           this.memoryBridge.syncRepoMapAsync(projectInfo.canonicalRepoRoot, "git_change");
         }
       }
@@ -5550,6 +5726,8 @@ export class BotGroupService {
     botId: string;
     botName: string;
     role: BotGroupConfig["members"][number]["role"];
+    policyMode: BotGroupConfig["capabilityPolicyMode"];
+    capabilitySource: "explicit" | "legacy_role";
     workspacePath: string;
     before: GitWriteSnapshot;
     hadDevAtStart: boolean;
@@ -5579,6 +5757,17 @@ export class BotGroupService {
       );
     }
     if (result.unrevertedPaths.length > 0) {
+      if (hadConcurrentImplementer) {
+        console.warn("[botgroup-write-guard-concurrent]", JSON.stringify({
+          groupId: input.groupId,
+          botId: input.botId,
+          role: input.role,
+          policyMode: input.policyMode ?? "shadow",
+          capabilitySource: input.capabilitySource,
+          unrevertedCount: result.unrevertedPaths.length,
+          headChanged: result.headChanged,
+        }));
+      }
       noticeParts.push(
         hadConcurrentImplementer
           ? `检测到非研发成员「${input.botName}」回合期间代码仓工作树存在新增改动（${formatFiles(result.unrevertedPaths)}），因期间有研发/运维并发作业未自动回退（防误伤），请研发与管理员核对确认。`
@@ -5599,6 +5788,8 @@ export class BotGroupService {
         writeGuard: {
           botId: input.botId,
           role: input.role,
+          policyMode: input.policyMode ?? "shadow",
+          capabilitySource: input.capabilitySource,
           reverted: result.reverted,
           hadConcurrentImplementer,
           revertedPaths: result.revertedPaths.slice(0, 20),
@@ -5984,6 +6175,16 @@ export class BotGroupService {
     handoverCapsuleChars?: number;
     handoverCapsule?: BotGroupHandoverCapsule;
     gitChanges?: BotGroupGitChangesMeta;
+    resourceScopeDenied?: {
+      code: "capability_denied";
+      statusCode: 403;
+      violatedPaths: string[];
+      committedViolatedPaths: string[];
+      revertedPaths: string[];
+      unrevertedPaths: string[];
+      headChanged: boolean;
+      reason: string | null;
+    };
     terminalStatus?: string;
     failureReason?: string;
     toolCallCount?: number;
@@ -6019,7 +6220,59 @@ export class BotGroupService {
           return { sessionId: "", text: "", cancelled: true };
         }
 
-        const isImplementer = isImplementerGroupRole(resolved.member.role);
+        const resolvedCaps = resolveMemberCapabilities(
+          resolved.member,
+          group.capabilityPolicyMode,
+        );
+        if (resolvedCaps.policyMode === "shadow" && resolvedCaps.shadowDiff) {
+          console.warn("[botgroup-capability-shadow-diff]", JSON.stringify({
+            groupId: group.id,
+            botId: resolved.bot.id,
+            role: resolved.member.role,
+            policyMode: resolvedCaps.policyMode,
+            added: resolvedCaps.shadowDiff.added,
+            removed: resolvedCaps.shadowDiff.removed,
+          }));
+        }
+        const scopeRepo = group.workspacePath ? path.basename(group.workspacePath) : path.basename(input.workspacePath);
+        const scopeBranch = input.isCodeRepo && resolved.member.resourceScopes !== undefined
+          ? (input.workspaceBranch ?? (await readWorkspaceGitAnchor(input.workspacePath)).workspaceBranch)
+          : input.workspaceBranch;
+        const preTurnScopeCheck = input.isCodeRepo && resolved.member.resourceScopes !== undefined
+          ? evaluateMemberResourceScope(
+              resolved.member.resourceScopes,
+              { repo: scopeRepo, ...(scopeBranch ? { branch: scopeBranch } : {}) },
+              { checkPathsOnlyWhenProvided: true },
+            )
+          : null;
+        if (preTurnScopeCheck && !preTurnScopeCheck.allowed) {
+          if (resolvedCaps.policyMode === "enforced") {
+            console.warn("[botgroup-resource-scope-denied]", JSON.stringify({
+              groupId: group.id,
+              botId: resolved.bot.id,
+              role: resolved.member.role,
+              code: preTurnScopeCheck.code,
+              statusCode: preTurnScopeCheck.statusCode,
+              violatedTargets: preTurnScopeCheck.violatedTargets,
+            }));
+          } else {
+            console.warn("[botgroup-capability-shadow-diff]", JSON.stringify({
+              groupId: group.id,
+              botId: resolved.bot.id,
+              role: resolved.member.role,
+              policyMode: "shadow",
+              scopeWouldDeny: true,
+              violatedTargets: preTurnScopeCheck.violatedTargets,
+            }));
+          }
+        }
+        const scopeBlockedBeforeTurn = Boolean(
+          resolvedCaps.policyMode === "enforced"
+          && preTurnScopeCheck
+          && !preTurnScopeCheck.allowed,
+        );
+        const isImplementer =
+          resolvedCaps.effectiveCapabilities.has("code.write") && !scopeBlockedBeforeTurn;
         let releaseWorkspaceLock: (() => void) | undefined;
         if (isImplementer) {
           try {
@@ -6046,9 +6299,13 @@ export class BotGroupService {
           let writeSnapshotBefore: GitWriteSnapshot | null = null;
           let devEpochAtStart = 0;
           let hadDevAtStart = false;
+          let hadOtherImplementerAtStart = false;
+          let implementerEpochAtStart = 0;
 
           if (isImplementer) {
             this.beginImplementerWindow(group.id);
+            hadOtherImplementerAtStart = (this.activeImplementerCountByGroup.get(group.id) ?? 0) > 1;
+            implementerEpochAtStart = this.implementerEpochByGroup.get(group.id) ?? 0;
             if (input.isCodeRepo) {
               implementerSnapshotBefore = await captureGitWriteSnapshot(input.workspacePath);
             }
@@ -6073,16 +6330,137 @@ export class BotGroupService {
               ? await this.botGroupActionToolPolicy.run(actionContext, input.reuseSessionId, execute, input.abortSignal)
               : await execute();
             let gitChanges: BotGroupGitChangesMeta | undefined;
-            if (isImplementer && implementerSnapshotBefore && !turn.cancelled && !isCancelled()) {
-              gitChanges = (await collectImplementerGitChanges({
-                workspacePath: input.workspacePath,
-                before: implementerSnapshotBefore,
-              }).catch(() => null)) ?? undefined;
+            let resourceScopeDenied: {
+              code: "capability_denied";
+              statusCode: 403;
+              violatedPaths: string[];
+              committedViolatedPaths: string[];
+              revertedPaths: string[];
+              unrevertedPaths: string[];
+              headChanged: boolean;
+              reason: string | null;
+            } | undefined;
+            if (isImplementer && input.isCodeRepo && !turn.cancelled && !isCancelled()) {
+              if (
+                resolvedCaps.policyMode === "enforced"
+                && resolved.member.resourceScopes !== undefined
+              ) {
+                // 共享工作树存在其他并发研发时严禁自动回退，防止误删并行队友的合法改动。
+                const hadConcurrentImplementerPeer =
+                  hadOtherImplementerAtStart
+                  || (this.activeImplementerCountByGroup.get(group.id) ?? 0) > 1
+                  || (this.implementerEpochByGroup.get(group.id) ?? 0) !== implementerEpochAtStart;
+                let scopeGuard: Awaited<ReturnType<typeof inspectAndGuardResourceScopeWrites>> | null = null;
+                try {
+                  scopeGuard = await inspectAndGuardResourceScopeWrites({
+                    workspacePath: input.workspacePath,
+                    before: implementerSnapshotBefore,
+                    resourceScopes: resolved.member.resourceScopes,
+                    repo: scopeRepo,
+                    allowRevert: !hadConcurrentImplementerPeer,
+                  });
+                } catch (error) {
+                  // 核验异常不得静默放行，按 fail-closed 记录审计告警并阻断交付
+                  scopeGuard = {
+                    detected: true,
+                    code: "capability_denied",
+                    statusCode: 403,
+                    violatedPaths: [],
+                    committedViolatedPaths: [],
+                    revertedPaths: [],
+                    unrevertedPaths: [],
+                    headChanged: false,
+                    reason: `resourceScopes 核验异常（${error instanceof Error ? error.message : String(error)}），拒绝静默放行。`,
+                  };
+                }
+                if (scopeGuard?.detected) {
+                  resourceScopeDenied = {
+                    code: "capability_denied",
+                    statusCode: 403,
+                    violatedPaths: scopeGuard.violatedPaths.slice(0, 20),
+                    committedViolatedPaths: scopeGuard.committedViolatedPaths.slice(0, 20),
+                    revertedPaths: scopeGuard.revertedPaths.slice(0, 20),
+                    unrevertedPaths: scopeGuard.unrevertedPaths.slice(0, 20),
+                    headChanged: scopeGuard.headChanged,
+                    reason: scopeGuard.reason,
+                  };
+                  console.warn("[botgroup-resource-scope-denied]", JSON.stringify({
+                    groupId: group.id,
+                    botId: resolved.bot.id,
+                    role: resolved.member.role,
+                    code: scopeGuard.code,
+                    statusCode: scopeGuard.statusCode,
+                    hadConcurrentImplementerPeer,
+                    headChanged: scopeGuard.headChanged,
+                    violatedPaths: scopeGuard.violatedPaths.slice(0, 20),
+                    committedViolatedPaths: scopeGuard.committedViolatedPaths.slice(0, 20),
+                    revertedPaths: scopeGuard.revertedPaths.slice(0, 20),
+                    unrevertedPaths: scopeGuard.unrevertedPaths.slice(0, 20),
+                    reason: scopeGuard.reason,
+                  }));
+                  const detailText = scopeGuard.violatedPaths.length > 0
+                    ? `（${scopeGuard.violatedPaths.slice(0, 6).map((p) => `\`${p}\``).join("、")}）`
+                    : scopeGuard.reason
+                      ? `（${scopeGuard.reason}）`
+                      : "";
+                  const peerNote = hadConcurrentImplementerPeer
+                    ? " 因期间存在同群并发研发作业未自动回退（防误伤），请人工核对确认。"
+                    : scopeGuard.committedViolatedPaths.length > 0
+                      ? " 其中部分越界改动已本地提交未自动回退，请人工核查提交历史。"
+                      : "";
+                  await this.appendAndBroadcastMessage(group.id, {
+                    senderType: "system",
+                    senderName: "群聊调度",
+                    kind: "stage_event",
+                    content: `已拦截成员「${resolved.bot.name}」越出 resourceScopes 范围的代码改动${detailText}。${peerNote}`.trim(),
+                    meta: {
+                      resourceScopeGuard: {
+                        botId: resolved.bot.id,
+                        role: resolved.member.role,
+                        code: scopeGuard.code,
+                        statusCode: scopeGuard.statusCode,
+                        hadConcurrentImplementerPeer,
+                        headChanged: scopeGuard.headChanged,
+                        violatedPaths: scopeGuard.violatedPaths.slice(0, 20),
+                        committedViolatedPaths: scopeGuard.committedViolatedPaths.slice(0, 20),
+                        revertedPaths: scopeGuard.revertedPaths.slice(0, 20),
+                        unrevertedPaths: scopeGuard.unrevertedPaths.slice(0, 20),
+                      },
+                    },
+                  }).catch(() => undefined);
+                }
+              }
+              if (implementerSnapshotBefore) {
+                gitChanges = (await collectImplementerGitChanges({
+                  workspacePath: input.workspacePath,
+                  before: implementerSnapshotBefore,
+                }).catch(() => null)) ?? undefined;
+              }
+            }
+            if (
+              scopeBlockedBeforeTurn
+              && !turn.cancelled
+              && !isCancelled()
+              && preTurnScopeCheck
+              && !preTurnScopeCheck.allowed
+            ) {
+              // 回合前已判定仓库/分支/空作用域越界时，将 403 阻断状态透传至交付状态机，禁止继续交棒
+              resourceScopeDenied = {
+                code: "capability_denied",
+                statusCode: 403,
+                violatedPaths: [],
+                committedViolatedPaths: [],
+                revertedPaths: [],
+                unrevertedPaths: [],
+                headChanged: false,
+                reason: preTurnScopeCheck.reason,
+              };
             }
             return {
               ...turn,
               turnId: activityKey,
               ...(gitChanges ? { gitChanges } : {}),
+              ...(resourceScopeDenied ? { resourceScopeDenied } : {}),
             };
           } finally {
             if (isImplementer) {
@@ -6093,6 +6471,8 @@ export class BotGroupService {
                 botId: resolved.bot.id,
                 botName: resolved.bot.name,
                 role: resolved.member.role,
+                policyMode: resolvedCaps.policyMode,
+                capabilitySource: resolvedCaps.source,
                 workspacePath: input.workspacePath,
                 before: writeSnapshotBefore,
                 hadDevAtStart,

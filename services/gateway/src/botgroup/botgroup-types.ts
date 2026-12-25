@@ -86,6 +86,235 @@ export interface BotGroupAskUpdatedPayload {
 export const BOTGROUP_ROLES = ["lead", "dev", "ops", "reviewer", "specialist"] as const;
 export type BotGroupRole = (typeof BOTGROUP_ROLES)[number];
 
+/** 协作群成员细粒度权限能力键（与 role / specialties 解耦，显式 [] 代表零授权）。 */
+export const BOTGROUP_CAPABILITIES = [
+  "code.write",
+  "code.review",
+  "test.execute",
+  "artifact.write",
+  "git.commit_local",
+  "git.push_feature",
+  "pr.create",
+  "deploy.verify",
+  "deploy.production",
+  "orchestrate.delegate",
+  "approval.request",
+] as const;
+export type BotGroupCapability = (typeof BOTGROUP_CAPABILITIES)[number];
+
+export const BOTGROUP_CAPABILITY_POLICY_MODES = ["shadow", "enforced"] as const;
+export type BotGroupCapabilityPolicyMode = (typeof BOTGROUP_CAPABILITY_POLICY_MODES)[number];
+
+const VALID_CAPABILITY_SET = new Set<string>(BOTGROUP_CAPABILITIES);
+const MAX_MEMBER_SPECIALTIES = 16;
+const MAX_MEMBER_RESOURCE_SCOPES = 32;
+
+export function parseBotGroupCapabilityPolicyMode(
+  value: unknown,
+  fallback: BotGroupCapabilityPolicyMode = "shadow",
+): BotGroupCapabilityPolicyMode {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string") {
+    throw new BotGroupValidationError(
+      "capabilityPolicyMode 仅支持 shadow 或 enforced",
+      "botgroup_invalid_capability_policy_mode",
+      400,
+    );
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "shadow" || normalized === "enforced") {
+    return normalized;
+  }
+  throw new BotGroupValidationError(
+    "capabilityPolicyMode 仅支持 shadow 或 enforced",
+    "botgroup_invalid_capability_policy_mode",
+    400,
+  );
+}
+
+/** 归一化成员能力清单：保留 undefined（老配置缺省推导）与 []（显式零授权）语义差异。 */
+export function normalizeBotGroupCapabilities(
+  raw: unknown,
+  strict = false,
+): BotGroupCapability[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    if (strict) {
+      throw new BotGroupValidationError(
+        "成员 capabilities 必须是字符串数组",
+        "botgroup_invalid_capabilities",
+        400,
+      );
+    }
+    return undefined;
+  }
+  const seen = new Set<BotGroupCapability>();
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      if (strict) {
+        throw new BotGroupValidationError(
+          `不支持的能力键: ${String(item)}`,
+          "botgroup_invalid_capabilities",
+          400,
+        );
+      }
+      continue;
+    }
+    const trimmed = item.trim();
+    if (!VALID_CAPABILITY_SET.has(trimmed)) {
+      if (strict) {
+        throw new BotGroupValidationError(
+          `不支持的能力键: ${trimmed}`,
+          "botgroup_invalid_capabilities",
+          400,
+        );
+      }
+      continue;
+    }
+    seen.add(trimmed as BotGroupCapability);
+  }
+  return Array.from(seen);
+}
+
+export function normalizeBotGroupStringList(
+  raw: unknown,
+  maxItems: number,
+  maxLen: number,
+): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim().slice(0, maxLen);
+    if (!trimmed) continue;
+    seen.add(trimmed);
+    if (seen.size >= maxItems) break;
+  }
+  return seen.size > 0 ? Array.from(seen) : undefined;
+}
+
+export function parseBotGroupPolicyVersion(
+  value: unknown,
+  strict = false,
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1) {
+    return value;
+  }
+  if (strict) {
+    throw new BotGroupValidationError(
+      "成员 policyVersion 必须是大于等于 1 的整数",
+      "botgroup_invalid_policy_version",
+      400,
+    );
+  }
+  return undefined;
+}
+
+export function normalizeBotGroupSpecialties(
+  raw: unknown,
+  strict = false,
+): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    if (strict) {
+      throw new BotGroupValidationError(
+        "成员 specialties 必须是字符串数组",
+        "botgroup_invalid_specialties",
+        400,
+      );
+    }
+    return undefined;
+  }
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      if (strict) {
+        throw new BotGroupValidationError(
+          "成员 specialties 必须仅包含字符串",
+          "botgroup_invalid_specialties",
+          400,
+        );
+      }
+      continue;
+    }
+    const trimmed = item.trim().slice(0, 64);
+    if (!trimmed) continue;
+    seen.add(trimmed);
+    if (seen.size >= MAX_MEMBER_SPECIALTIES) break;
+  }
+  return seen.size > 0 ? Array.from(seen) : undefined;
+}
+
+/**
+ * 归一化受限资源作用域：
+ * - 保留 undefined（未配置作用域）与 []（显式空作用域，拒绝所有范围操作）的语义差异；
+ * - strict 模式下超过数量上限（32 条）或单条超长（200 字符）必须直接抛校验错，禁止静默截断丢失限制维度。
+ */
+export function normalizeBotGroupResourceScopes(
+  raw: unknown,
+  strict = false,
+): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    if (strict) {
+      throw new BotGroupValidationError(
+        "成员 resourceScopes 必须是字符串数组",
+        "botgroup_invalid_resource_scopes",
+        400,
+      );
+    }
+    return undefined;
+  }
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      if (strict) {
+        throw new BotGroupValidationError(
+          "成员 resourceScopes 必须仅包含非空字符串",
+          "botgroup_invalid_resource_scopes",
+          400,
+        );
+      }
+      continue;
+    }
+    const rawTrimmed = item.trim();
+    if (!rawTrimmed) {
+      if (strict) {
+        throw new BotGroupValidationError(
+          "成员 resourceScopes 不允许包含空字符串",
+          "botgroup_invalid_resource_scopes",
+          400,
+        );
+      }
+      continue;
+    }
+    if (rawTrimmed.length > 200) {
+      if (strict) {
+        throw new BotGroupValidationError(
+          "成员 resourceScopes 单条规则长度不能超过 200 字符",
+          "botgroup_invalid_resource_scopes",
+          400,
+        );
+      }
+    }
+    const normalized = rawTrimmed.slice(0, 200);
+    if (!seen.has(normalized) && seen.size >= MAX_MEMBER_RESOURCE_SCOPES) {
+      if (strict) {
+        throw new BotGroupValidationError(
+          `成员 resourceScopes 规则数量不能超过 ${MAX_MEMBER_RESOURCE_SCOPES} 条`,
+          "botgroup_invalid_resource_scopes",
+          400,
+        );
+      }
+      break;
+    }
+    seen.add(normalized);
+  }
+  return Array.from(seen);
+}
+
 export const BOTGROUP_WORKTREE_MODES = ["isolated", "direct"] as const;
 export type BotGroupWorktreeMode = (typeof BOTGROUP_WORKTREE_MODES)[number];
 
@@ -139,6 +368,17 @@ export interface BotGroupMemberBinding {
   role: BotGroupRole;
   handle: string;
   focus: string;
+  /** 职能专长标签（展示/路由参考，不可用于扩权）。 */
+  specialties?: string[];
+  /**
+   * 显式权限能力集：undefined 表示兼容老配置按 role 推导；[] 表示显式零授权。
+   * 注意：全量更新成员时传 undefined 会保留既有显式授权（兼容旧客户端防扩权），显式清空授权须传 []。
+   */
+  capabilities?: BotGroupCapability[];
+  /** 受限资源作用域（如分支前缀或目录范围）。 */
+  resourceScopes?: string[];
+  /** 策略版本号（大于等于 1 的整数）。 */
+  policyVersion?: number;
 }
 
 export interface BotGroupMemberPublicView extends BotGroupMemberBinding {
@@ -380,6 +620,8 @@ export interface BotGroupConfig {
   sourceBlueprintId?: string;
   /** 创建该群时快照固化的独立托管数据根目录（为空时回退 Gateway 默认 dataDir）。 */
   managedDataRoot?: string;
+  /** 群成员权限策略灰度模式：默认 shadow（仅记录新旧差异），切换 enforced 后按显式 capabilities 执行。 */
+  capabilityPolicyMode?: BotGroupCapabilityPolicyMode;
   members: BotGroupMemberBinding[];
   orchestration: BotGroupOrchestrationConfig;
   createdAt: string;
@@ -555,11 +797,16 @@ export interface CreateBotGroupInput {
   enabled?: boolean;
   /** 若从组织蓝图创建协作群，记录来源蓝图 ID。 */
   sourceBlueprintId?: string;
+  capabilityPolicyMode?: BotGroupCapabilityPolicyMode;
   members: Array<{
     botId: string;
     role: BotGroupRole;
     handle?: string;
     focus?: string;
+    specialties?: string[];
+    capabilities?: BotGroupCapability[];
+    resourceScopes?: string[];
+    policyVersion?: number;
   }>;
   orchestration?: Partial<BotGroupOrchestrationConfig>;
 }
@@ -570,11 +817,16 @@ export interface UpdateBotGroupInput {
   workspacePath?: string | null;
   worktreeMode?: BotGroupWorktreeMode;
   enabled?: boolean;
+  capabilityPolicyMode?: BotGroupCapabilityPolicyMode;
   members?: Array<{
     botId: string;
     role: BotGroupRole;
     handle?: string;
     focus?: string;
+    specialties?: string[];
+    capabilities?: BotGroupCapability[];
+    resourceScopes?: string[];
+    policyVersion?: number;
   }>;
   orchestration?: Partial<BotGroupOrchestrationConfig>;
 }
