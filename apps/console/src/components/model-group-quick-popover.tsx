@@ -35,6 +35,7 @@ import {
   findProviderInCatalog,
   formatShortEffortLabel,
   isSpecAvailableInCatalog,
+  resolveActiveModelIdForGroup,
   sortModelGroupsForDeck,
   type ModelGroupView,
 } from "@/components/taskbot-model-group-types"
@@ -70,9 +71,13 @@ function QuickGroupRow({
     reasoningEffort: group.reasoningEffort ?? null,
   }
   const activeProvider = findProviderInCatalog(activeSpec, catalog)
-  // 默认模型时依次回落 effectiveModel 与目录 defaultModel，避免推理分段条退化隐藏
-  const resolvedModelId =
-    activeSpec.model || group.effectiveModel || activeProvider?.defaultModel || ""
+  // 乐观切回默认模型或跨源切换时禁用回落旧 group.effectiveModel，防止快切沿用旧模型档位列表触发 400
+  const resolvedModelId = resolveActiveModelIdForGroup({
+    activeSpec,
+    group,
+    activeProvider,
+    isOptimistic: Boolean(optimisticSpec),
+  })
   const activeModel = activeProvider?.models?.find((m) => m.id === resolvedModelId)
   const efforts = React.useMemo(
     () =>

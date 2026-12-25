@@ -450,6 +450,8 @@ const taskBotModelGroupService = new TaskBotModelGroupService({
   providers: {
     getStored: (id) => runtimes.unifiedProviderService.getStoredSnapshot(id),
   },
+  supportsReasoningEffort: (provider, model, reasoningEffort, providerConfigId) =>
+    runtimes.modelDiscovery.supports(provider, model, reasoningEffort, providerConfigId),
 });
 if (!isPathWithinAllowedRoots(taskBotStore.rootDir, allowedFilesystemRoots)) {
   allowedFilesystemRoots.push(taskBotStore.rootDir);

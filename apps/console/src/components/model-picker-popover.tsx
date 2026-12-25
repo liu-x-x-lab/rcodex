@@ -87,7 +87,7 @@ export function useModelCatalog(): ModelCatalogProvider[] {
 export function getReasoningOptionsForModel(
   model?: ModelCatalogModel
 ): Array<{ value: string; label: string }> {
-  if (!model) return []
+  if (!model || model.reasoning?.status === "unsupported") return []
   const efforts = model.reasoning?.efforts
   if (Array.isArray(efforts) && efforts.length > 0) {
     return efforts.map((e) => ({
@@ -476,10 +476,15 @@ export function ModelPickerPopover({
   function handleSelectModel(prov: ModelCatalogProvider, m: ModelCatalogModel) {
     const itemSupportsFast = showServiceTier && modelSupportsFast(m, prov)
     const nextEfforts = getReasoningOptionsForModel(m)
+    const defaultEffort =
+      m.reasoning?.defaultEffort &&
+      nextEfforts.some((e) => e.value === m.reasoning?.defaultEffort)
+        ? m.reasoning.defaultEffort
+        : ""
     const keepEffort =
       value.reasoningEffort && nextEfforts.some((e) => e.value === value.reasoningEffort)
         ? value.reasoningEffort
-        : m.reasoning?.defaultEffort || nextEfforts[0]?.value || ""
+        : defaultEffort || nextEfforts[0]?.value || ""
     const keepFast = itemSupportsFast ? value.serviceTier : ""
     onChange({
       provider: prov.provider,

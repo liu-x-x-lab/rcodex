@@ -53,6 +53,13 @@ export interface TaskBotModelGroupRuntimeAccess {
   isBotGroupRunning?: (botId: string) => boolean;
 }
 
+export type TaskBotModelReasoningSupportChecker = (
+  provider: TaskBotModelSpec["provider"],
+  model: string | undefined,
+  reasoningEffort: string,
+  providerConfigId?: string,
+) => boolean | Promise<boolean>;
+
 function uniqueBotIds(ids: string[] | undefined): string[] {
   if (ids === undefined) return [];
   if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id.trim())) {
@@ -91,7 +98,16 @@ function modelSpecFromPatch(bot: TaskBotConfig, patch: Record<string, unknown>):
   };
 }
 
-function normalizeModelSpec(provider: StoredProviderConfig, requestedModel: unknown, reasoningEffort: unknown): TaskBotModelSpec {
+async function normalizeModelSpec(
+  provider: StoredProviderConfig,
+  requestedModel: unknown,
+  reasoningEffort: unknown,
+  options?: {
+    supportsReasoningEffort?: TaskBotModelReasoningSupportChecker;
+    inheritedFallbackModel?: string;
+    effortInherited?: boolean;
+  },
+): Promise<TaskBotModelSpec> {
   if (requestedModel !== undefined && requestedModel !== null && typeof requestedModel !== "string") {
     throw new TaskBotValidationError("模型 ID 必须为字符串或 null", "model_group_invalid_model", 400);
   }
@@ -111,16 +127,43 @@ function normalizeModelSpec(provider: StoredProviderConfig, requestedModel: unkn
     }
     throw error;
   }
+  const sessionProvider = providerTypeToSessionProvider(provider.type);
   const model = resolved.model;
-  const effort = typeof reasoningEffort === "string" && reasoningEffort.trim() ? reasoningEffort.trim() : null;
-  if (effort && model) {
-    const capability = resolveModelReasoning(provider, model);
-    if (capability.status === "unsupported" || (capability.efforts.length > 0 && !capability.efforts.some((item) => item.id === effort))) {
-      throw new TaskBotValidationError("目标模型不支持该推理档位", "model_group_invalid_reasoning_effort", 400);
+  let effort = typeof reasoningEffort === "string" && reasoningEffort.trim() ? reasoningEffort.trim() : null;
+  if (effort) {
+    let supported: boolean;
+    let checkThrew = false;
+    if (options?.supportsReasoningEffort) {
+      // 优先复用 modelDiscovery 融合后的能力目录（含 ACP/CLI 原生探测档位），与前端目录和单聊启动保持单一真源。
+      try {
+        supported = Boolean(
+          await options.supportsReasoningEffort(sessionProvider, model, effort, provider.id),
+        );
+      } catch {
+        supported = false;
+        checkThrew = true;
+      }
+    } else if (model) {
+      // 未注入 modelDiscovery（如轻量单测/独立构造场景）时回退静态策略校验。
+      const capability = resolveModelReasoning(provider, model);
+      supported = capability.status !== "unsupported"
+        && (capability.efforts.length === 0 || capability.efforts.some((item) => item.id === effort));
+    } else {
+      // 无具体模型（运行时默认模型且无 defaultModel）时与 modelDiscovery.supports 语义保持一致，不允许附加推理档位。
+      supported = false;
+    }
+    if (!supported) {
+      // 仅在校验正常返回“不支持”且属于同 Provider 换模型隐式继承旧档位时清空为 null；
+      // 若校验运行期抛错（checkThrew）或调用方显式传了不支持的档位，一律严格返回 400 保持零落盘。
+      if (!checkThrew && options?.effortInherited && model !== options.inheritedFallbackModel) {
+        effort = null;
+      } else {
+        throw new TaskBotValidationError("目标模型不支持该推理档位", "model_group_invalid_reasoning_effort", 400);
+      }
     }
   }
   return {
-    provider: providerTypeToSessionProvider(provider.type),
+    provider: sessionProvider,
     providerConfigId: provider.id,
     ...(model ? { model } : {}),
     reasoningEffort: effort,
@@ -180,6 +223,7 @@ export class TaskBotModelGroupService {
   private readonly taskBots: TaskBotStore;
   private readonly providers: TaskBotModelGroupProviderAccess;
   private readonly now: () => Date;
+  private readonly supportsReasoningEffort?: TaskBotModelReasoningSupportChecker;
   private syncPrimaryChatModelConfig?: (botId: string) => Promise<void>;
   private runtimeAccess?: TaskBotModelGroupRuntimeAccess;
 
@@ -187,6 +231,7 @@ export class TaskBotModelGroupService {
     taskBotStore: TaskBotStore;
     providers: TaskBotModelGroupProviderAccess;
     now?: () => Date;
+    supportsReasoningEffort?: TaskBotModelReasoningSupportChecker;
     syncPrimaryChatModelConfig?: (botId: string) => Promise<void>;
     runtimeAccess?: TaskBotModelGroupRuntimeAccess;
   }) {
@@ -194,6 +239,7 @@ export class TaskBotModelGroupService {
     this.store = new TaskBotModelGroupStore(options.taskBotStore.rootDir);
     this.providers = options.providers;
     this.now = options.now ?? (() => new Date());
+    this.supportsReasoningEffort = options.supportsReasoningEffort;
     this.syncPrimaryChatModelConfig = options.syncPrimaryChatModelConfig;
     this.runtimeAccess = options.runtimeAccess;
     this.taskBots.setModelGroupResolver((groupId) => this.resolveModelGroup(groupId));
@@ -229,10 +275,10 @@ export class TaskBotModelGroupService {
     return group ? { bot, group, stale: false } : { bot, stale: true };
   }
 
-  private providerSpec(
+  private async providerSpec(
     input: { provider?: unknown; providerConfigId?: unknown; model?: unknown; reasoningEffort?: unknown },
     fallback?: TaskBotModelSpec,
-  ): TaskBotModelSpec {
+  ): Promise<TaskBotModelSpec> {
     const rawProviderConfigId = input.providerConfigId === undefined ? fallback?.providerConfigId : input.providerConfigId;
     const id = typeof rawProviderConfigId === "string" ? rawProviderConfigId.trim() : "";
     const provider = id ? this.providers.getStored(id) : undefined;
@@ -254,12 +300,17 @@ export class TaskBotModelGroupService {
       : input.model === undefined
         ? (providerChanged ? undefined : fallback?.model)
         : input.model;
+    const effortInherited = input.reasoningEffort === undefined && !providerChanged && Boolean(fallback?.reasoningEffort);
     const requestedEffort = input.reasoningEffort === null
       ? null
       : input.reasoningEffort === undefined
         ? (providerChanged ? undefined : fallback?.reasoningEffort)
         : input.reasoningEffort;
-    return normalizeModelSpec(provider, requestedModel, requestedEffort);
+    return normalizeModelSpec(provider, requestedModel, requestedEffort, {
+      supportsReasoningEffort: this.supportsReasoningEffort,
+      inheritedFallbackModel: fallback?.model,
+      effortInherited,
+    });
   }
 
   private async groupOrThrow(id: string): Promise<TaskBotModelGroup> {
@@ -332,7 +383,7 @@ export class TaskBotModelGroupService {
       if (groups.some((item) => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
         throw new TaskBotValidationError("模型分组名称已存在", "model_group_name_conflict", 400);
       }
-      const spec = this.providerSpec(input);
+      const spec = await this.providerSpec(input);
       const now = this.now().toISOString();
       const group: TaskBotModelGroup = { id: groupId(), ...spec, name, description: validateDescription(input.description), revision: 1, createdAt: now, updatedAt: now };
       const result = await this.commitMembers(groups, group, {
@@ -472,7 +523,7 @@ export class TaskBotModelGroupService {
       const hasModelFields = ["provider", "providerConfigId", "model", "reasoningEffort"]
         .some((key) => input[key as keyof ModelGroupPatchInput] !== undefined);
       const hasMemberFields = input.addBotIds !== undefined || input.removeBotIds !== undefined;
-      const target = hasModelFields ? this.providerSpec(input, current) : undefined;
+      const target = hasModelFields ? await this.providerSpec(input, current) : undefined;
       const modelChanged = Boolean(target && !modelSpecEqual(current, target));
       const metadataChanged = name !== current.name || description !== current.description;
 
@@ -603,7 +654,7 @@ export class TaskBotModelGroupService {
       ...(target.model ? { model: target.model } : {}),
       reasoningEffort: target.reasoningEffort ?? null,
     };
-    if (!creating && joining.length && !patchOptions?.targetSpec) this.providerSpec(effectiveSpec);
+    if (!creating && joining.length && !patchOptions?.targetSpec) await this.providerSpec(effectiveSpec);
 
     const sources = new Set(transfers.map(bot => bot.modelGroupId!));
     const removedSet = new Set(removedBotIds);
@@ -821,7 +872,7 @@ export class TaskBotModelGroupService {
       const plannedByGroupId = new Map<string, { current: TaskBotModelGroup; target: TaskBotModelSpec; changed: boolean }>();
       for (const item of normalizedItems) {
         const current = groupsById.get(item.groupId)!;
-        const target = this.providerSpec(
+        const target = await this.providerSpec(
           {
             providerConfigId: targetProviderConfigId,
             model: item.model,
@@ -992,7 +1043,7 @@ export class TaskBotModelGroupService {
 
   async switchPreview(id: string, input: ModelGroupSwitchInput): Promise<{ valid: true; target: TaskBotModelSpec; summary: SwitchImpactSummary; affectedBots: SwitchImpactBotItem[] }> {
     const current = await this.groupOrThrow(id);
-    const target = this.providerSpec(input, current);
+    const target = await this.providerSpec(input, current);
     const impact = await this.impact(id, target);
     return { valid: true, target, summary: impact.summary, affectedBots: impact.items };
   }
