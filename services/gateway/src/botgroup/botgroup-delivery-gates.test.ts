@@ -23,7 +23,7 @@ import {
   type ScopedApprovalToken,
 } from "./botgroup-delivery-gates.js";
 
-const FULL_SHA_A = "bee0b0fdb1234567890abcdef1234567890abcde";
+const FULL_SHA_A = "a1b2c3d4e1234567890abcdef1234567890abcde";
 const FULL_SHA_B = "1a2b3c4d5e6f7890abcdef1234567890abcdef12";
 
 function makeValidToken(overrides: Partial<ScopedApprovalToken> = {}): ScopedApprovalToken {
@@ -34,7 +34,7 @@ function makeValidToken(overrides: Partial<ScopedApprovalToken> = {}): ScopedApp
     taskId: "rcodex:2717",
     policyVersion: 2,
     action: "deploy.production",
-    repo: "liuwei/remote_vibecoding_app",
+    repo: "example/sample-repo",
     branch: "main",
     commitSha: FULL_SHA_A,
     env: "prod",
@@ -52,7 +52,7 @@ function makeValidRequest(overrides: Partial<ScopedApprovalRequest> = {}): Scope
     taskId: "rcodex:2717",
     policyVersion: 2,
     action: "deploy.production",
-    repo: "liuwei/remote_vibecoding_app",
+    repo: "example/sample-repo",
     branch: "main",
     commitSha: FULL_SHA_A,
     env: "prod",
@@ -166,7 +166,7 @@ test("虚假与跨分支/非唯一 commit SHA 检测：禁止双向宽松前缀�
     "配色 #ffaa00 与 #1a2b3c4d 不应误报；",
     "任务 ID 550e8400-e29b-41d4-a716-446655440000 与时间戳 1700000000 不应误报；",
     "占位符 aaaaaaa 不应误报；",
-    "唯一提交 bee0b0fdb 已落地，歧义前缀 1a2b3c4d 与伪造长串 9876feddeadbeef 未通过。",
+    "唯一提交 a1b2c3d4e 已落地，歧义前缀 1a2b3c4d 与伪造长串 9876feddeadbeef 未通过。",
   ].join(" ");
 
   const report1 = await detectUnverifiedCommitShaClaims(text1, {
@@ -175,8 +175,8 @@ test("虚假与跨分支/非唯一 commit SHA 检测：禁止双向宽松前缀�
   });
   assert.equal(report1.code, "commit_unverified");
   assert.equal(report1.httpStatus, 422);
-  assert.deepEqual(report1.verifiedShas, ["bee0b0fdb"]);
-  assert.equal(report1.resolvedShas["bee0b0fdb"], uniqueSha);
+  assert.deepEqual(report1.verifiedShas, ["a1b2c3d4e"]);
+  assert.equal(report1.resolvedShas["a1b2c3d4e"], uniqueSha);
   assert.deepEqual(report1.unverifiedShas, ["1a2b3c4d", "9876feddeadbeef"]);
   assert.equal(report1.unverifiedReasons["1a2b3c4d"], "ambiguous");
   assert.equal(report1.unverifiedReasons["9876feddeadbeef"], "not_found");
@@ -345,8 +345,8 @@ test("审批令牌强契约校验：必填字段、40位SHA、未知action、空
   // 短 SHA 拒收（必须完整 40 位 hex）
   assert.equal(
     verifyScopedApprovalToken(
-      makeValidToken({ commitSha: "bee0b0fdb" }),
-      makeValidRequest({ commitSha: "bee0b0fdb" }),
+      makeValidToken({ commitSha: "a1b2c3d4e" }),
+      makeValidRequest({ commitSha: "a1b2c3d4e" }),
     ).code,
     "approval_required",
   );
