@@ -207,6 +207,12 @@ import {
   type SessionEventPage,
 } from "@/lib/session-event-merge"
 import {
+  extractConsoleSnapshotSessions,
+  extractSessionStateFromReconciledEvents,
+  isActiveConsoleSessionStatus,
+  SESSION_METADATA_REFRESH_EVENT_TYPES,
+} from "@/lib/session-status-sync"
+import {
   extractClipboardFiles,
   PendingAttachmentsStrip,
   shouldPreventDefaultOnFilePaste,
@@ -259,16 +265,7 @@ function resolveChangedFilesTotal(
   return previewLen
 }
 
-const METADATA_REFRESH_NOTICE_TYPES = new Set([
-  "approval-requested",
-  "approval-resolved",
-  "input-requested",
-  "input-resolved",
-  "input-request-created",
-  "input-request-resolved",
-  "session-finished",
-  "session-status",
-])
+const METADATA_REFRESH_NOTICE_TYPES = SESSION_METADATA_REFRESH_EVENT_TYPES
 
 function workspaceGroupName(ws?: string): string {
   if (!ws) return "日常会话"
@@ -721,6 +718,7 @@ export function SessionsView({
   }
   const draftBySessionRef = React.useRef<Map<string, string>>(new Map())
   const tabSnapshotCacheRef = React.useRef<Map<string, SessionTabSnapshot>>(new Map())
+  const hasReceivedRealtimeSnapshotRef = React.useRef(false)
   const prevSelectedIdRef = React.useRef<string>("")
   const pendingRestoreScrollRef = React.useRef<number | null>(null)
   const latestTabStateRef = React.useRef<{
@@ -976,6 +974,40 @@ export function SessionsView({
     loadList()
   }, [loadList])
 
+  const applySessionUpdates = React.useCallback(
+    (updates: readonly (Partial<SessionSummaryItem> & { id: string })[]) => {
+      if (updates.length === 0) return
+      const byId = new Map(updates.map((s) => [s.id, s]))
+      setSessions((prev) =>
+        prev.map((item) => {
+          const next = byId.get(item.id)
+          return next ? { ...item, ...next } : item
+        })
+      )
+      const currentSelected = selectedIdRef.current
+      const updatedCurrent = currentSelected ? byId.get(currentSelected) : undefined
+      if (updatedCurrent) {
+        setDetail((prev) => {
+          if (prev && prev.id === updatedCurrent.id) {
+            return { ...prev, ...updatedCurrent }
+          }
+          if (!prev && typeof updatedCurrent.provider === "string") {
+            return updatedCurrent as SessionSummaryItem
+          }
+          return prev
+        })
+      }
+      // 同步更新后台 Tab 快照缓存中的会话状态，避免切回标签页时先回放过期的 running 状态
+      for (const [tabId, patch] of byId) {
+        const cached = tabSnapshotCacheRef.current.get(tabId)
+        if (cached?.detail && cached.detail.id === tabId) {
+          cached.detail = { ...cached.detail, ...patch }
+        }
+      }
+    },
+    [setSessions]
+  )
+
   /** 仅同步会话元信息（状态、待审批、提问卡、改动文件与用量），不覆盖已加载的历史事件页。 */
   const refreshSelectedSessionMeta = React.useCallback(
     async (id: string) => {
@@ -1046,6 +1078,7 @@ export function SessionsView({
       reconcileQueuedRef.current = false
       const req = reconcileEpoch.begin()
       let hasRemainingBacklog = false
+      let needsMetaRefresh = false
       try {
         let cursor = eventsNextAfterRef.current
         for (let pageIndex = 0; pageIndex < MAX_RECONCILE_PAGES_PER_CYCLE; pageIndex++) {
@@ -1070,6 +1103,13 @@ export function SessionsView({
               }
               return merged.pages
             })
+            const stateSync = extractSessionStateFromReconciledEvents(id, incoming)
+            if (stateSync.sessionPatch) {
+              applySessionUpdates([{ ...stateSync.sessionPatch, id }])
+            }
+            if (stateSync.needsMetaRefresh) {
+              needsMetaRefresh = true
+            }
           }
           if (resp.turnFileChanges) {
             setTurnFileChanges((prev) => ({ ...prev, ...resp.turnFileChanges }))
@@ -1103,6 +1143,9 @@ export function SessionsView({
           }
           hasRemainingBacklog = pageIndex === MAX_RECONCILE_PAGES_PER_CYCLE - 1
         }
+        if (needsMetaRefresh && req.isCurrent() && id === selectedIdRef.current) {
+          void refreshSelectedSessionMeta(id)
+        }
       } catch (err) {
         if (isAbortError(err) || !req.isCurrent()) return
       } finally {
@@ -1126,7 +1169,7 @@ export function SessionsView({
         }
       }
     },
-    [reconcileEpoch]
+    [applySessionUpdates, reconcileEpoch, refreshSelectedSessionMeta]
   )
 
   React.useEffect(() => {
@@ -1389,22 +1432,39 @@ export function SessionsView({
   React.useEffect(() => {
     const unsubStatus = consoleRealtime.subscribeStatus(setRealtimeStatus)
     const unsubMessages = consoleRealtime.subscribe((msg) => {
+      if (msg.type === "console-snapshot") {
+        const snapshotSessions = extractConsoleSnapshotSessions(msg.payload.sessions)
+        const currentId = selectedIdRef.current
+        const prevStatus =
+          currentId && latestTabStateRef.current.detail?.id === currentId
+            ? latestTabStateRef.current.detail.status
+            : undefined
+        if (snapshotSessions.length > 0) {
+          applySessionUpdates(snapshotSessions)
+        }
+        const isReconnectSnapshot = hasReceivedRealtimeSnapshotRef.current
+        hasReceivedRealtimeSnapshotRef.current = true
+        const nextStatus = currentId
+          ? snapshotSessions.find((s) => s.id === currentId)?.status
+          : undefined
+        const statusChanged = Boolean(prevStatus && nextStatus && prevStatus !== nextStatus)
+        if (
+          currentId &&
+          currentId !== CREATE_SESSION_DRAFT_TAB_ID &&
+          (isReconnectSnapshot || statusChanged)
+        ) {
+          if (!detachedFromLatestRef.current) {
+            void reconcileSelectedEvents(currentId)
+          }
+          void refreshSelectedSessionMeta(currentId)
+        }
+        return
+      }
       if (msg.type !== "console-sessions-update") return
       const { sessions: updatedSessions, events: notices, requiresReconcile } = msg.payload
 
       if (updatedSessions.length > 0) {
-        const byId = new Map(updatedSessions.map((s) => [s.id, s]))
-        setSessions((prev) =>
-          prev.map((item) => {
-            const next = byId.get(item.id)
-            return next ? { ...item, ...next } : item
-          })
-        )
-        const currentSelected = selectedIdRef.current
-        const updatedCurrent = currentSelected ? byId.get(currentSelected) : undefined
-        if (updatedCurrent) {
-          setDetail((prev) => (prev ? { ...prev, ...updatedCurrent } : updatedCurrent))
-        }
+        applySessionUpdates(updatedSessions)
       }
 
       if (requiresReconcile) {
@@ -1451,7 +1511,7 @@ export function SessionsView({
       unsubStatus()
       unsubMessages()
     }
-  }, [setSessions, loadList, reconcileSelectedEvents, refreshSelectedSessionMeta])
+  }, [applySessionUpdates, loadList, reconcileSelectedEvents, refreshSelectedSessionMeta])
 
   // WS 健康时仅做低频游标校准；断开时按 6 秒间隔以游标补齐，绝不重复全量拉取 Workbench
   React.useEffect(() => {
@@ -1461,9 +1521,17 @@ export function SessionsView({
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       void reconcileSelectedEvents(selectedId)
+      // 仅在当前会话仍处于活跃运行态时顺带校准元信息，兜底防止偶发漏帧导致状态长期卡在 running
+      const currentStatus =
+        latestTabStateRef.current.detail?.id === selectedId
+          ? latestTabStateRef.current.detail.status
+          : undefined
+      if (isActiveConsoleSessionStatus(currentStatus)) {
+        void refreshSelectedSessionMeta(selectedId)
+      }
     }, intervalMs)
     return () => window.clearInterval(timer)
-  }, [active, selectedId, realtimeStatus, reconcileSelectedEvents])
+  }, [active, selectedId, realtimeStatus, reconcileSelectedEvents, refreshSelectedSessionMeta])
 
   const isCreateDraftActive = selectedId === CREATE_SESSION_DRAFT_TAB_ID
 
