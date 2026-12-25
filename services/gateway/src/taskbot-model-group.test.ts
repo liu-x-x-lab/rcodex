@@ -1060,7 +1060,13 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
   assert.equal((await service.get(codexGroup3.group.id)).providerConfigId, "provider-a");
   batchReplaceSpy.mock.restore();
 
-  // 8. supportsReasoningEffort 抛异常时安全降级为 400（不泄漏 500）且零落盘
+  // 8. supportsReasoningEffort 抛异常时：无论显式切档还是同 Provider 换模型隐式继承，均严格返回 400 且零落盘（绝不静默清空写盘）
+  const stableGroup = await service.create({
+    name: "抛错保护组",
+    providerConfigId: "antigravity-main",
+    model: "gemini-4-neon",
+    reasoningEffort: "xhigh",
+  });
   const flakyService = new TaskBotModelGroupService({
     taskBotStore: taskBots,
     providers: { getStored: (id) => providerMap.get(id) },
@@ -1068,6 +1074,7 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
       throw new Error("discovery_boom");
     },
   });
+  const flakyReplaceSpy = t.mock.method(flakyService.store, "replace");
   await assert.rejects(
     () => flakyService.create({
       name: "异常探测组",
@@ -1079,6 +1086,35 @@ test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位�
       && error.code === "model_group_invalid_reasoning_effort"
       && error.statusCode === 400,
   );
+  // 显式切档抛错 -> 400 且零落盘
+  await assert.rejects(
+    () => flakyService.switch(stableGroup.group.id, {
+      providerConfigId: "antigravity-main",
+      model: "gemini-4-neon",
+      reasoningEffort: "high",
+      expectedRevision: stableGroup.group.revision,
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
+  // 同 Provider 换模型省略 reasoningEffort（隐式继承）遇抛错 -> 必须 400 零落盘，禁止静默抹空为 null 写盘
+  await assert.rejects(
+    () => flakyService.switch(stableGroup.group.id, {
+      providerConfigId: "antigravity-main",
+      model: "gemini-3-flash",
+      expectedRevision: stableGroup.group.revision,
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
+  assert.equal(flakyReplaceSpy.mock.callCount(), 0);
+  const afterFlaky = await flakyService.get(stableGroup.group.id);
+  assert.equal(afterFlaky.model, "gemini-4-neon");
+  assert.equal(afterFlaky.reasoningEffort, "xhigh");
+  assert.equal(afterFlaky.revision, stableGroup.group.revision);
+  flakyReplaceSpy.mock.restore();
 });
 
 test("模型分组：未注入 modelDiscovery 时回退静态 resolveModelReasoning 兼容行为", async t => {
@@ -1087,6 +1123,7 @@ test("模型分组：未注入 modelDiscovery 时回退静态 resolveModelReason
   const taskBots = new TaskBotStore(root);
   const providers = new Map<string, StoredProviderConfig>([
     ["ag", provider("ag", ["gemini-4-neon"], { type: "antigravity", defaultModel: "gemini-4-neon" })],
+    ["ag-runtime-default", provider("ag-runtime-default", [], { type: "antigravity", defaultModel: "" })],
     ["dsh-local", provider("dsh-local", ["deepseek-chat"], { type: "deepseek-harness", baseUrl: "", defaultModel: "deepseek-chat" })],
   ]);
 
@@ -1129,4 +1166,32 @@ test("模型分组：未注入 modelDiscovery 时回退静态 resolveModelReason
       && error.code === "model_group_invalid_reasoning_effort"
       && error.statusCode === 400,
   );
+
+  // 运行时默认模型（无 defaultModel 且未传 model）显式传档位被 400 拒绝，与 modelDiscovery.supports 语义对称
+  await assert.rejects(
+    () => fallbackService.create({
+      name: "无模型显式档位组",
+      providerConfigId: "ag-runtime-default",
+      model: null,
+      reasoningEffort: "high",
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
+
+  // 从具体模型切回运行时默认模型（model: null）且省略 reasoningEffort 时，安全清空继承档位为 null
+  const runtimeGroup = await fallbackService.create({
+    name: "运行时默认切回组",
+    providerConfigId: "ag-runtime-default",
+    model: "gemini-4-neon",
+    reasoningEffort: "high",
+  });
+  const backToRuntimeDefault = await fallbackService.switch(runtimeGroup.group.id, {
+    providerConfigId: "ag-runtime-default",
+    model: null,
+    expectedRevision: runtimeGroup.group.revision,
+  });
+  assert.equal(backToRuntimeDefault.group.model, undefined);
+  assert.equal(backToRuntimeDefault.group.reasoningEffort, null);
 });

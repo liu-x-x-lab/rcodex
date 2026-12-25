@@ -132,6 +132,7 @@ async function normalizeModelSpec(
   let effort = typeof reasoningEffort === "string" && reasoningEffort.trim() ? reasoningEffort.trim() : null;
   if (effort) {
     let supported: boolean;
+    let checkThrew = false;
     if (options?.supportsReasoningEffort) {
       // 优先复用 modelDiscovery 融合后的能力目录（含 ACP/CLI 原生探测档位），与前端目录和单聊启动保持单一真源。
       try {
@@ -140,6 +141,7 @@ async function normalizeModelSpec(
         );
       } catch {
         supported = false;
+        checkThrew = true;
       }
     } else if (model) {
       // 未注入 modelDiscovery（如轻量单测/独立构造场景）时回退静态策略校验。
@@ -147,12 +149,13 @@ async function normalizeModelSpec(
       supported = capability.status !== "unsupported"
         && (capability.efforts.length === 0 || capability.efforts.some((item) => item.id === effort));
     } else {
-      supported = true;
+      // 无具体模型（运行时默认模型且无 defaultModel）时与 modelDiscovery.supports 语义保持一致，不允许附加推理档位。
+      supported = false;
     }
     if (!supported) {
-      // 仅当同 Provider 切换到新模型且调用方未显式传 reasoningEffort（隐式继承旧档位）时自动清空，避免残留旧档位触发 400；
-      // 凡调用方显式指定了不支持的档位，仍严格返回 400。
-      if (options?.effortInherited && model !== options.inheritedFallbackModel) {
+      // 仅在校验正常返回“不支持”且属于同 Provider 换模型隐式继承旧档位时清空为 null；
+      // 若校验运行期抛错（checkThrew）或调用方显式传了不支持的档位，一律严格返回 400 保持零落盘。
+      if (!checkThrew && options?.effortInherited && model !== options.inheritedFallbackModel) {
         effort = null;
       } else {
         throw new TaskBotValidationError("目标模型不支持该推理档位", "model_group_invalid_reasoning_effort", 400);
