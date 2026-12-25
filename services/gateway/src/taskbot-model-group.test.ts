@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { StoredProviderConfig } from "./provider-config.js";
+import { ProviderModelDiscoveryService } from "./provider-model-discovery-service.js";
 import { handleTaskBotModelGroupRoute } from "./taskbot-model-group-route.js";
 import { TaskBotModelGroupService } from "./taskbot-model-group-service.js";
 import { TASKBOT_MODEL_GROUP_BATCH_MAX_BOTS, TASKBOT_MODEL_GROUP_BATCH_MAX_GROUPS, TASKBOT_MODEL_GROUP_MAX_HISTORY } from "./taskbot-model-group-types.js";
@@ -759,5 +760,264 @@ test("POST /taskbots/model-groups/batch-switch 原子提交、幂等持久化、
       items: [{ groupId: "mg_big", expectedRevision: 1, model: "m2" }],
     }),
     (error: unknown) => error instanceof TaskBotValidationError && error.code === "model_group_batch_limit_exceeded" && error.statusCode === 413,
+  );
+});
+
+test("模型分组：接入 modelDiscovery.supports 后放行原生探测档位（如 antigravity gemini-4-neon xhigh），并稳定拦截不支持档位", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rcodex-mg-effort-discovery-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const taskBots = new TaskBotStore(root);
+  await taskBots.createBot({ id: "bot-a", name: "甲", provider: "codex", model: "m1" });
+  await taskBots.createBot({ id: "bot-b", name: "乙", provider: "codex", model: "m1" });
+
+  const agProvider = provider("antigravity-main", ["gemini-4-neon", "gemini-3-flash"], {
+    type: "antigravity",
+    defaultModel: "gemini-4-neon",
+  });
+  const codexProvider = provider("provider-a", ["m1", "m2"], {
+    type: "codex",
+    defaultModel: "m1",
+  });
+  const providerList = [agProvider, codexProvider];
+  const providerMap = new Map(providerList.map((item) => [item.id, item]));
+
+  const discovery = new ProviderModelDiscoveryService({
+    getProviders: () => providerList,
+    runtimeVersion: "test-v1",
+  });
+  discovery.register("antigravity", async () => [
+    {
+      id: "gemini-4-neon",
+      label: "Gemini 4 Neon",
+      source: "antigravity-acp",
+      reasoning: {
+        status: "supported",
+        source: "antigravity-acp",
+        defaultEffort: "high",
+        efforts: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium" },
+          { id: "high", label: "High" },
+          { id: "xhigh", label: "XHigh" },
+        ],
+      },
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+    },
+    {
+      id: "gemini-3-flash",
+      label: "Gemini 3 Flash",
+      source: "antigravity-acp",
+      reasoning: {
+        status: "supported",
+        source: "antigravity-acp",
+        defaultEffort: "medium",
+        efforts: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium" },
+          { id: "high", label: "High" },
+        ],
+      },
+      supportedReasoningEfforts: ["low", "medium", "high"],
+    },
+  ]);
+
+  const service = new TaskBotModelGroupService({
+    taskBotStore: taskBots,
+    providers: { getStored: (id) => providerMap.get(id) },
+    supportsReasoningEffort: (sessionProvider, model, reasoningEffort, providerConfigId) =>
+      discovery.supports(sessionProvider, model, reasoningEffort, providerConfigId),
+  });
+
+  // 1. 创建分组允许原生探测的 xhigh
+  const created = await service.create({
+    name: "研发主力",
+    providerConfigId: "antigravity-main",
+    model: "gemini-4-neon",
+    reasoningEffort: "xhigh",
+    memberBotIds: ["bot-a"],
+  });
+  assert.equal(created.group.reasoningEffort, "xhigh");
+  assert.equal((await taskBots.requireBot("bot-a")).reasoningEffort, "xhigh");
+
+  // 2. PATCH 修改、switchPreview、switch 均支持 high <-> xhigh 互切
+  const patchedToHigh = await service.update(created.group.id, {
+    providerConfigId: "antigravity-main",
+    model: "gemini-4-neon",
+    reasoningEffort: "high",
+    expectedRevision: created.group.revision,
+  });
+  assert.equal(patchedToHigh.group.reasoningEffort, "high");
+
+  const previewXHigh = await service.switchPreview(created.group.id, {
+    providerConfigId: "antigravity-main",
+    model: "gemini-4-neon",
+    reasoningEffort: "xhigh",
+  });
+  assert.equal(previewXHigh.valid, true);
+  assert.equal(previewXHigh.target.reasoningEffort, "xhigh");
+
+  const switchedToXHigh = await service.switch(created.group.id, {
+    providerConfigId: "antigravity-main",
+    model: "gemini-4-neon",
+    reasoningEffort: "xhigh",
+    expectedRevision: patchedToHigh.group.revision,
+  });
+  assert.equal(switchedToXHigh.group.reasoningEffort, "xhigh");
+
+  // 3. 成员变更加入 xhigh 分组通过校验
+  const added = await service.updateMembers(created.group.id, {
+    addBotIds: ["bot-b"],
+    expectedRevision: switchedToXHigh.group.revision,
+  });
+  assert.deepEqual(added.addedBotIds, ["bot-b"]);
+  assert.equal((await taskBots.requireBot("bot-b")).reasoningEffort, "xhigh");
+
+  // 4. 批量换源切换到 antigravity gemini-4-neon xhigh 成功
+  const codexGroup = await service.create({
+    name: "Codex 备组",
+    providerConfigId: "provider-a",
+    model: "m1",
+    reasoningEffort: "high",
+  });
+  const batchRes = await service.batchSwitch({
+    clientRequestId: "req-ag-xhigh",
+    sourceProviderConfigId: "provider-a",
+    targetProviderConfigId: "antigravity-main",
+    items: [
+      {
+        groupId: codexGroup.group.id,
+        expectedRevision: codexGroup.group.revision,
+        model: "gemini-4-neon",
+        reasoningEffort: "xhigh",
+      },
+    ],
+  });
+  assert.equal(batchRes.committed, true);
+  assert.equal((await service.get(codexGroup.group.id)).reasoningEffort, "xhigh");
+
+  // 5. 同 Provider 切换到不支持 xhigh 的模型且未显式传 reasoningEffort 时，自动清空继承档位而非 400
+  const switchedToFlash = await service.switch(created.group.id, {
+    providerConfigId: "antigravity-main",
+    model: "gemini-3-flash",
+    expectedRevision: added.group.revision,
+  });
+  assert.equal(switchedToFlash.group.model, "gemini-3-flash");
+  assert.equal(switchedToFlash.group.reasoningEffort, null);
+
+  // 6. 显式传入不支持的档位（ultra / 非法字符串 / gemini-3-flash 的 xhigh）稳定返回 400 且零落盘
+  const beforeInvalidRev = switchedToFlash.group.revision;
+  for (const badEffort of ["ultra", "invalid-effort-xyz", "xhigh"]) {
+    await assert.rejects(
+      () => service.switch(created.group.id, {
+        providerConfigId: "antigravity-main",
+        model: "gemini-3-flash",
+        reasoningEffort: badEffort as never,
+        expectedRevision: beforeInvalidRev,
+      }),
+      (error: unknown) => error instanceof TaskBotValidationError
+        && error.code === "model_group_invalid_reasoning_effort"
+        && error.statusCode === 400,
+    );
+  }
+  await assert.rejects(
+    () => service.create({
+      name: "非法档位组",
+      providerConfigId: "antigravity-main",
+      model: "gemini-4-neon",
+      reasoningEffort: "ultra" as never,
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
+  const routeBadRes = await handleTaskBotModelGroupRoute({
+    method: "PATCH",
+    pathname: `/taskbots/model-groups/${created.group.id}`,
+    authorized: true,
+    readBody: async () => ({
+      providerConfigId: "antigravity-main",
+      model: "gemini-4-neon",
+      reasoningEffort: "ultra",
+      expectedRevision: beforeInvalidRev,
+    }),
+  }, service);
+  assert.equal(routeBadRes?.status, 400);
+  assert.equal((routeBadRes?.body as Record<string, unknown>).error, "model_group_invalid_reasoning_effort");
+  assert.equal((await service.get(created.group.id)).revision, beforeInvalidRev);
+
+  // 7. 批量换源命中非法档位时整批零落盘并返回 400
+  const codexGroup2 = await service.create({
+    name: "Codex 备组2",
+    providerConfigId: "provider-a",
+    model: "m1",
+  });
+  await assert.rejects(
+    () => service.batchSwitch({
+      clientRequestId: "req-ag-bad-effort",
+      sourceProviderConfigId: "provider-a",
+      targetProviderConfigId: "antigravity-main",
+      items: [
+        {
+          groupId: codexGroup2.group.id,
+          expectedRevision: codexGroup2.group.revision,
+          model: "gemini-4-neon",
+          reasoningEffort: "ultra" as never,
+        },
+      ],
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
+  assert.equal((await service.get(codexGroup2.group.id)).providerConfigId, "provider-a");
+});
+
+test("模型分组：未注入 modelDiscovery 时回退静态 resolveModelReasoning 兼容行为", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rcodex-mg-effort-fallback-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const taskBots = new TaskBotStore(root);
+  const providers = new Map<string, StoredProviderConfig>([
+    ["ag", provider("ag", ["gemini-4-neon"], { type: "antigravity", defaultModel: "gemini-4-neon" })],
+    ["dsh-local", provider("dsh-local", ["deepseek-chat"], { type: "deepseek-harness", baseUrl: "", defaultModel: "deepseek-chat" })],
+  ]);
+
+  const fallbackService = new TaskBotModelGroupService({
+    taskBotStore: taskBots,
+    providers: { getStored: (id) => providers.get(id) },
+  });
+
+  // 静态策略兜底档位（low/medium/high）可用
+  const created = await fallbackService.create({
+    name: "静态兼容组",
+    providerConfigId: "ag",
+    model: "gemini-4-neon",
+    reasoningEffort: "high",
+  });
+  assert.equal(created.group.reasoningEffort, "high");
+
+  // 静态策略不含 xhigh/ultra 时被 400 拒绝
+  await assert.rejects(
+    () => fallbackService.switch(created.group.id, {
+      providerConfigId: "ag",
+      model: "gemini-4-neon",
+      reasoningEffort: "ultra" as never,
+      expectedRevision: created.group.revision,
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
+  );
+
+  // 本地 DSH（unsupported）传任意档位被 400 拒绝
+  await assert.rejects(
+    () => fallbackService.create({
+      name: "本地DSH组",
+      providerConfigId: "dsh-local",
+      model: "deepseek-chat",
+      reasoningEffort: "high",
+    }),
+    (error: unknown) => error instanceof TaskBotValidationError
+      && error.code === "model_group_invalid_reasoning_effort"
+      && error.statusCode === 400,
   );
 });
