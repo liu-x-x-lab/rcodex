@@ -138,6 +138,13 @@ export function buildModelGroupSwitchPayload(input: {
   }
 }
 
+export {
+  buildDetachMemberModelPatch,
+  buildStandaloneBotModelPatch,
+  type DetachMemberModelPatchPayload,
+  type StandaloneBotModelPatchPayload,
+} from "../lib/taskbot-model-group-single-bot.ts"
+
 export function modelDraftEqual(a: ModelSpecDraft, b: ModelSpecDraft): boolean {
   return (
     (a.provider || "") === (b.provider || "") &&

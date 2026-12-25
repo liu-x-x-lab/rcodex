@@ -50,12 +50,19 @@ export interface ModelGroupDeckCardProps {
   members: TaskBot[]
   catalog: ModelCatalogProvider[]
   pending: boolean
+  pendingBotIds?: ReadonlySet<string>
   error?: string
   conflict?: boolean
   optimisticSpec?: ModelGroupSpecInput
   expanded: boolean
   onToggleExpand: (groupId: string) => void
   onSwitchModel: (group: ModelGroupView, next: DualPickerSelection, label?: string) => void
+  onSwitchMemberModel?: (
+    group: ModelGroupView,
+    bot: TaskBot,
+    next: DualPickerSelection,
+    label?: string
+  ) => void
   onSwitchEffort: (group: ModelGroupView, effort: string, modelLabel: string) => void
   onRevertSpec: (
     group: ModelGroupView,
@@ -82,6 +89,43 @@ function formatSpecSummary(
   return effort ? `${provText} · ${modelText} · ${effort}` : `${provText} · ${modelText}`
 }
 
+function areModelGroupDeckCardPropsEqual(
+  prev: ModelGroupDeckCardProps,
+  next: ModelGroupDeckCardProps
+): boolean {
+  if (
+    prev.group !== next.group ||
+    prev.members !== next.members ||
+    prev.catalog !== next.catalog ||
+    prev.pending !== next.pending ||
+    prev.error !== next.error ||
+    prev.conflict !== next.conflict ||
+    prev.optimisticSpec !== next.optimisticSpec ||
+    prev.expanded !== next.expanded ||
+    prev.onToggleExpand !== next.onToggleExpand ||
+    prev.onSwitchModel !== next.onSwitchModel ||
+    prev.onSwitchMemberModel !== next.onSwitchMemberModel ||
+    prev.onSwitchEffort !== next.onSwitchEffort ||
+    prev.onRevertSpec !== next.onRevertSpec ||
+    prev.onAddMembers !== next.onAddMembers ||
+    prev.onRemoveMember !== next.onRemoveMember ||
+    prev.onEditMeta !== next.onEditMeta ||
+    prev.onDuplicateGroup !== next.onDuplicateGroup ||
+    prev.onDeleteGroup !== next.onDeleteGroup ||
+    prev.onRefreshConflict !== next.onRefreshConflict
+  ) {
+    return false
+  }
+  if (prev.pendingBotIds === next.pendingBotIds) return true
+  // 仅当本组已有成员的 per-bot pending 状态发生变化时才重渲染该卡片，避免全表抖动
+  for (const bot of next.members) {
+    if (Boolean(prev.pendingBotIds?.has(bot.id)) !== Boolean(next.pendingBotIds?.has(bot.id))) {
+      return false
+    }
+  }
+  return true
+}
+
 /**
  * 单张全览调度通道卡（React.memo 隔离重渲染）：
  * - 375px 窄屏自动弹性折流为「上：名称+成员 / 中：全宽 Provider·模型胶囊 / 下：均分推理分段」
@@ -92,12 +136,14 @@ export const ModelGroupDeckCard = React.memo(function ModelGroupDeckCard({
   members,
   catalog,
   pending,
+  pendingBotIds,
   error,
   conflict,
   optimisticSpec,
   expanded,
   onToggleExpand,
   onSwitchModel,
+  onSwitchMemberModel,
   onSwitchEffort,
   onRevertSpec,
   onAddMembers,
@@ -503,43 +549,92 @@ export const ModelGroupDeckCard = React.memo(function ModelGroupDeckCard({
               {t("还没有组内智能体")}
             </p>
           ) : (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col gap-2">
               {members.map((bot) => {
                 const running = isBotRunning(bot)
+                const isBotPending = Boolean(pendingBotIds?.has(bot.id))
+                const memberSpec = {
+                  provider: bot.provider || activeSpec.provider,
+                  providerConfigId: bot.providerConfigId || activeSpec.providerConfigId,
+                  model: bot.model ?? activeSpec.model ?? null,
+                  reasoningEffort: bot.reasoningEffort ?? activeSpec.reasoningEffort ?? null,
+                }
+                const memberProvider = findProviderInCatalog(memberSpec, catalog)
                 return (
                   <div
                     key={bot.id}
-                    className="inline-flex min-h-[38px] items-center gap-2 rounded-[10px] bg-card py-1.5 pr-1.5 pl-2 shadow-2xs"
+                    aria-busy={isBotPending}
+                    className={cn(
+                      "flex flex-col gap-2 rounded-[10px] bg-card px-2.5 py-2 shadow-2xs transition-opacity sm:flex-row sm:items-center sm:justify-between",
+                      isBotPending && "opacity-85"
+                    )}
                   >
-                    <BotAvatar avatar={bot.avatar} seed={bot.id} size="xs" />
-                    <div className="flex min-w-0 flex-col leading-tight">
-                      <span
-                        data-i18n-ignore="true"
-                        className="max-w-36 truncate text-xs font-medium text-foreground"
-                      >
-                        {bot.name}
-                      </span>
-                      <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                        <span
-                          className={cn(
-                            "size-1.5 rounded-full",
-                            running ? "bg-info" : "bg-success"
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <BotAvatar avatar={bot.avatar} seed={bot.id} size="xs" />
+                      <div className="flex min-w-0 flex-1 flex-col leading-tight">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            data-i18n-ignore="true"
+                            className="truncate text-xs font-medium text-foreground"
+                          >
+                            {bot.name}
+                          </span>
+                          {isBotPending && (
+                            <Spinner className="size-3 shrink-0 text-muted-foreground" />
                           )}
-                          aria-hidden="true"
-                        />
-                        {running ? t("运行中 · 下轮生效") : t("跟随分组")}
-                      </span>
+                        </div>
+                        <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                          <span
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              running ? "bg-info" : "bg-success"
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {running ? t("运行中 · 下轮生效") : t("跟随分组")}
+                          </span>
+                        </span>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={pending}
-                      aria-label={t(`将${bot.name}移出分组`)}
-                      title={t("移出分组")}
-                      onClick={() => onRemoveMember(group, bot)}
-                      className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 sm:size-6"
-                    >
-                      <XIcon className="size-3.5" />
-                    </button>
+
+                    <div className="flex min-w-0 items-center gap-1.5 sm:shrink-0">
+                      {onSwitchMemberModel && (
+                        <div className="min-w-0 flex-1 sm:w-[216px] sm:flex-none">
+                          <ProviderModelDualPicker
+                            catalog={catalog}
+                            value={memberSpec}
+                            providerDisplayName={
+                              memberProvider?.label ||
+                              group.providerDisplayName ||
+                              memberSpec.provider
+                            }
+                            providerHealth={group.providerHealth}
+                            footerHint={
+                              running
+                                ? t("修改后移出分组，当前运行中将在下轮生效")
+                                : t("修改后自动移出分组转为独立智能体")
+                            }
+                            compact
+                            align="end"
+                            disabled={pending || isBotPending}
+                            onSelect={(next, label) =>
+                              onSwitchMemberModel(group, bot, next, label)
+                            }
+                          />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        disabled={pending || isBotPending}
+                        aria-label={t(`将${bot.name}移出分组`)}
+                        title={t("移出分组")}
+                        onClick={() => onRemoveMember(group, bot)}
+                        className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 sm:size-7"
+                      >
+                        <XIcon className="size-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )
               })}
@@ -549,4 +644,4 @@ export const ModelGroupDeckCard = React.memo(function ModelGroupDeckCard({
       )}
     </article>
   )
-})
+}, areModelGroupDeckCardPropsEqual)

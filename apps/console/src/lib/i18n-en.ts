@@ -5208,12 +5208,19 @@ export const EN_EXACT_MESSAGES: Record<string, string> = {
   "等待你的输入确认": "Waiting for your input",
   "权限授权请求": "Permission request",
   "默认工作区": "Default workspace",
+  "修改后移出分组，当前运行中将在下轮生效": "Detaches from group; running now, applies next turn",
+  "修改后自动移出分组转为独立智能体": "Detaches from group as an ungrouped agent",
+  "已移至「独立智能体」，当前运行中将在下轮生效": "Moved to Ungrouped agents; running now, applies next turn",
+  "已自动移出分组并转入「独立智能体」": "Detached from group and moved to Ungrouped agents",
+  "当前运行中，新模型将在下一轮生效": "Running now; new model applies next turn",
+  "仅更新当前智能体模型": "Updates this agent's model only",
 }
 
 // 动态模板精确匹配规则（按特异性由高到低排列，仅匹配明确的产品 UI 模式）
 export const EN_PATTERN_RULES: Array<[RegExp, (...args: string[]) => string]> = [
   [/^正在补充回复 (.+)$/, (_, sender) => `Replying to ${sender}`],
   [/^已将「(.+)」(\d+) 人切至 (.+)$/, (_, group, n, target) => `Switched "${group}" (${n}) to ${target}`],
+  [/^已将「(.+)」切至 (.+)$/, (_, bot, target) => `Switched "${bot}" to ${target}`],
   [/^本群涉及 (\d+) 人$/, (_, n) => `${n} in this group`],
   [/^已将「(.+)」整组切换$/, (_, group) => `Switched entire group "${group}"`],
   [/^已撤销「(.+)」的模型切换$/, (_, group) => `Undid model switch for "${group}"`],

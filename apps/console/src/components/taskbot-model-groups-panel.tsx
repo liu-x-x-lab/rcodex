@@ -1,17 +1,13 @@
 import * as React from "react"
 import {
   ArrowLeftRightIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   FolderKanbanIcon,
   PlusIcon,
   SearchIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { BotAvatar } from "@/components/bot-avatar"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -19,13 +15,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyHeader,
@@ -50,6 +39,7 @@ import {
   ModelGroupMemberPicker,
 } from "@/components/model-group-member-picker"
 import { ModelGroupDeckCard } from "@/components/model-group-deck-card"
+import { ModelGroupUngroupedSection } from "@/components/model-group-ungrouped-section"
 import { ModelGroupBatchSwitchDialog } from "@/components/model-group-batch-switch-dialog"
 import { TaskBotModelGroupDialogs } from "@/components/taskbot-model-group-dialogs"
 import type { DualPickerSelection } from "@/components/provider-model-dual-picker"
@@ -63,11 +53,14 @@ import {
 } from "@/lib/taskbot-model-group-store"
 import {
   showMemberRemovedUndoToast,
+  switchGroupMemberModelAndDetach,
   switchModelGroupWithUndoToast,
+  switchStandaloneBotModel,
 } from "@/lib/taskbot-model-group-actions"
 import {
   collectExpectedSourceRevisions,
   filterModelGroupsByQuery,
+  findProviderInCatalog,
   groupBotsByModelGroup,
   memberSelection,
   modelDraftReady,
@@ -108,6 +101,8 @@ export function TaskBotModelGroupsPanel({
   const [expandedGroupIds, setExpandedGroupIds] = React.useState<Set<string>>(() => new Set())
   const [ungroupedOpen, setUngroupedOpen] = React.useState(false)
   const [selectedUngroupedIds, setSelectedUngroupedIds] = React.useState<string[]>([])
+  const [pendingBotIds, setPendingBotIds] = React.useState<ReadonlySet<string>>(() => new Set())
+  const pendingBotIdsRef = React.useRef<Set<string>>(new Set())
 
   // 弹窗与抽屉状态
   const [createOpen, setCreateOpen] = React.useState(false)
@@ -221,6 +216,86 @@ export function TaskBotModelGroupsPanel({
       })
     },
     [t]
+  )
+
+  const beginBotPending = React.useCallback((botId: string): boolean => {
+    if (pendingBotIdsRef.current.has(botId)) return false
+    pendingBotIdsRef.current.add(botId)
+    setPendingBotIds(new Set(pendingBotIdsRef.current))
+    return true
+  }, [])
+
+  const endBotPending = React.useCallback((botId: string) => {
+    if (!pendingBotIdsRef.current.delete(botId)) return
+    setPendingBotIds(new Set(pendingBotIdsRef.current))
+  }, [])
+
+  const handleSwitchMemberModel = React.useCallback(
+    async (
+      group: ModelGroupView,
+      bot: TaskBot,
+      next: DualPickerSelection,
+      label?: string
+    ) => {
+      // 若新选配置与成员当前生效配置完全一致则跳过，避免误触将成员移出分组
+      const currentProvider = bot.provider || group.provider
+      const currentProviderConfigId = bot.providerConfigId || group.providerConfigId
+      const currentModel = bot.model ?? group.model ?? null
+      const currentEffort = bot.reasoningEffort ?? group.reasoningEffort ?? null
+      if (
+        next.provider === currentProvider &&
+        next.providerConfigId === currentProviderConfigId &&
+        (next.model ?? null) === currentModel &&
+        (next.reasoningEffort ?? null) === currentEffort
+      ) {
+        return
+      }
+      if (!beginBotPending(bot.id)) return
+      try {
+        await switchGroupMemberModelAndDetach({
+          group,
+          bot,
+          nextSpec: next,
+          targetLabel: label,
+          t,
+          deps: { refreshBots: onRefreshBots },
+        })
+      } finally {
+        endBotPending(bot.id)
+      }
+    },
+    [beginBotPending, endBotPending, onRefreshBots, t]
+  )
+
+  const handleSwitchStandaloneBotModel = React.useCallback(
+    async (bot: TaskBot, next: DualPickerSelection, label?: string) => {
+      const matched = findProviderInCatalog(
+        { provider: bot.provider, providerConfigId: bot.providerConfigId },
+        catalog
+      )
+      const currentProviderConfigId = bot.providerConfigId || matched?.providerConfigId || ""
+      if (
+        next.provider === bot.provider &&
+        next.providerConfigId === currentProviderConfigId &&
+        (next.model ?? null) === (bot.model ?? null) &&
+        (next.reasoningEffort ?? null) === (bot.reasoningEffort ?? null)
+      ) {
+        return
+      }
+      if (!beginBotPending(bot.id)) return
+      try {
+        await switchStandaloneBotModel({
+          bot,
+          nextSpec: next,
+          targetLabel: label,
+          t,
+          deps: { refreshBots: onRefreshBots },
+        })
+      } finally {
+        endBotPending(bot.id)
+      }
+    },
+    [beginBotPending, catalog, endBotPending, onRefreshBots, t]
   )
 
   const handleSwitchEffort = React.useCallback(
@@ -628,12 +703,14 @@ export function TaskBotModelGroupsPanel({
                   members={botsByGroupId.get(group.id) ?? EMPTY_BOTS}
                   catalog={catalog}
                   pending={Boolean(store.pendingByGroupId[group.id])}
+                  pendingBotIds={pendingBotIds}
                   error={store.errorByGroupId[group.id]}
                   conflict={Boolean(store.conflictByGroupId[group.id])}
                   optimisticSpec={store.optimisticSpecByGroupId[group.id]}
                   expanded={expandedGroupIds.has(group.id)}
                   onToggleExpand={handleToggleExpand}
                   onSwitchModel={handleSwitchModel}
+                  onSwitchMemberModel={handleSwitchMemberModel}
                   onSwitchEffort={handleSwitchEffort}
                   onRevertSpec={handleRevertSpec}
                   onAddMembers={handleOpenAddMembers}
@@ -647,143 +724,28 @@ export function TaskBotModelGroupsPanel({
             </div>
           )}
 
-          {/* 底部折叠：独立智能体（未分组），支持单人加入与多选打包 */}
-          {ungroupedBots.length > 0 && (
-            <section className="mt-2 overflow-hidden rounded-[14px] bg-card shadow-2xs">
-              <button
-                type="button"
-                aria-expanded={ungroupedOpen}
-                onClick={() => setUngroupedOpen((prev) => !prev)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
-              >
-                <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground tabular-nums">
-                  {ungroupedOpen ? (
-                    <ChevronDownIcon className="size-4" />
-                  ) : (
-                    <ChevronRightIcon className="size-4" />
-                  )}
-                  {t("独立智能体")} · {ungroupedBots.length}
-                </span>
-                <span className="text-[11.5px] text-muted-foreground">
-                  {ungroupedOpen ? t("收起") : t("展开归组")}
-                </span>
-              </button>
-
-              {ungroupedOpen && (
-                <div className="flex flex-col gap-1 border-t border-border/50 px-3 py-2.5">
-                  {selectedUngroupedIds.length > 0 && (
-                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-info-soft px-3 py-2 text-xs text-info-foreground">
-                      <span className="flex items-center gap-2 tabular-nums">
-                        <span>{t("已选")} {selectedUngroupedIds.length}</span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedUngroupedIds([])}
-                          className="text-[11.5px] underline-offset-2 hover:underline"
-                        >
-                          {t("清空")}
-                        </button>
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          size="xs"
-                          variant="secondary"
-                          onClick={() => {
-                            resetCreate()
-                            setCreateMembers([...selectedUngroupedIds])
-                            setDialogError(null)
-                            setCreateOpen(true)
-                          }}
-                        >
-                          {t("打包新建分组")}
-                        </Button>
-                        {groups.length > 0 && (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <Button size="xs" variant="secondary">
-                                  {t("加入分组")}
-                                  <ChevronDownIcon data-icon="inline-end" />
-                                </Button>
-                              }
-                            />
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuGroup>
-                                {groups.map((g) => (
-                                  <DropdownMenuItem
-                                    key={g.id}
-                                    onClick={() =>
-                                      void handleJoinUngroupedBots(g, selectedUngroupedIds)
-                                    }
-                                  >
-                                    <span data-i18n-ignore="true">{g.name}</span>
-                                  </DropdownMenuItem>
-                                ))}
-                              </DropdownMenuGroup>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {ungroupedBots.map((bot) => {
-                    const checked = selectedUngroupedIds.includes(bot.id)
-                    return (
-                      <div
-                        key={bot.id}
-                        className="flex items-center gap-2.5 rounded-[10px] px-2 py-2 transition-colors hover:bg-muted/50"
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={() => toggleUngroupedSelect(bot.id)}
-                          aria-label={bot.name}
-                        />
-                        <BotAvatar avatar={bot.avatar} seed={bot.id} size="xs" />
-                        <div className="flex min-w-0 flex-1 flex-col leading-tight">
-                          <span
-                            data-i18n-ignore="true"
-                            className="truncate text-xs font-medium text-foreground"
-                          >
-                            {bot.name}
-                          </span>
-                          <span
-                            data-i18n-ignore="true"
-                            className="truncate text-[11px] text-muted-foreground"
-                          >
-                            {[bot.provider, bot.model || t("默认模型")].filter(Boolean).join(" · ")}
-                          </span>
-                        </div>
-                        {groups.length > 0 && (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <Button size="xs" variant="ghost">
-                                  {t("加入分组")}
-                                  <ChevronDownIcon data-icon="inline-end" />
-                                </Button>
-                              }
-                            />
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuGroup>
-                                {groups.map((g) => (
-                                  <DropdownMenuItem
-                                    key={g.id}
-                                    onClick={() => void handleJoinUngroupedBots(g, [bot.id])}
-                                  >
-                                    <span data-i18n-ignore="true">{g.name}</span>
-                                  </DropdownMenuItem>
-                                ))}
-                              </DropdownMenuGroup>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </section>
-          )}
+          {/* 底部折叠：独立智能体（未分组），支持单人直改模型、加入与多选打包 */}
+          <ModelGroupUngroupedSection
+            ungroupedBots={ungroupedBots}
+            groups={groups}
+            catalog={catalog}
+            open={ungroupedOpen}
+            selectedIds={selectedUngroupedIds}
+            pendingBotIds={pendingBotIds}
+            onToggleOpen={() => setUngroupedOpen((prev) => !prev)}
+            onToggleSelect={toggleUngroupedSelect}
+            onClearSelection={() => setSelectedUngroupedIds([])}
+            onCreateGroupWithSelected={() => {
+              resetCreate()
+              setCreateMembers([...selectedUngroupedIds])
+              setDialogError(null)
+              setCreateOpen(true)
+            }}
+            onJoinGroup={(g, ids) => void handleJoinUngroupedBots(g, ids)}
+            onSwitchBotModel={(bot, next, label) =>
+              void handleSwitchStandaloneBotModel(bot, next, label)
+            }
+          />
         </div>
       </ScrollArea>
 
