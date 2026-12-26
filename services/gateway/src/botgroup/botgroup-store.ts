@@ -60,6 +60,8 @@ const MEMBER_SESSIONS_FILE = "member-sessions.json";
 const MEMBER_SESSION_HISTORY_FILE = "member-session-history.json";
 const MANUAL_RESET_FILE = "manual-reset.json";
 const GLOBAL_SETTINGS_FILE = "settings.json";
+/** 冷启动待拍板对账最多扫描的段数（含活跃段），防止超长历史群一次性解压过多归档段。 */
+const MAX_PENDING_ASK_RECONCILE_SEGMENTS = 32;
 
 const REBUILD_REASON_SET = new Set<string>(BOTGROUP_SESSION_REBUILD_REASONS);
 
@@ -1000,11 +1002,16 @@ export class BotGroupStore {
       if (remainingAsks.length > 0) {
         const minPendingSeq = Math.min(...remainingAsks.map((ask) => ask.seq));
         const pendingSeqSet = new Set(remainingAsks.map((ask) => ask.seq));
-        const scanFiles: string[] = [];
+        const candidateArchiveFiles: string[] = [];
         for (const seg of index.segments) {
-          if (seg.maxSeq >= minPendingSeq) scanFiles.push(seg.fileName);
+          if (seg.maxSeq >= minPendingSeq) candidateArchiveFiles.push(seg.fileName);
         }
-        scanFiles.push(ACTIVE_MESSAGES_FILE);
+        // 限制冷启对账最多扫描含活跃段在内的最近 32 段，防止超长历史群冷启一次性解压过多归档段。
+        const maxArchiveFiles = Math.max(0, MAX_PENDING_ASK_RECONCILE_SEGMENTS - 1);
+        const scanFiles = [
+          ...candidateArchiveFiles.slice(-maxArchiveFiles),
+          ACTIVE_MESSAGES_FILE,
+        ];
 
         const askEntriesBySeq = new Map<number, { fileName: string; msg: BotGroupMessage }>();
         const alreadySettledSeqs = new Set<number>();
@@ -1565,7 +1572,17 @@ export class BotGroupStore {
         };
       }
 
-      if (located.status !== "pending") {
+      // 若底层卡片持久化状态仍为 pending，且后续显式核销命中的正是本次 settlePendingAsk 调用自身
+      // （例如 sendHumanMessage 先落盘带 resolvedAskSeqs 的 userMessage 再核销卡片），须走下方正常核销路径，
+      // 保留调用方传入的 resolvedReply（如纯附件 routingContent）并返回 settled: true 以触发 SSE 与看板同步。
+      const isSameReplySelfSettlement =
+        located.status === "resolved"
+        && parseBotGroupAskUserStatus(located.ask.meta?.askUserStatus) === "pending"
+        && settlement.status === "resolved"
+        && located.explicitResolution !== undefined
+        && located.explicitResolution.resolvedBySeq === settlement.resolvedBySeq;
+
+      if (located.status !== "pending" && !isSameReplySelfSettlement) {
         let nextPending = currentPendingAsks;
         let healedAsk = located.ask;
         if (

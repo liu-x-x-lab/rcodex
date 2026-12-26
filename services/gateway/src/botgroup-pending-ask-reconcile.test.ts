@@ -7,7 +7,11 @@ import { extractPendingAskUsersFromMessages } from "./botgroup/botgroup-router.j
 import { BotGroupService } from "./botgroup/botgroup-service.js";
 import { BotGroupStore, resolvePendingAsksFromTail } from "./botgroup/botgroup-store.js";
 import { BOTGROUP_LEDGER_MAX_TASK_INTENTS, BotGroupTaskLedger } from "./botgroup/botgroup-task-ledger.js";
-import { BotGroupValidationError, type BotGroupMessage } from "./botgroup/botgroup-types.js";
+import {
+  BotGroupValidationError,
+  type BotGroupAskUpdatedPayload,
+  type BotGroupMessage,
+} from "./botgroup/botgroup-types.js";
 import type { StartSessionRequest } from "./codex-session-manager.js";
 import type { ServerMessage } from "./protocol.js";
 import type { RemoteSession } from "./session.js";
@@ -408,7 +412,7 @@ test("重启恢复对账：initializeLedger 自动同步清理悬空 pendingAskS
   const ledger = env.service.ledger(group.id);
   await ledger.recoverGroup();
 
-  // 任务 1（running + 悬空待拍板 #2，1:1 复现金蝶copy群 copy:47 状态）
+  // 任务 1（running + 悬空待拍板 #ask1，模拟运行中长任务包含悬空待拍板的状态）
   const root1 = await store.appendMessage(group.id, {
     senderType: "user",
     senderName: "管理员",
@@ -545,4 +549,225 @@ test("重启恢复对账：initializeLedger 自动同步清理悬空 pendingAskS
   const t3AfterNoArg = (await restartedLedger.getTask(task3.identity.taskId))!;
   assert.equal(t3AfterNoArg.status, "waiting_user");
   assert.deepEqual(t3AfterNoArg.pendingAskSeqs, [ask3.seq]);
+});
+
+test("正常拍板回复（含纯附件回复）实时广播 ask_updated SSE、保留 routingContent 摘要且不误判 alreadySettled", async (t) => {
+  const env = await createServiceEnv();
+  t.after(env.cleanup);
+  const { service, store } = env;
+
+  const group = await service.createGroup({
+    name: "拍板广播回归群",
+    workspacePath: env.repoDir,
+    orchestration: { taskIsolationMode: "enforced" },
+    members: [{ botId: "lead-bot", role: "lead", handle: "lead" }],
+  });
+  await service.initializeLedger(group.id);
+  const ledger = service.ledger(group.id);
+
+  const askPayloads: BotGroupAskUpdatedPayload[] = [];
+  const unsubscribe = service.subscribe(group.id, (event) => {
+    if (event.type === "ask_updated") {
+      askPayloads.push(event.payload as BotGroupAskUpdatedPayload);
+    }
+  });
+  t.after(unsubscribe);
+
+  // 1. 常规文本拍板：必须触发 ask_updated SSE 且 askResolvedReply 匹配正文
+  const root1 = await store.appendMessage(group.id, {
+    senderType: "user",
+    senderName: "管理员",
+    kind: "chat",
+    content: "启动发布流程",
+  });
+  const task1 = await ledger.createTask(
+    { groupId: group.id, origin: "human", taskId: `${group.id}:${root1.seq}`, rootSeq: root1.seq },
+    ["lead-bot"],
+    root1.id,
+    "lead-bot",
+  );
+  const ask1 = await service.appendAndBroadcastMessage(group.id, {
+    senderType: "bot",
+    senderBotId: "lead-bot",
+    senderName: "负责人",
+    kind: "chat",
+    content: "确认发布窗口？",
+    meta: { askUser: true, askUserStatus: "pending", askUserQuestion: "确认发布窗口？" },
+  });
+  await ledger.recordOutcome(
+    task1.identity.taskId,
+    undefined,
+    { botId: "lead-bot", intentId: task1.intents[0]!.intentId, status: "completed", resultSeq: ask1.seq },
+    true,
+  );
+
+  const res1 = await service.sendGroupMessage(group.id, {
+    content: "选择方案 1：立即发布",
+    replyToAskSeq: ask1.seq,
+    replyToAskId: ask1.id,
+  });
+  assert.ok("userMessage" in res1);
+  assert.equal(res1.pendingAsk, false);
+  assert.deepEqual(res1.pendingAsks, []);
+  await service.waitForIdle();
+
+  const resolvedEvents1 = askPayloads.filter((p) => p.changes.some((c) => c.askUserStatus === "resolved"));
+  assert.equal(resolvedEvents1.length, 1);
+  assert.equal(resolvedEvents1[0]!.pendingAsk, false);
+  assert.deepEqual(resolvedEvents1[0]!.pendingAsks, []);
+  assert.equal(resolvedEvents1[0]!.changes[0]?.seq, ask1.seq);
+  assert.equal(resolvedEvents1[0]!.changes[0]?.askUserStatus, "resolved");
+  assert.equal(resolvedEvents1[0]!.changes[0]?.askResolvedBySeq, res1.userMessage.seq);
+  assert.equal(resolvedEvents1[0]!.changes[0]?.askResolvedReply, "选择方案 1：立即发布");
+
+  // 2. 纯附件拍板（空正文）：必须触发 ask_updated SSE 且保留 routingContent 附件摘要
+  const root2 = await store.appendMessage(group.id, {
+    senderType: "user",
+    senderName: "管理员",
+    kind: "chat",
+    content: "请按附件配置执行",
+  });
+  const task2 = await ledger.createTask(
+    { groupId: group.id, origin: "human", taskId: `${group.id}:${root2.seq}`, rootSeq: root2.seq },
+    ["lead-bot"],
+    root2.id,
+    "lead-bot",
+  );
+  const ask2 = await service.appendAndBroadcastMessage(group.id, {
+    senderType: "bot",
+    senderBotId: "lead-bot",
+    senderName: "负责人",
+    kind: "chat",
+    content: "请上传最终配置文件",
+    meta: { askUser: true, askUserStatus: "pending", askUserQuestion: "请上传最终配置文件" },
+  });
+  await ledger.recordOutcome(
+    task2.identity.taskId,
+    undefined,
+    { botId: "lead-bot", intentId: task2.intents[0]!.intentId, status: "completed", resultSeq: ask2.seq },
+    true,
+  );
+
+  const sampleFile = path.join(env.repoDir, "release-plan.txt");
+  await fs.writeFile(sampleFile, "approved", "utf8");
+  const staged = await service.ingestLocalFilesAsAttachments(group.id, [
+    { absolutePath: sampleFile, originalName: "release-plan.txt", mimeType: "text/plain" },
+  ]);
+
+  const res2 = await service.sendGroupMessage(group.id, {
+    content: "",
+    attachments: staged.attachments,
+    replyToAskSeq: ask2.seq,
+    replyToAskId: ask2.id,
+  });
+  assert.ok("userMessage" in res2);
+  assert.equal(res2.pendingAsk, false);
+  assert.deepEqual(res2.pendingAsks, []);
+  await service.waitForIdle();
+
+  const resolvedEvents2 = askPayloads.filter((p) => p.changes.some((c) => c.askUserStatus === "resolved"));
+  assert.equal(resolvedEvents2.length, 2);
+  assert.equal(resolvedEvents2[1]!.pendingAsk, false);
+  assert.deepEqual(resolvedEvents2[1]!.pendingAsks, []);
+  assert.equal(resolvedEvents2[1]!.changes[0]?.seq, ask2.seq);
+  assert.equal(resolvedEvents2[1]!.changes[0]?.askUserStatus, "resolved");
+  assert.equal(resolvedEvents2[1]!.changes[0]?.askResolvedBySeq, res2.userMessage.seq);
+  assert.equal(resolvedEvents2[1]!.changes[0]?.askResolvedReply, "附带附件：release-plan.txt");
+});
+
+test("store.settlePendingAsk：同一 resolvedAskSeqs 回复首次核销返回 settled=true，二次或他方覆写返回 alreadySettled=true", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "rcodex-ask-settle-self-"));
+  try {
+    const store = new BotGroupStore(dataDir);
+    await store.ensureRoot();
+    const group = await store.createGroup({
+      name: "同回复首次核销测试群",
+      members: [{ botId: "lead-bot", role: "lead", handle: "lead" }],
+    });
+
+    // 场景 A：已落盘带 resolvedAskSeqs 的回复后调用 settlePendingAsk
+    const ask1 = await store.appendMessage(group.id, {
+      senderType: "bot",
+      senderBotId: "lead-bot",
+      senderName: "负责人",
+      kind: "chat",
+      content: "请确认方案 1",
+      meta: { askUser: true, askUserStatus: "pending", askUserQuestion: "方案 1？" },
+    });
+    const reply1 = await store.appendMessage(group.id, {
+      senderType: "user",
+      senderName: "管理员",
+      kind: "chat",
+      content: "",
+      meta: { replyToAskSeq: ask1.seq, resolvedAskSeqs: [ask1.seq] },
+    });
+
+    // 首次针对自身 reply1.seq 核销 -> settled=true, alreadySettled=false，并采用调用方传入的 resolvedReply
+    const first = await store.settlePendingAsk(
+      group.id,
+      { seq: ask1.seq },
+      {
+        status: "resolved",
+        resolvedBySeq: reply1.seq,
+        resolvedReply: "附带附件：spec.pdf",
+        resolvedAt: "2026-12-26T06:00:00.000Z",
+      },
+    );
+    assert.equal(first.found, true);
+    assert.equal(first.settled, true);
+    assert.equal(first.alreadySettled, false);
+    assert.equal(first.currentStatus, "resolved");
+    assert.equal(first.resolvedBySeq, reply1.seq);
+    assert.equal(first.ask?.meta?.askResolvedReply, "附带附件：spec.pdf");
+    assert.deepEqual(first.pendingAsks, []);
+
+    // 二次重复调用同 reply1.seq -> alreadySettled=true, settled=false
+    const second = await store.settlePendingAsk(
+      group.id,
+      { seq: ask1.seq },
+      {
+        status: "resolved",
+        resolvedBySeq: reply1.seq,
+        resolvedReply: "不应覆盖",
+      },
+    );
+    assert.equal(second.found, true);
+    assert.equal(second.settled, false);
+    assert.equal(second.alreadySettled, true);
+    assert.equal(second.currentStatus, "resolved");
+    assert.equal(second.resolvedBySeq, reply1.seq);
+    assert.equal(second.ask?.meta?.askResolvedReply, "附带附件：spec.pdf");
+
+    // 场景 B：ask2 已有历史回复 reply2（尚未写 overlay），此时另一回复或 dismiss 调用不得覆盖 reply2
+    const ask2 = await store.appendMessage(group.id, {
+      senderType: "bot",
+      senderBotId: "lead-bot",
+      senderName: "负责人",
+      kind: "chat",
+      content: "请确认方案 2",
+      meta: { askUser: true, askUserStatus: "pending", askUserQuestion: "方案 2？" },
+    });
+    const reply2 = await store.appendMessage(group.id, {
+      senderType: "user",
+      senderName: "管理员",
+      kind: "chat",
+      content: "按方案 2 执行",
+      meta: { replyToAskSeq: ask2.seq, resolvedAskSeqs: [ask2.seq] },
+    });
+
+    const otherAttempt = await store.settlePendingAsk(
+      group.id,
+      { seq: ask2.seq },
+      { status: "dismissed", reason: "late_dismiss" },
+    );
+    assert.equal(otherAttempt.found, true);
+    assert.equal(otherAttempt.settled, false);
+    assert.equal(otherAttempt.alreadySettled, true);
+    assert.equal(otherAttempt.currentStatus, "resolved");
+    assert.equal(otherAttempt.resolvedBySeq, reply2.seq);
+    assert.equal(otherAttempt.ask?.meta?.askResolvedReply, "按方案 2 执行");
+    assert.deepEqual(otherAttempt.pendingAsks, []);
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
 });
