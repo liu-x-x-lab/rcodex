@@ -554,12 +554,25 @@ export class BotGroupTaskLedger {
     return (await this.recoverWithSummary()).pendingCallbacks;
   }
 
-  recoverWithSummary() {
+  recoverWithSummary(activePendingAskSeqs?: ReadonlySet<number>) {
     return this.write(f => {
       const pending: BotGroupTaskId[] = [];
       const interrupted: ReturnType<typeof summarizeTask>[] = [];
       for (const t of Object.values(f.tasks)) {
+        let mutated = false;
+        // 与消息索引权威 pendingAsks 对账：剔除已被核销/自愈但台账中悬空的待拍板序号。
+        if (activePendingAskSeqs && t.pendingAskSeqs.length > 0) {
+          const nextPending = t.pendingAskSeqs.filter((seq) => activePendingAskSeqs.has(seq));
+          if (nextPending.length !== t.pendingAskSeqs.length) {
+            t.pendingAskSeqs = nextPending;
+            mutated = true;
+          }
+        }
         if (["completed","failed","cancelled"].includes(t.status)) {
+          if (mutated) {
+            t.revision++;
+            t.updatedAt = now();
+          }
           if (t.status !== "cancelled" && (t.callback?.status === "pending_delivery" ||
             Object.values(t.manualClaims ?? {}).some(c=>c.status==="pending_delivery"))) pending.push(t.identity.taskId);
           continue;
@@ -567,7 +580,15 @@ export class BotGroupTaskLedger {
         if (t.status === "running" || t.intents.some(inFlight)) {
           for (const i of t.intents) if (inFlight(i)) i.status = "interrupted_by_restart";
           t.status = "interrupted_by_restart";
+          mutated = true;
+        } else if (mutated && t.status === "waiting_user" && t.pendingAskSeqs.length === 0) {
+          // 所有悬空待拍板已被核销且无在途意图时解除 waiting_user 卡死，转入 needs_attention 待核对（不误判 completed）。
+          t.status = "needs_attention";
+          t.attentionReason = "历史待拍板已核销但未启动后续执行，请核对后继续推进";
+        }
+        if (mutated) {
           t.revision++;
+          t.updatedAt = now();
         }
         if (t.status === "interrupted_by_restart" && !t.recoveryNotifiedAt) interrupted.push(summarizeTask(t));
       }
