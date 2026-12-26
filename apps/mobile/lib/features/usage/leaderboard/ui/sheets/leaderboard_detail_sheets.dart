@@ -122,14 +122,20 @@ Future<void> showLeaderboardCrownSheet(
                                 ),
                               ),
                             ),
-                            Text(
-                              crown.holders[i].metricLabel,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: tokens.textPrimary,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                            const SizedBox(width: 8),
+                            Flexible(
+                              flex: 0,
+                              child: Text(
+                                crown.holders[i].metricLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.textPrimary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ),
                           ],
@@ -241,12 +247,16 @@ Future<void> showLeaderboardDeveloperSheet(
                   catalog: catalog,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  '#${row.rank} · $tierTitle',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: tokens.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                Flexible(
+                  child: Text(
+                    '#${row.rank} · $tierTitle',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textSecondary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ],
@@ -466,22 +476,34 @@ Future<void> showLeaderboardTierSheet(
                                 ],
                               ),
                             ),
-                            const Spacer(),
-                            LeaderboardBadgeSculpture(
-                              id: rankStatus.seasonHistory[i].peakTierId,
-                              size: 20,
-                              catalog: catalog,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              LeaderboardText.tierName(
-                                rankStatus.seasonHistory[i].peakTierId,
-                                fallback:
-                                    rankStatus.seasonHistory[i].peakTierName,
-                              ),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: tokens.textPrimary,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: <Widget>[
+                                  LeaderboardBadgeSculpture(
+                                    id: rankStatus.seasonHistory[i].peakTierId,
+                                    size: 20,
+                                    catalog: catalog,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      LeaderboardText.tierName(
+                                        rankStatus.seasonHistory[i].peakTierId,
+                                        fallback: rankStatus
+                                            .seasonHistory[i]
+                                            .peakTierName,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -624,6 +646,8 @@ Future<void> showLeaderboardBadgeDetailSheet(
                                 Expanded(
                                   child: Text(
                                     '${stages[i].numeral} · ${LeaderboardText.materialName(stages[i].materialName)}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontWeight: FontWeight.w600,
                                       color: stages[i].reached
@@ -632,16 +656,23 @@ Future<void> showLeaderboardBadgeDetailSheet(
                                     ),
                                   ),
                                 ),
-                                Text(
-                                  stages[i].targetLabel,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: stages[i].reached
-                                        ? tokens.success
-                                        : tokens.textMuted,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  flex: 0,
+                                  child: Text(
+                                    stages[i].targetLabel,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.end,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: stages[i].reached
+                                          ? tokens.success
+                                          : tokens.textMuted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
@@ -712,16 +743,31 @@ class _InfoRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appThemeTokens;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(label, style: TextStyle(fontSize: 13, color: tokens.textSecondary)),
-        const Spacer(),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: tokens.textPrimary,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        Flexible(
+          flex: 3,
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, color: tokens.textSecondary),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 4,
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: tokens.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ],
@@ -762,12 +808,16 @@ class _HonorMiniItem extends StatelessWidget {
             catalog: catalog,
           ),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: tokens.textPrimary,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: tokens.textPrimary,
+              ),
             ),
           ),
         ],
@@ -842,13 +892,17 @@ class _TierStandardsTable extends StatelessWidget {
                           catalog: catalog,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          name,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight:
-                                isCurrent ? FontWeight.w700 : FontWeight.w600,
-                            color: tokens.textPrimary,
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight:
+                                  isCurrent ? FontWeight.w700 : FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
                           ),
                         ),
                         if (isCurrent) ...[
@@ -876,6 +930,7 @@ class _TierStandardsTable extends StatelessWidget {
                         ],
                         const SizedBox(width: 8),
                         Expanded(
+                          flex: 2,
                           child: Text(
                             context.tr(item.ruleKey),
                             textAlign: TextAlign.end,

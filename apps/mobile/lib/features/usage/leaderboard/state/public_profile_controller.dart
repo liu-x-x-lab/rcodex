@@ -7,6 +7,7 @@ import 'package:rcodex_protocol/models/leaderboard_honors.dart';
 import 'package:rcodex_protocol/models/leaderboard_settings.dart';
 import 'package:rcodex_protocol/services/gateway_api_exception.dart';
 
+import '../../../../l10n/app_text.dart';
 import '../data/leaderboard_repository.dart';
 
 /// 匿名统计与公开排行榜设置控制器（用量页与设置页共享同身份数据与写队列）。
@@ -162,7 +163,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       errorMessage = err.message;
     } catch (_) {
       if (_disposed) return;
-      errorMessage = '暂时无法获取公开设置，请稍后重试。';
+      errorMessage = AppText.current('暂时无法获取公开设置，请稍后重试。');
     } finally {
       if (!_disposed) {
         loading = false;
@@ -179,10 +180,16 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
   }) async {
     if (_disposed || saving) return (ok: false, errorMessage: null);
     if (config.isDemo) {
-      return (ok: false, errorMessage: '演示模式下暂不可用，连接网关后即可使用');
+      return (
+        ok: false,
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
+      );
     }
     if (lockedByEnv) {
-      return (ok: false, errorMessage: '当前服务端已由环境变量锁定匿名统计设置。');
+      return (
+        ok: false,
+        errorMessage: AppText.current('当前服务端已由环境变量锁定匿名统计设置。'),
+      );
     }
     final patch = LeaderboardNameValidator.buildPublicProfilePatch(
       name: displayName,
@@ -190,7 +197,10 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       enableTelemetry: enableTelemetryIfNeeded && !telemetryEnabled,
     );
     if (patch == null) {
-      return (ok: false, errorMessage: '昵称需为 2–24 个字符，且不能使用默认名「管理员」或受限词。');
+      return (
+        ok: false,
+        errorMessage: AppText.current('昵称需为 2–24 个字符，且不能使用默认名「管理员」或受限词。'),
+      );
     }
 
     saving = true;
@@ -214,7 +224,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       await loadSettings(forceRefresh: true);
       return (ok: true, errorMessage: null);
     } on LeaderboardWriteSupersededException {
-      return (ok: false, errorMessage: '操作已被撤榜请求取消。');
+      return (ok: false, errorMessage: AppText.current('操作已被撤榜请求取消。'));
     } on GatewayApiException catch (err) {
       if (_disposed) return (ok: false, errorMessage: err.message);
       if (err.statusCode == 401) onUnauthorized?.call();
@@ -225,7 +235,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
     } catch (_) {
       if (_disposed) return (ok: false, errorMessage: null);
       await _reconcileAfterPartialFailure();
-      const msg = '加入公开榜失败，已刷新当前实际开关状态。';
+      final msg = AppText.current('加入公开榜失败，已刷新当前实际开关状态。');
       errorMessage = msg;
       return (ok: false, errorMessage: msg);
     } finally {
@@ -240,7 +250,10 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
   Future<({bool ok, String? errorMessage})> leaveLeaderboard() async {
     if (_disposed || saving) return (ok: false, errorMessage: null);
     if (config.isDemo) {
-      return (ok: false, errorMessage: '演示模式下暂不可用，连接网关后即可使用');
+      return (
+        ok: false,
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
+      );
     }
     saving = true;
     errorMessage = null;
@@ -261,7 +274,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       errorMessage = err.message;
       return (ok: false, errorMessage: err.message);
     } catch (_) {
-      const msg = '撤出公开榜失败，请稍后重试。';
+      final msg = AppText.current('撤出公开榜失败，请稍后重试。');
       errorMessage = msg;
       return (ok: false, errorMessage: msg);
     } finally {
@@ -278,10 +291,16 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
   ) async {
     if (_disposed || saving) return (ok: false, errorMessage: null);
     if (config.isDemo) {
-      return (ok: false, errorMessage: '演示模式下暂不可用，连接网关后即可使用');
+      return (
+        ok: false,
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
+      );
     }
     if (!LeaderboardNameValidator.validPublicName(newName)) {
-      return (ok: false, errorMessage: '昵称需为 2–24 个字符，且不能使用默认名「管理员」或受限词。');
+      return (
+        ok: false,
+        errorMessage: AppText.current('昵称需为 2–24 个字符，且不能使用默认名「管理员」或受限词。'),
+      );
     }
     saving = true;
     errorMessage = null;
@@ -301,7 +320,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       errorMessage = err.message;
       return (ok: false, errorMessage: err.message);
     } catch (_) {
-      const msg = '保存昵称失败，请稍后重试。';
+      final msg = AppText.current('保存昵称失败，请稍后重试。');
       errorMessage = msg;
       return (ok: false, errorMessage: msg);
     } finally {
@@ -318,10 +337,16 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
   ) async {
     if (_disposed || saving) return (ok: false, errorMessage: null);
     if (config.isDemo) {
-      return (ok: false, errorMessage: '演示模式下暂不可用，连接网关后即可使用');
+      return (
+        ok: false,
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
+      );
     }
     if (lockedByEnv) {
-      return (ok: false, errorMessage: '当前服务端已由环境变量锁定匿名统计设置。');
+      return (
+        ok: false,
+        errorMessage: AppText.current('当前服务端已由环境变量锁定匿名统计设置。'),
+      );
     }
     saving = true;
     errorMessage = null;
@@ -337,7 +362,9 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       reportSettings = updated;
       if (!updated.enabled) {
         latestBoardProbe = null;
-        partialNotice = '匿名统计已关闭，网关将同步撤出公开榜单；如远端存在延迟，可稍后核对。';
+        partialNotice = AppText.current(
+          '匿名统计已关闭，网关将同步撤出公开榜单；如远端存在延迟，可稍后核对。',
+        );
       }
       return (ok: true, errorMessage: null);
     } on GatewayApiException catch (err) {
@@ -345,7 +372,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       errorMessage = err.message;
       return (ok: false, errorMessage: err.message);
     } catch (_) {
-      const msg = '更新匿名统计开关失败，请稍后重试。';
+      final msg = AppText.current('更新匿名统计开关失败，请稍后重试。');
       errorMessage = msg;
       return (ok: false, errorMessage: msg);
     } finally {
@@ -362,10 +389,16 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
   ) async {
     if (_disposed || saving) return (ok: false, errorMessage: null);
     if (config.isDemo) {
-      return (ok: false, errorMessage: '演示模式下暂不可用，连接网关后即可使用');
+      return (
+        ok: false,
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
+      );
     }
     if (lockedByEnv) {
-      return (ok: false, errorMessage: '当前服务端已由环境变量锁定匿名统计设置。');
+      return (
+        ok: false,
+        errorMessage: AppText.current('当前服务端已由环境变量锁定匿名统计设置。'),
+      );
     }
     saving = true;
     errorMessage = null;
@@ -384,7 +417,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       errorMessage = err.message;
       return (ok: false, errorMessage: err.message);
     } catch (_) {
-      const msg = '更新上报频率失败，请稍后重试。';
+      final msg = AppText.current('更新上报频率失败，请稍后重试。');
       errorMessage = msg;
       return (ok: false, errorMessage: msg);
     } finally {
@@ -417,7 +450,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
           // 即使回读榜单失败且 latestBoardProbe 为空，仍需向用户提示部分成功状态。
         }
         if (latestBoardProbe?.me?.publicOptIn != true) {
-          partialNotice = '匿名统计已开启，但公开加入未完成；可保留昵称直接重试。';
+          partialNotice = AppText.current('匿名统计已开启，但公开加入未完成；可保留昵称直接重试。');
         }
       }
     } catch (_) {}

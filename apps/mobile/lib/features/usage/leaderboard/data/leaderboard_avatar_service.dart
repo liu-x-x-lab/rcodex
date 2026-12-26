@@ -12,6 +12,8 @@ import 'package:rcodex_protocol/models/auth_config.dart';
 import 'package:rcodex_protocol/models/leaderboard_board.dart';
 import 'package:rcodex_protocol/services/gateway_api.dart';
 
+import '../../../../l10n/app_text.dart';
+
 typedef LeaderboardThumbnailEncoder =
     Future<({Uint8List bytes, String contentType})?> Function(
       Uint8List sourceBytes,
@@ -168,7 +170,7 @@ class LeaderboardAvatarService {
       return (
         uploaded: false,
         avatarHash: null,
-        errorMessage: '头像图片超过 2 MiB 或格式不支持',
+        errorMessage: AppText.current('头像图片超过 2 MiB 或格式不支持'),
       );
     }
 
@@ -182,7 +184,7 @@ class LeaderboardAvatarService {
       return (
         uploaded: false,
         avatarHash: null,
-        errorMessage: '头像缩略图超过 32 KiB 上限，请重新选择更简洁的图片',
+        errorMessage: AppText.current('头像缩略图超过 32 KiB 上限，请重新选择更简洁的图片'),
       );
     }
 

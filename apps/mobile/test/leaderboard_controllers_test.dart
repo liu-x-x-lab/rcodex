@@ -13,12 +13,15 @@ import 'package:rcodex_protocol/models/leaderboard_board.dart';
 import 'package:rcodex_protocol/models/leaderboard_honors.dart';
 import 'package:rcodex_protocol/models/leaderboard_settings.dart';
 import 'package:rcodex_protocol/services/gateway_api.dart';
+import 'package:rcodex_protocol/services/gateway_api_exception.dart';
 import 'package:rcodex_protocol/services/gateway_http_etag_cache.dart';
 import 'package:remote_vibecoding_mobile/features/usage/leaderboard/data/leaderboard_avatar_service.dart';
 import 'package:remote_vibecoding_mobile/features/usage/leaderboard/data/leaderboard_repository.dart';
 import 'package:remote_vibecoding_mobile/features/usage/leaderboard/state/badges_controller.dart';
 import 'package:remote_vibecoding_mobile/features/usage/leaderboard/state/board_controller.dart';
 import 'package:remote_vibecoding_mobile/features/usage/leaderboard/state/public_profile_controller.dart';
+import 'package:remote_vibecoding_mobile/l10n/app_locale_preset.dart';
+import 'package:remote_vibecoding_mobile/l10n/app_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _cfg = AuthConfig(
@@ -656,6 +659,145 @@ void main() {
     expect(ctrl.partialNotice, contains('匿名统计已开启'));
 
     ctrl.dispose();
+    repo.dispose();
+  });
+
+  test('P1-1 英文模式下控制器提示、partialNotice 与协议错误码映射均零中文残留', () async {
+    final chineseRe = RegExp(r'[\u4e00-\u9fff]');
+    AppText.setLocalePreset(AppLocalePreset.en);
+    addTearDown(() => AppText.setLocalePreset(AppLocalePreset.zh));
+
+    var statusToReturn = 400;
+    var codeToReturn = 'display_name_required';
+    var reportCalls = 0;
+
+    final client = MockClient((req) async {
+      if (req.url.path == '/console-api/leaderboard/badges') {
+        return _jsonRes(_showcaseJson());
+      }
+      if (req.url.path == '/console-api/leaderboard/sync') {
+        return _jsonRes(
+          <String, dynamic>{'error': 'sync_cooldown', 'retryAfterSec': 42},
+          429,
+        );
+      }
+      if (req.url.path == '/console-api/usage-report') {
+        reportCalls += 1;
+        return _jsonRes(<String, dynamic>{
+          'enabled': reportCalls > 1,
+          'lockedByEnv': false,
+          'tokenReportIntervalMinutes': 60,
+        });
+      }
+      if (req.url.path == '/console-api/leaderboard/profile') {
+        return _jsonRes(<String, dynamic>{'error': codeToReturn}, statusToReturn);
+      }
+      if (req.url.path == '/console-api/leaderboard') {
+        return _jsonRes(_boardJson(publicOptIn: false));
+      }
+      return _jsonRes(<String, dynamic>{'error': codeToReturn}, statusToReturn);
+    });
+
+    final api = GatewayApi(environment: _TestEnv(client));
+    final repo = LeaderboardRepository(gatewayApi: api);
+    final idKey = LeaderboardRepository.identityKey(
+      namespaceId: 'ns-en-i18n',
+      config: _cfg,
+    );
+
+    // 1. 成就佩戴上限第 4 枚拦截提示零中文
+    final badgesCtrl = LeaderboardBadgesController(
+      identityKey: idKey,
+      config: _cfg,
+      repository: repo,
+    );
+    await badgesCtrl.load();
+    final pinRes = await badgesCtrl.togglePin('c1');
+    expect(pinRes.limitReached, isTrue);
+    expect(pinRes.errorMessage, isNotNull);
+    expect(chineseRe.hasMatch(pinRes.errorMessage!), isFalse);
+
+    // 2. 429 与冷却倒计时提示零中文
+    final boardCtrl = LeaderboardBoardController(
+      identityKey: idKey,
+      config: _cfg,
+      repository: repo,
+    );
+    final sync429 = await boardCtrl.syncNow();
+    expect(sync429.ok, isFalse);
+    expect(chineseRe.hasMatch(sync429.errorMessage ?? ''), isFalse);
+    final cooling = await boardCtrl.syncNow();
+    expect(cooling.ok, isFalse);
+    expect(cooling.errorMessage, contains('42s'));
+    expect(chineseRe.hasMatch(cooling.errorMessage ?? ''), isFalse);
+
+    // 3. 非法昵称、partialNotice 与 display_name_required 及全量协议错误码映射零中文
+    final profileCtrl = LeaderboardPublicProfileController(
+      namespaceId: 'ns-en-i18n',
+      identityKey: idKey,
+      config: _cfg,
+      repository: repo,
+    );
+    await profileCtrl.loadSettings();
+    final badName = await profileCtrl.joinLeaderboard(
+      displayName: '管理员',
+      originalAccountName: '管理员',
+      enableTelemetryIfNeeded: true,
+    );
+    expect(badName.ok, isFalse);
+    expect(chineseRe.hasMatch(badName.errorMessage ?? ''), isFalse);
+
+    final partial = await profileCtrl.joinLeaderboard(
+      displayName: 'ValidEnglishHandle',
+      originalAccountName: '管理员',
+      enableTelemetryIfNeeded: true,
+    );
+    expect(partial.ok, isFalse);
+    expect(chineseRe.hasMatch(partial.errorMessage ?? ''), isFalse);
+    expect(profileCtrl.partialNotice, isNotNull);
+    expect(chineseRe.hasMatch(profileCtrl.partialNotice!), isFalse);
+
+    const errorCases = <(int, String)>[
+      (401, 'unauthorized'),
+      (403, 'forbidden'),
+      (409, 'telemetry_disabled'),
+      (403, 'usage_report_locked'),
+      (429, 'sync_cooldown'),
+      (409, 'already_frozen'),
+      (409, 'freeze_quota_exhausted'),
+      (400, 'invalid_nickname'),
+      (400, 'display_name_required'),
+      (400, 'invalid_report_interval'),
+      (413, 'avatar_too_large'),
+      (400, 'invalid_avatar'),
+      (409, 'avatar_changed'),
+      (409, 'identity_conflict'),
+      (429, 'profile_busy'),
+      (429, 'rate_limited'),
+      (503, 'relay_unavailable'),
+      (413, 'unknown_413'),
+    ];
+    for (final (status, code) in errorCases) {
+      statusToReturn = status;
+      codeToReturn = code;
+      try {
+        await api.patchLeaderboardProfile(
+          _cfg,
+          const LeaderboardProfilePatchInput(publicOptIn: true),
+        );
+        fail('Expected GatewayApiException for $status/$code');
+      } on GatewayApiException catch (e) {
+        expect(
+          chineseRe.hasMatch(e.message),
+          isFalse,
+          reason: 'Leaked Chinese for $status/$code: ${e.message}',
+        );
+      }
+    }
+
+    badgesCtrl.dispose();
+    boardCtrl.dispose();
+    profileCtrl.dispose();
     repo.dispose();
   });
 }

@@ -11,6 +11,7 @@ import 'package:rcodex_protocol/services/gateway_api.dart';
 import 'package:rcodex_protocol/services/gateway_api_exception.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../l10n/app_text.dart';
 import 'leaderboard_demo.dart';
 
 /// 演示模式下发起写入操作时抛出的局部提示异常。
@@ -18,7 +19,7 @@ class LeaderboardDemoReadOnlyException implements Exception {
   const LeaderboardDemoReadOnlyException();
 
   @override
-  String toString() => '演示模式下暂不可用，连接网关后即可使用';
+  String toString() => AppText.current('演示模式下暂不可用，连接网关后即可使用');
 }
 
 /// 当写操作被更高优先级的撤榜/关闭统计意图抢占取消时抛出。
@@ -204,10 +205,10 @@ class LeaderboardRepository {
     final key = _boardKey(idKey, period, page);
     if (!forceRefresh) {
       if (isBoardMarkedUnsupported(idKey)) {
-        throw const GatewayApiException(
+        throw GatewayApiException(
           statusCode: 404,
           code: 'leaderboard_unsupported',
-          message: '当前服务端暂未启用排行榜功能。',
+          message: AppText.current('当前服务端暂未启用排行榜功能。'),
         );
       }
       final cached = _boardCache[key];
@@ -290,10 +291,10 @@ class LeaderboardRepository {
     }
     if (!forceRefresh) {
       if (isReportMarkedUnsupported(idKey)) {
-        throw const GatewayApiException(
+        throw GatewayApiException(
           statusCode: 404,
           code: 'usage_report_unsupported',
-          message: '当前服务端暂未启用匿名统计设置。',
+          message: AppText.current('当前服务端暂未启用匿名统计设置。'),
         );
       }
       final cached = _reportCache[idKey];

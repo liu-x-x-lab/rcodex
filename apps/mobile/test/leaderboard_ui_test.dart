@@ -1190,6 +1190,117 @@ void main() {
     expect(find.text('算力熔炉 IV'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('P1-2 320dp 窄屏 × 2.0x 大字号 × 暗色主题下 4 个详情弹层均零溢出', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final client = MockClient((req) async {
+      if (req.url.path == '/console-api/leaderboard') {
+        return _utf8Json(_boardJson(publicOptIn: true, myRank: 1));
+      }
+      if (req.url.path == '/console-api/leaderboard/badges') {
+        return _utf8Json(_badgesJson());
+      }
+      return _utf8Json(<String, dynamic>{
+        'enabled': true,
+        'lockedByEnv': false,
+        'tokenReportIntervalMinutes': 60,
+      });
+    });
+
+    final repo = LeaderboardRepository(
+      gatewayApi: GatewayApi(environment: _TestEnv(client)),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemeFactory.warmCharcoal(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2.0),
+          ),
+          child: child!,
+        ),
+        home: TokenUsageDashboardScreen(
+          namespaceId: 'ns-sheets-overflow',
+          config: _kTestConfig,
+          service: _fakeUsageService(),
+          leaderboardRepository: repo,
+          leaderboardAvatarService: LeaderboardAvatarService(),
+          badgeCatalog: catalog,
+          initialTab: TokenUsageDashboardTab.leaderboard,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 1. 段位标准与赛季履历弹层
+    await tester.tap(find.text('首席').first);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'Tier sheet overflow');
+    Navigator.of(tester.element(find.text('段位标准'))).pop();
+    await tester.pumpAndSettle();
+
+    // 2. 王冠席位与永久碑文弹层
+    final crownCard = find.byKey(
+      const ValueKey('leaderboard-crown-crown_daily_sovereign'),
+    );
+    await tester.ensureVisible(crownCard);
+    await tester.pumpAndSettle();
+    await tester.tap(crownCard);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'Crown sheet overflow');
+    Navigator.of(tester.element(find.text('当前席位'))).pop();
+    await tester.pumpAndSettle();
+
+    // 3. 开发者荣誉名片弹层
+    final devRow = find.byKey(const ValueKey('leaderboard-row-1'));
+    await tester.ensureVisible(devRow);
+    await tester.pumpAndSettle();
+    await tester.tap(devRow);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'Developer sheet overflow');
+    Navigator.of(tester.element(find.text('总消耗'))).pop();
+    await tester.pumpAndSettle();
+
+    // 4. 徽章详情与 5 阶材料阶梯弹层（直接切入成就馆检查 320dp × 2.0x 暗色零溢出）
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemeFactory.warmCharcoal(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2.0),
+          ),
+          child: child!,
+        ),
+        home: TokenUsageDashboardScreen(
+          key: const ValueKey('ns-sheets-overflow-badges'),
+          namespaceId: 'ns-sheets-overflow',
+          config: _kTestConfig,
+          service: _fakeUsageService(),
+          leaderboardRepository: repo,
+          leaderboardAvatarService: LeaderboardAvatarService(),
+          badgeCatalog: catalog,
+          initialTab: TokenUsageDashboardTab.badges,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final badgeCard = find.byKey(const ValueKey('badge-card-mastery_forge'));
+    await tester.ensureVisible(badgeCard);
+    await tester.pumpAndSettle();
+    await tester.tap(badgeCard);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'Badge detail sheet overflow');
+    Navigator.of(tester.element(find.text('全网达成率'))).pop();
+    await tester.pumpAndSettle();
+  });
 }
 
 final class _TestEnv extends GatewayApiEnvironment {

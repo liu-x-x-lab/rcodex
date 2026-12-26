@@ -484,6 +484,7 @@ String _mapLeaderboardErrorMessage({
       return '本月休假冻结额度已用完。';
     case 'invalid_nickname':
     case 'invalid_display_name':
+    case 'display_name_required':
       return '昵称需为 2–24 个字符，且不能包含网址或受限词。';
     case 'invalid_report_interval':
       return '请选择有效的上报频率。';

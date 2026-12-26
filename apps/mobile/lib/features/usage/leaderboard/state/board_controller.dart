@@ -6,6 +6,8 @@ import 'package:rcodex_protocol/models/leaderboard_board.dart';
 import 'package:rcodex_protocol/models/leaderboard_honors.dart';
 import 'package:rcodex_protocol/services/gateway_api_exception.dart';
 
+import '../../../../l10n/app_text.dart';
+import '../../../../l10n/domains/leaderboard_translations.dart';
 import '../data/leaderboard_repository.dart';
 
 /// 排行榜/成就馆统一视图状态枚举。
@@ -164,7 +166,7 @@ class LeaderboardBoardController extends ChangeNotifier {
       _notify();
     } catch (_) {
       if (_disposed || seq != _loadSeq) return;
-      errorMessage = '暂时无法连接榜单服务，请稍后重试。';
+      errorMessage = AppText.current('暂时无法连接榜单服务，请稍后重试。');
       status = board != null
           ? LeaderboardLoadStatus.stale
           : LeaderboardLoadStatus.error;
@@ -215,10 +217,16 @@ class LeaderboardBoardController extends ChangeNotifier {
   Future<({bool ok, String? errorMessage})> syncNow() async {
     if (_disposed || syncing) return (ok: false, errorMessage: null);
     if (config.isDemo) {
-      return (ok: false, errorMessage: '演示模式下暂不可用，连接网关后即可使用');
+      return (
+        ok: false,
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
+      );
     }
     if (syncCooldownSeconds > 0) {
-      return (ok: false, errorMessage: '同步冷却中，请 ${syncCooldownSeconds}s 后再试');
+      return (
+        ok: false,
+        errorMessage: LeaderboardText.syncCooldownMessage(syncCooldownSeconds),
+      );
     }
     syncing = true;
     _notify();
@@ -262,7 +270,7 @@ class LeaderboardBoardController extends ChangeNotifier {
       if (syncCooldownSeconds == 0) {
         _startCooldownSeconds(60);
       }
-      return (ok: false, errorMessage: '同步失败，请稍后重试。');
+      return (ok: false, errorMessage: AppText.current('同步失败，请稍后重试。'));
     } finally {
       if (!_disposed) {
         syncing = false;
@@ -275,14 +283,17 @@ class LeaderboardBoardController extends ChangeNotifier {
   Future<({bool ok, String? errorMessage})> freezeRank() async {
     if (_disposed || freezing) return (ok: false, errorMessage: null);
     if (config.isDemo) {
-      return (ok: false, errorMessage: '演示模式下暂不可用，连接网关后即可使用');
+      return (
+        ok: false,
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
+      );
     }
     final me = board?.me;
     if (me == null ||
         !me.publicOptIn ||
         me.rankStatus.freeze.active ||
         me.rankStatus.freeze.quotaRemaining <= 0) {
-      return (ok: false, errorMessage: '当前暂不满足休假冻结条件');
+      return (ok: false, errorMessage: AppText.current('当前暂不满足休假冻结条件'));
     }
     freezing = true;
     _notify();
@@ -310,7 +321,7 @@ class LeaderboardBoardController extends ChangeNotifier {
     } catch (_) {
       if (_disposed) return (ok: false, errorMessage: null);
       await load(forceRefresh: true);
-      return (ok: false, errorMessage: '开启休假冻结失败，已刷新最新状态。');
+      return (ok: false, errorMessage: AppText.current('开启休假冻结失败，已刷新最新状态。'));
     } finally {
       if (!_disposed) {
         freezing = false;

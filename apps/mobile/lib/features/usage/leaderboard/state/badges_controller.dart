@@ -6,6 +6,7 @@ import 'package:rcodex_protocol/models/leaderboard_honors.dart';
 import 'package:rcodex_protocol/models/leaderboard_settings.dart';
 import 'package:rcodex_protocol/services/gateway_api_exception.dart';
 
+import '../../../../l10n/app_text.dart';
 import '../data/leaderboard_repository.dart';
 import 'board_controller.dart';
 
@@ -138,7 +139,7 @@ class LeaderboardBadgesController extends ChangeNotifier {
       _notify();
     } catch (_) {
       if (_disposed || seq != _loadSeq) return;
-      errorMessage = '暂时无法加载成就数据，请稍后重试。';
+      errorMessage = AppText.current('暂时无法加载成就数据，请稍后重试。');
       status = showcase != null
           ? LeaderboardLoadStatus.stale
           : LeaderboardLoadStatus.error;
@@ -156,7 +157,7 @@ class LeaderboardBadgesController extends ChangeNotifier {
     if (config.isDemo) {
       return (
         ok: false,
-        errorMessage: '演示模式下暂不可用，连接网关后即可使用',
+        errorMessage: AppText.current('演示模式下暂不可用，连接网关后即可使用'),
         limitReached: false,
       );
     }
@@ -171,7 +172,11 @@ class LeaderboardBadgesController extends ChangeNotifier {
         if (c.unlocked) c.id,
     };
     if (!unlockedIds.contains(badgeId)) {
-      return (ok: false, errorMessage: '仅已解锁的徽章可展示在榜单上', limitReached: false);
+      return (
+        ok: false,
+        errorMessage: AppText.current('仅已解锁的徽章可展示在榜单上'),
+        limitReached: false,
+      );
     }
 
     final previousIds = List<String>.from(current.equippedIds);
@@ -187,7 +192,7 @@ class LeaderboardBadgesController extends ChangeNotifier {
       if (nextIds.length >= maxEquippedBadges) {
         return (
           ok: false,
-          errorMessage: '最多展示 3 枚，请先取消一枚',
+          errorMessage: AppText.current('最多展示 3 枚，请先取消一枚'),
           limitReached: true,
         );
       }
@@ -224,7 +229,11 @@ class LeaderboardBadgesController extends ChangeNotifier {
       if (!_disposed && version == _pinVersion) {
         showcase = current.copyWith(equippedIds: previousIds);
       }
-      return (ok: false, errorMessage: '保存佩戴失败，请稍后重试。', limitReached: false);
+      return (
+        ok: false,
+        errorMessage: AppText.current('保存佩戴失败，请稍后重试。'),
+        limitReached: false,
+      );
     } finally {
       if (!_disposed) {
         updatingPins = false;

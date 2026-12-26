@@ -137,6 +137,63 @@ const Map<String, String> leaderboardEnglish = <String, String>{
   '统计配置回执格式异常。': 'Unexpected telemetry settings response.',
   '服务响应了未预期的重定向，已拦截以保护登录凭据。':
       'Unexpected server redirect blocked to protect credentials.',
+  '获取排行榜失败': 'Failed to load leaderboard',
+  '获取成就馆失败': 'Failed to load badges',
+  '同步榜单失败': 'Failed to sync leaderboard',
+  '开启休假冻结失败': 'Failed to activate rank freeze',
+  '更新榜单资料失败': 'Failed to update leaderboard profile',
+  '同步榜单头像失败': 'Failed to sync leaderboard avatar',
+  '加载头像失败': 'Failed to load avatar',
+  '获取匿名统计配置失败': 'Failed to load telemetry settings',
+  '保存匿名统计设置失败': 'Failed to save telemetry settings',
+  '当前账号无权执行该操作。': 'This account is not permitted to perform this action.',
+  '匿名统计未开启，请先开启后再试。':
+      'Anonymous telemetry is off. Please enable it first.',
+  '当前服务端已由环境变量锁定匿名统计设置。':
+      'Telemetry settings are locked by the server environment.',
+  '同步过于频繁，请稍后再试。': 'Syncing too frequently. Please try again shortly.',
+  '当前已处于休假冻结状态。': 'Rank freeze is already active.',
+  '本月休假冻结额度已用完。': 'No freeze days remaining this month.',
+  '昵称需为 2–24 个字符，且不能包含网址或受限词。':
+      'Nickname must be 2–24 characters without URLs or restricted words.',
+  '头像图片格式无效，请重新选择。':
+      'Invalid avatar image format. Please choose another image.',
+  '账号头像已更新，请重新同步。':
+      'Account avatar has changed. Please sync again.',
+  '当前身份状态已变化，请刷新后再试。':
+      'Account status has changed. Please refresh and try again.',
+  '操作过于频繁，请稍后重试。': 'Too many requests. Please try again later.',
+  '当前状态已变化，请刷新后重试。':
+      'State has changed. Please refresh and try again.',
+  '提交内容超出大小限制。': 'Submission exceeds the size limit.',
+  '暂时无法加载成就数据，请稍后重试。':
+      'Unable to load badges right now. Please retry later.',
+  '当前暂不满足休假冻结条件': 'Rank freeze is not currently available',
+  '开启休假冻结失败，已刷新最新状态。':
+      'Failed to activate rank freeze. Latest status refreshed.',
+  '暂时无法获取公开设置，请稍后重试。':
+      'Unable to load privacy settings right now. Please retry later.',
+  '昵称需为 2–24 个字符，且不能使用默认名「管理员」或受限词。':
+      'Nickname must be 2–24 characters and cannot use the default or restricted name.',
+  '操作已被撤榜请求取消。': 'Action cancelled by a newer opt-out request.',
+  '加入公开榜失败，已刷新当前实际开关状态。':
+      'Failed to join the leaderboard. Current settings have been refreshed.',
+  '撤出公开榜失败，请稍后重试。': 'Failed to opt out. Please retry later.',
+  '保存昵称失败，请稍后重试。': 'Failed to save nickname. Please retry later.',
+  '匿名统计已关闭，网关将同步撤出公开榜单；如远端存在延迟，可稍后核对。':
+      'Anonymous telemetry is now off. You will also be removed from the public leaderboard shortly.',
+  '更新匿名统计开关失败，请稍后重试。':
+      'Failed to update telemetry setting. Please retry later.',
+  '更新上报频率失败，请稍后重试。':
+      'Failed to update report interval. Please retry later.',
+  '匿名统计已开启，但公开加入未完成；可保留昵称直接重试。':
+      'Anonymous telemetry is enabled, but joining the leaderboard did not complete. Keep your nickname and retry.',
+  '头像图片超过 2 MiB 或格式不支持':
+      'Avatar image exceeds 2 MiB or uses an unsupported format.',
+  '头像缩略图超过 32 KiB 上限，请重新选择更简洁的图片':
+      'Avatar thumbnail exceeds 32 KiB. Please choose a simpler image.',
+  '当前服务端暂未启用匿名统计设置。':
+      'Anonymous telemetry settings are not enabled on this server.',
 };
 
 /// 排行榜领域参数化与稳定 ID 映射工具（不翻译用户昵称，未知项回退通用文案）。
@@ -248,6 +305,12 @@ abstract final class LeaderboardText {
     return AppText.isCurrentEnglish
         ? 'Remaining this month: $remaining / $total d'
         : '本月剩余 $remaining / $total 天';
+  }
+
+  static String syncCooldownMessage(int seconds) {
+    return AppText.isCurrentEnglish
+        ? 'Sync cooling down. Try again in ${seconds}s'
+        : '同步冷却中，请 ${seconds}s 后再试';
   }
 
   static String tierRollingSummary(int rolling7dTokens, double? percentileTop) {
