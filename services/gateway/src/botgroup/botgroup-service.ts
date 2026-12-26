@@ -1,6 +1,19 @@
 import { prepareSynthesis, synthesisProgress } from "./botgroup-synthesis.js";
 import { BotGroupTodoService } from "./botgroup-todo-service.js";
-import { BotGroupTaskLedger, canContinue, summarizeTask, addWave, beginDelivery, cancelRecord, deliveryScope, settle, inFlight, type PersistedTaskRecord } from "./botgroup-task-ledger.js";
+import {
+  BotGroupTaskLedger,
+  BOTGROUP_LEDGER_MAX_RESULT_SEQS,
+  canContinue,
+  compactSettledHistory,
+  summarizeTask,
+  addWave,
+  beginDelivery,
+  cancelRecord,
+  deliveryScope,
+  settle,
+  inFlight,
+  type PersistedTaskRecord,
+} from "./botgroup-task-ledger.js";
 import {
   BotGroupActionArbiter,
   computeAllowedDelegateTargetBotIds,
@@ -5067,7 +5080,7 @@ export class BotGroupService {
         if (effectiveAction === "delegate") effectiveAction = "reply";
       }
       // 先同步预留名额与校验 max_hops/ping_pong/波次防重，再落盘广播，彻底杜绝幽灵委派卡。
-      const handoffReservation = candidateHandoffs.length > 0
+      let handoffReservation = candidateHandoffs.length > 0
         ? this.deliveryCoordinator.prepareHandoffs(
             group.id,
             primaryGeneration,
@@ -5101,7 +5114,7 @@ export class BotGroupService {
           downgradedReason ??= "duplicate_wave_target";
         }
       }
-      const validHandoffs = candidateHandoffs.filter((h) => acceptedTargets.has(h.botId));
+      let validHandoffs = candidateHandoffs.filter((h) => acceptedTargets.has(h.botId));
 
       if (isTurnCancelled()) {
         if (handoffReservation) {
@@ -5144,6 +5157,8 @@ export class BotGroupService {
         }
       };
 
+      let ledgerFullDispatchPaused = false;
+      let ledgerFullReason: string | undefined;
       if (ledger && scope && delivery && handoffReservation?.accepted.length) {
         try {
           if (isTurnCancelled() || !turn.turnId) {
@@ -5162,7 +5177,16 @@ export class BotGroupService {
           for (const h of handoffReservation.accepted) h.scope = created.scope;
         } catch (error) {
           this.deliveryCoordinator.rollbackPreparedHandoffs(handoffReservation);
-          throw error;
+          if (error instanceof BotGroupValidationError && error.code === "botgroup_ledger_full") {
+            // 台账容量已满时严禁吞掉成员已生成的正式回复（如汇总终审报告）：
+            // 回滚未落盘的下一跳派单，保留正文发出并在文末附带明确暂停提示。
+            ledgerFullDispatchPaused = true;
+            ledgerFullReason = error.message;
+            handoffReservation = undefined;
+            validHandoffs = [];
+          } else {
+            throw error;
+          }
         }
       }
 
@@ -5170,7 +5194,8 @@ export class BotGroupService {
         Boolean(scope && delivery && isSynthesisTurn && !item.recoveryOnly)
         && hadDelegateIntent
         && !turnInterrupted
-        && validHandoffs.length === 0;
+        && validHandoffs.length === 0
+        && !ledgerFullDispatchPaused;
       const shouldRecordActionArbitration =
         capabilityDeniedAction
         || (turnInterrupted && Boolean(turn.toolAction))
@@ -5237,6 +5262,10 @@ export class BotGroupService {
         // 并行专家的待拍板点保留进正文供 Fan-in Lead 统一汇总，避免丢失信息也避免公屏弹出多张冲突拍板卡。
         messageContent = `${messageContent}\n\n> 待收口汇总确认：${effectiveQuestion}`;
       }
+      if (ledgerFullDispatchPaused) {
+        const pauseHint = ledgerFullReason || "任务台账容量已满，请新起一条消息继续";
+        messageContent = `${messageContent}\n\n> ⚠️ ${pauseHint}（本轮回复已保留，后续自动交棒已暂停）。`;
+      }
 
       const responseSourceMessageSeqs = [
         ...new Set([
@@ -5257,6 +5286,10 @@ export class BotGroupService {
       }
       if (isSynthesisTurn) {
         meta.synthesis = true;
+      }
+      if (ledgerFullDispatchPaused) {
+        meta.dispatchPausedReason = "botgroup_ledger_full";
+        if (ledgerFullReason) meta.dispatchPausedDetail = ledgerFullReason;
       }
       if (turnInterrupted) {
         meta.interrupted = true;
@@ -5438,7 +5471,12 @@ export class BotGroupService {
               }
               t.status = "needs_attention";
               t.attentionReason = "capability_denied";
-              if (!t.resultMessageSeqs.includes(botMessage.seq)) t.resultMessageSeqs.push(botMessage.seq);
+              if (!t.resultMessageSeqs.includes(botMessage.seq)) {
+                compactSettledHistory(t, 0, scope.waveKey);
+                if (t.resultMessageSeqs.length < BOTGROUP_LEDGER_MAX_RESULT_SEQS) {
+                  t.resultMessageSeqs.push(botMessage.seq);
+                }
+              }
             }
             if (synthesisDelegateUnapproved) {
               // 同步结案本轮汇总意图，杜绝永久停留在 dispatched（inFlight）孤儿态。
@@ -5452,10 +5490,47 @@ export class BotGroupService {
               w.synthesisState = "attention";
               t.status = "needs_attention";
               t.attentionReason = downgradedReason ?? "delegate_dropped";
-              if (!t.resultMessageSeqs.includes(botMessage.seq)) t.resultMessageSeqs.push(botMessage.seq);
+              if (!t.resultMessageSeqs.includes(botMessage.seq)) {
+                compactSettledHistory(t, 0, scope.waveKey);
+                if (t.resultMessageSeqs.length < BOTGROUP_LEDGER_MAX_RESULT_SEQS) {
+                  t.resultMessageSeqs.push(botMessage.seq);
+                }
+              }
+            }
+            if (ledgerFullDispatchPaused && !turn.resourceScopeDenied && !synthesisDelegateUnapproved) {
+              // 公屏正文已广播，但下一跳自动派单因台账容量已满暂停：
+              // 显式结案当前意图为 completed、汇总波次为 settled（保留正文结果不重跑汇总），
+              // 并置任务 needs_attention（attentionReason="botgroup_ledger_full"），
+              // 防止无其他在途意图时被 settle(t) 误标为 completed 或误发 autoCallback 成功回传。
+              const pausedIntent = t.intents.find((i) => i.intentId === delivery.intentId);
+              if (pausedIntent && inFlight(pausedIntent)) {
+                pausedIntent.status = "completed";
+                pausedIntent.resultMessageSeq = botMessage.seq;
+                pausedIntent.updatedAt = new Date().toISOString();
+                if (pausedIntent.delivery === "synthesis") {
+                  w.synthesisResultSeq = botMessage.seq;
+                  w.synthesisState = "settled";
+                } else {
+                  w.branchResults[ctx.targetBotId] = {
+                    botId: ctx.targetBotId,
+                    intentId: delivery.intentId,
+                    status: "completed",
+                    resultSeq: botMessage.seq,
+                  };
+                  w.revision++;
+                }
+              }
+              t.status = "needs_attention";
+              t.attentionReason = "botgroup_ledger_full";
+              if (!t.resultMessageSeqs.includes(botMessage.seq)) {
+                compactSettledHistory(t, 0, scope.waveKey);
+                if (t.resultMessageSeqs.length < BOTGROUP_LEDGER_MAX_RESULT_SEQS) {
+                  t.resultMessageSeqs.push(botMessage.seq);
+                }
+              }
             }
           });
-          if (!synthesisDelegateUnapproved && !turn.resourceScopeDenied) {
+          if (!synthesisDelegateUnapproved && !turn.resourceScopeDenied && !ledgerFullDispatchPaused) {
             await outcome(
               turnInterrupted ? "failed" : "completed",
               botMessage.seq,
@@ -5464,7 +5539,17 @@ export class BotGroupService {
           }
         } catch (error) {
           if (handoffReservation) this.deliveryCoordinator.rollbackPreparedHandoffs(handoffReservation);
-          throw error;
+          if (
+            ledgerFullDispatchPaused
+            && error instanceof BotGroupValidationError
+            && error.code === "botgroup_ledger_full"
+          ) {
+            // 公屏正文已成功广播；若 post-append 落账本身因台账逼近字节上限再遇 botgroup_ledger_full，
+            // 仅告警并安全收口，严禁落入外层 catch 追加矛盾的幽灵 synthesis_failed 卡片。
+            console.warn("[botgroup-ledger] 正文已发出，台账满容量结案写入跳过:", error.message);
+          } else {
+            throw error;
+          }
         }
       }
       if (handoffReservation) {
@@ -5670,12 +5755,20 @@ export class BotGroupService {
         ? Object.values(delivery.w.branchResults).filter(b=>b.status==="completed") : undefined;
       const recovery = branches && scope ? {taskId:scope.taskId,waveKey:scope.waveKey,
         branchSeqs:branches.flatMap(b=>b.resultSeq ? [b.resultSeq] : [])} : undefined;
+      const failureReason = recovery && failure !== "synthesis_branch_missing" ? "synthesis_failed" : failure;
+      const normalizedFailure = failure.replace(/\s+/g, " ").trim();
+      const failureDetail = failureReason === "synthesis_failed" && normalizedFailure && normalizedFailure !== "synthesis_failed"
+        ? normalizedFailure.slice(0, 240)
+        : undefined;
       const failureMessage=await this.appendAndBroadcastMessage(group.id, {
         senderType: "system",
         senderName: "群聊调度",
         kind: "stage_event",
-        content: branches ? branches.length+" 位专家已完成任务，汇总暂未完成，执行结果已保留。" :
-          error instanceof GroupFailoverAbort ? failure : `${resolved.bot.name} 回复失败：${failure}`,
+        content: branches
+          ? (failureDetail
+              ? `${branches.length} 位专家已完成任务，汇总暂未完成（${failureDetail}），执行结果已保留。`
+              : `${branches.length} 位专家已完成任务，汇总暂未完成，执行结果已保留。`)
+          : error instanceof GroupFailoverAbort ? failure : `${resolved.bot.name} 回复失败：${failure}`,
         meta: {
           botId: resolved.bot.id,
           ...(scope?{taskId:scope.taskId,waveKey:scope.waveKey}:{}),
@@ -5684,7 +5777,8 @@ export class BotGroupService {
           ...(error instanceof GroupFailoverAbort ? { failover: error.decision.failoverPayload } : {}),
           ...(sourceMessageSeqs.length > 0 ? { sourceMessageSeqs } : {}),
           ...(parallelWaveIds.length > 0 ? { parallelWaveIds } : {}),
-          failureReason: recovery && failure !== "synthesis_branch_missing" ? "synthesis_failed" : failure,
+          failureReason,
+          ...(failureDetail ? { failureDetail } : {}),
         },
       });
       if (scope && ledger && currentTurnId) await ledger.update(scope.taskId, undefined, (t) => {

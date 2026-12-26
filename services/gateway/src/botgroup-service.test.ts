@@ -2350,6 +2350,9 @@ test("长分支汇总两次退避后保留证据，授权重试只执行汇总�
   const {messages}=await service.getTimeline(g.id);
   const card=messages.find(m=>m.meta?.synthesisRecovery);
   assert.match(card?.content ?? "",/2 位专家已完成任务/);
+  assert.equal(card?.meta?.failureReason, "synthesis_failed");
+  assert.match(String(card?.meta?.failureDetail ?? ""), /context_length_exceeded/);
+  assert.match(card?.content ?? "", /context_length_exceeded/);
   const id=task.identity.taskId;
   const retry=(authorized=true,key?:string)=>handleBotGroupRoute({method:"POST",authorized,
     pathname:"/api/botgroups/"+g.id+"/tasks/"+encodeURIComponent(id)+"/retry-synthesis",
@@ -2566,4 +2569,141 @@ test("enforced 模式并发竞态：隐式 matchedAskSeq 进锁前已被核销�
     void origAppend;
   }
   await service.waitForIdle();
+});
+
+test("enforced 汇总轮撞上 botgroup_ledger_full 时降级保正文不吞回复，且不发出 synthesis_failed", async (t) => {
+  const { BOTGROUP_LEDGER_MAX_TASK_INTENTS } = await import("./botgroup/botgroup-task-ledger.js");
+  let turnCount = 0;
+  const env = await setupEnv(async () => {
+    turnCount += 1;
+    if (turnCount <= 2) return `分支分析完成 #${turnCount}。`;
+    // 第 3 次是 Lead 汇总轮：在返回前把台账填满到硬上限（全部不可压缩在途意图），触发 recordDispatchIntentsAtomic 报 botgroup_ledger_full
+    const ledger = env.service.ledger(groupId);
+    const task = Object.values((await ledger.read()).tasks)[0]!;
+    const activeWave = task.intents[0]!.waveKey;
+    await ledger.update(task.identity.taskId, undefined, (rec) => {
+      while (rec.intents.length < BOTGROUP_LEDGER_MAX_TASK_INTENTS) {
+        rec.intents.push({
+          intentId: `pad-${rec.intents.length}`,
+          waveKey: activeWave,
+          sourceTurnId: "pad",
+          targetBotId: "qa-gemini",
+          hop: 1,
+          delivery: "queue",
+          status: "dispatched",
+          createdAt: rec.createdAt,
+          updatedAt: rec.updatedAt,
+        });
+      }
+    });
+    return [
+      "已完成 M1 退出门禁终审汇总收口：代码与架构门禁正式 PASS，报告已落盘。",
+      "```botgroup-action",
+      JSON.stringify({ action: "delegate", handoffs: [{ to: "@qa", task: "请执行 M1 真库端到端验收" }] }),
+      "```",
+    ].join("\n");
+  });
+  t.after(env.cleanup);
+  const { service } = env;
+  const g = await service.createGroup({
+    name: "台账满保正文测试",
+    workspacePath: env.repoDir,
+    orchestration: { taskIsolationMode: "enforced", autonomousEnabled: true },
+    members: [
+      { botId: "lead-claude", role: "lead", handle: "lead" },
+      { botId: "qa-gemini", role: "reviewer", handle: "qa" },
+    ],
+  });
+  const groupId = g.id;
+  await service.sendGroupMessage(g.id, { content: "@lead @qa 并行分析并汇总交棒" });
+  await service.waitForIdle();
+
+  const { messages } = await service.getTimeline(g.id);
+  const synthesisMsg = messages.find((m) => m.senderBotId === "lead-claude" && m.meta?.synthesis === true);
+  assert.ok(synthesisMsg, "汇总正文必须完整落盘发到群聊，不能被 botgroup_ledger_full 吞掉");
+  assert.match(synthesisMsg.content, /M1 退出门禁终审汇总收口/);
+  assert.match(synthesisMsg.content, /任务台账容量已满/);
+  assert.equal(synthesisMsg.meta?.dispatchPausedReason, "botgroup_ledger_full");
+  assert.equal(synthesisMsg.meta?.handoffs, undefined);
+  assert.equal(messages.some((m) => m.meta?.failureReason === "synthesis_failed"), false);
+
+  // 状态机核验：任务必须置 needs_attention（attentionReason="botgroup_ledger_full"），汇总波次已 settled，不误标 completed
+  const afterTask = Object.values((await service.ledger(g.id).read()).tasks)[0]!;
+  assert.equal(afterTask.status, "needs_attention");
+  assert.equal(afterTask.attentionReason, "botgroup_ledger_full");
+  const afterWave = Object.values(afterTask.waves)[0]!;
+  assert.equal(afterWave.synthesisState, "settled");
+  assert.equal(afterWave.synthesisResultSeq, synthesisMsg.seq);
+  const synIntent = afterTask.intents.find((i) => i.intentId === afterWave.synthesisIntentId);
+  assert.equal(synIntent?.status, "completed");
+});
+
+test("enforced 汇总轮在无其他在途意图且台账逼近字节/结果上限时，保正文、置 needs_attention 且零幽灵 synthesis_failed", async (t) => {
+  const { BOTGROUP_LEDGER_MAX_BYTES, BOTGROUP_LEDGER_MAX_RESULT_SEQS } = await import("./botgroup/botgroup-task-ledger.js");
+  // 验证两种极限余量：
+  // 1) 余量 900B：recordDispatchIntentsAtomic(reserve=true) 触发 botgroup_ledger_full，post-append 落账成功置 needs_attention；
+  // 2) 余量 20B：post-append 落账写入 evidence 时再次触发 botgroup_ledger_full，仍安全收口且零幽灵 synthesis_failed。
+  for (const headroomBytes of [900, 20]) {
+    let turnCount = 0;
+    const env = await setupEnv(async () => {
+      turnCount += 1;
+      if (turnCount <= 2) return `并行分支结论 #${turnCount}。`;
+      const ledger = env.service.ledger(groupId);
+      const padTaskId = `${groupId}:99` as const;
+      await ledger.createTask({ groupId, rootSeq: 99, taskId: padTaskId, origin: "human" }, ["qa-gemini"], "pad-root");
+      const currentTask = (await ledger.read()).tasks[`${groupId}:1`]!;
+      await ledger.update(currentTask.identity.taskId, undefined, (rec, file) => {
+        let nextSeq = 1000;
+        while (rec.resultMessageSeqs.length < BOTGROUP_LEDGER_MAX_RESULT_SEQS) {
+          rec.resultMessageSeqs.push(nextSeq++);
+        }
+        const padTask = file.tasks[padTaskId]!;
+        padTask.status = "completed";
+        for (const intent of padTask.intents) intent.status = "completed";
+        padTask.attentionReason = "";
+        const baseBytes = Buffer.byteLength(JSON.stringify(file));
+        const padChars = Math.max(0, BOTGROUP_LEDGER_MAX_BYTES - baseBytes - headroomBytes);
+        padTask.attentionReason = "x".repeat(padChars);
+      });
+      return [
+        "已完成双分支终审汇总，报告已落盘。",
+        "```botgroup-action",
+        JSON.stringify({ action: "delegate", handoffs: [{ to: "@qa", task: "继续下一阶段验证" }] }),
+        "```",
+      ].join("\n");
+    });
+    t.after(env.cleanup);
+    const { service } = env;
+    const g = await service.createGroup({
+      name: `台账字节极限保正文-${headroomBytes}`,
+      workspacePath: env.repoDir,
+      orchestration: { taskIsolationMode: "enforced", autonomousEnabled: true },
+      members: [
+        { botId: "lead-claude", role: "lead", handle: "lead" },
+        { botId: "qa-gemini", role: "reviewer", handle: "qa" },
+      ],
+    });
+    const groupId = g.id;
+    await service.sendGroupMessage(g.id, { content: "@lead @qa 并行分析并汇总交棒" });
+    await service.waitForIdle();
+
+    const { messages } = await service.getTimeline(g.id);
+    const synthesisMsg = messages.find((m) => m.senderBotId === "lead-claude" && m.meta?.synthesis === true);
+    assert.ok(synthesisMsg, `余量 ${headroomBytes}B 时汇总正文仍必须完整落盘广播`);
+    assert.match(synthesisMsg.content, /已完成双分支终审汇总/);
+    assert.match(synthesisMsg.content, /任务台账容量已满/);
+    assert.equal(synthesisMsg.meta?.dispatchPausedReason, "botgroup_ledger_full");
+    assert.equal(synthesisMsg.meta?.handoffs, undefined);
+    // 严禁落入外层 catch 追加矛盾的幽灵 synthesis_failed 系统卡片
+    assert.equal(messages.some((m) => m.meta?.failureReason === "synthesis_failed"), false);
+    const afterTask = (await service.ledger(g.id).read()).tasks[`${g.id}:1`]!;
+    // 严禁被误结算为 completed
+    assert.notEqual(afterTask.status, "completed");
+    if (headroomBytes === 900) {
+      assert.equal(afterTask.status, "needs_attention");
+      assert.equal(afterTask.attentionReason, "botgroup_ledger_full");
+      const afterWave = Object.values(afterTask.waves)[0]!;
+      assert.equal(afterWave.synthesisState, "settled");
+    }
+  }
 });

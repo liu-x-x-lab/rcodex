@@ -691,6 +691,11 @@ export interface BotGroupDispatchedFromMeta {
 
 export interface BotGroupMessageMeta extends Record<string, unknown> {
   synthesisRecovery?: { taskId: BotGroupTaskId; waveKey: string; branchSeqs: number[] };
+  /** 汇总或调度失败时保留的结构化原因明细（与 failureReason 错误码分离，便于看板与消息可读展示）。 */
+  failureDetail?: string;
+  /** 本轮正文已正常发出但自动交棒被降级暂停时的原因码（如 botgroup_ledger_full）。 */
+  dispatchPausedReason?: string;
+  dispatchPausedDetail?: string;
   todoId?: string;
   todoMode?: BotGroupTodoAutoMode;
   todoDispatchSource?: "manual" | "auto";

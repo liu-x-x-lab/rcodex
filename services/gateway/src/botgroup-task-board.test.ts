@@ -9,6 +9,7 @@ import { BotGroupService } from "./botgroup/botgroup-service.js";
 import { BotGroupStore } from "./botgroup/botgroup-store.js";
 import {
   cleanBoardTaskTitle,
+  formatBoardFailureSummary,
   overlayTaskBoardRuntimeState,
   projectGroupTaskBoardIncremental,
 } from "./botgroup/botgroup-task-board-projector.js";
@@ -1290,4 +1291,67 @@ test("冷启动路由只读快照，遵守时窗并将关联序号写入真实�
   const after = await board.syncGroupNow(groupId);
   assert.equal(after?.tasks.length, 4);
   assert.deepEqual(after?.tasks.find(t => t.rootSeq === 5)?.mergedMessageSeqs, [result.userMessage.seq]);
+});
+
+test("看板错误节点摘要保留可读中文原因与下划线错误码，不再输出 synthesisfailed", () => {
+  assert.equal(
+    formatBoardFailureSummary("synthesis_failed", "任务台账容量已满（单任务派单意图最多 96 条），请新起一条消息继续"),
+    "汇总中断：任务台账容量已满（单任务派单意图最多 96 条），请新起一条消息继续",
+  );
+  assert.equal(
+    formatBoardFailureSummary("synthesis_failed", undefined, "2 位专家已完成任务，汇总暂未完成，执行结果已保留。"),
+    "汇总暂未完成，可点击重试汇总",
+  );
+  assert.equal(
+    formatBoardFailureSummary("botgroup_ledger_full", undefined),
+    "任务台账容量已满，请新起一条消息继续",
+  );
+  assert.equal(
+    formatBoardFailureSummary("custom_upstream_timeout", undefined),
+    "custom_upstream_timeout",
+  );
+
+  const projected = projectGroupTaskBoardIncremental({
+    group: { id: "grp-demo", name: "研发协作群" },
+    memberByBotId: new Map([
+      ["reviewer", { botId: "reviewer", name: "架构评审", roleLabel: "专家" }],
+    ]),
+    messages: [
+      {
+        seq: 1,
+        id: "m1",
+        groupId: "grp-demo",
+        senderType: "user",
+        senderName: "管理员",
+        kind: "chat",
+        mentions: [],
+        content: "启动评审任务",
+        createdAt: "2026-12-25T13:00:00.000Z",
+      },
+      {
+        seq: 2,
+        id: "m2",
+        groupId: "grp-demo",
+        senderType: "system",
+        senderName: "群聊调度",
+        kind: "stage_event",
+        mentions: [],
+        content: "2 位专家已完成任务，汇总暂未完成，执行结果已保留。",
+        createdAt: "2026-12-25T13:19:09.553Z",
+        meta: {
+          botId: "reviewer",
+          handoffTerminal: "failed",
+          sourceMessageSeqs: [1],
+          failureReason: "synthesis_failed",
+          failureDetail: "任务台账容量已满（单任务派单意图最多 96 条），请新起一条消息继续",
+        },
+      },
+    ],
+  });
+
+  const step = projected.tasks[0]?.steps.find((s) => s.seq === 2);
+  assert.ok(step);
+  assert.equal(step.state, "error");
+  assert.match(step.summary, /^汇总中断：任务台账容量已满/);
+  assert.equal(step.summary.includes("synthesisfailed"), false);
 });

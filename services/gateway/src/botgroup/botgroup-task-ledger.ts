@@ -100,7 +100,7 @@ export interface PersistedTaskRecord {
   /** 本任务尚未解决的拍板消息 seq 列表 */
   pendingAskSeqs: number[];
   waves: Record<string, PersistedWaveRecord>;
-  /** 上限 32 条，仅清理已终结、无引用且不再承担去重职责的意图 */
+  /** 上限 96 条；写入前自动按波次压缩已结算且无引用的较早历史波次 */
   intents: PersistedDispatchIntent[];
   callback?: PersistedCallbackRecord; // 自动回传
   manualClaims?: Record<string, PersistedCallbackRecord>; // 手动使用独立键，不覆盖自动回传的最终序号
@@ -126,13 +126,19 @@ export function canContinue(t: PersistedTaskRecord) {
   return ["running", "waiting_user", "interrupted_by_restart"].includes(t.status);
 }
 
-const limit = 128 * 1024;
+export const BOTGROUP_LEDGER_MAX_TASK_INTENTS = 96;
+export const BOTGROUP_LEDGER_MAX_RESULT_SEQS = 128;
+export const BOTGROUP_LEDGER_MAX_BYTES = 256 * 1024;
+const BOTGROUP_LEDGER_ENSURE_CAPACITY_BYTES = 220 * 1024;
+const BOTGROUP_LEDGER_COMPACT_INTENT_THRESHOLD = 64;
+const BOTGROUP_LEDGER_KEEP_RECENT_WAVES = 4;
+
 const queues = new Map<string, Promise<unknown>>();
 const now = () => new Date().toISOString();
 export const inFlight = (i: PersistedDispatchIntent) => ["prepared","dispatched","steered","uncertain"].includes(i.status);
 function check(ok: unknown, full = false): asserts ok {
   if (!ok) throw new BotGroupValidationError(
-    full ? "任务台账容量已满（单任务派单意图最多 32 条），请新起一条消息继续" : "任务台账不可用，请核对",
+    full ? `任务台账容量已满（单任务派单意图最多 ${BOTGROUP_LEDGER_MAX_TASK_INTENTS} 条），请新起一条消息继续` : "任务台账不可用，请核对",
     full ? "botgroup_ledger_full" : "botgroup_ledger_unavailable",
     full ? 409 : 503,
   );
@@ -149,7 +155,7 @@ function validate(file: BotGroupTaskLedgerFile, group: string) {
       id.origin === "schedule" && id.scheduleRunId || id.origin === "deploy_verify" && id.deployHandoffId);
     check(["running","waiting_user","completed","failed","cancelled","needs_attention","interrupted_by_restart"].includes(t.status));
     check(Array.isArray(t.intents) && Array.isArray(t.pendingAskSeqs) && Array.isArray(t.resultMessageSeqs));
-    check(t.intents.length <= 32 && t.resultMessageSeqs.length <= 64, true);
+    check(t.intents.length <= BOTGROUP_LEDGER_MAX_TASK_INTENTS && t.resultMessageSeqs.length <= BOTGROUP_LEDGER_MAX_RESULT_SEQS, true);
     check(new Set(t.intents.map(i => i.intentId)).size === t.intents.length);
     check(t.resultMessageSeqs.every(n=>Number.isSafeInteger(n)&&n>0) &&
       t.pendingAskSeqs.every(n=>t.resultMessageSeqs.includes(n)));
@@ -183,8 +189,96 @@ function validate(file: BotGroupTaskLedgerFile, group: string) {
   }
 }
 
+function waveOrdinal(waveKey: string): number {
+  const idx = waveKey.lastIndexOf(":w:");
+  if (idx < 0) return Number.MAX_SAFE_INTEGER;
+  const parsed = Number(waveKey.slice(idx + 3));
+  return Number.isSafeInteger(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * 清理已完全结算且无引用锚点的较早历史波次及其关联意图，防止长链路任务触发单任务容量上限。
+ * 整波原子移除，保证 waves[*].branchResults 与 intents 的双向引用不变量恒成立。
+ */
+export function compactSettledHistory(
+  t: PersistedTaskRecord,
+  incomingIntents = 0,
+  preserveWaveKey?: string,
+): number {
+  const needCompactIntents = t.intents.length + incomingIntents > BOTGROUP_LEDGER_COMPACT_INTENT_THRESHOLD
+    || t.intents.length + incomingIntents > BOTGROUP_LEDGER_MAX_TASK_INTENTS;
+  const needCompactResults = t.resultMessageSeqs.length >= BOTGROUP_LEDGER_MAX_RESULT_SEQS - 4;
+  if (!needCompactIntents && !needCompactResults) return 0;
+
+  const waveKeys = Object.keys(t.waves).sort((a, b) => waveOrdinal(a) - waveOrdinal(b));
+  if (waveKeys.length <= BOTGROUP_LEDGER_KEEP_RECENT_WAVES) return 0;
+
+  const protectedWaveKeys = new Set(waveKeys.slice(-BOTGROUP_LEDGER_KEEP_RECENT_WAVES));
+  if (preserveWaveKey) protectedWaveKeys.add(preserveWaveKey);
+
+  const protectedSeqs = new Set<number>(t.pendingAskSeqs);
+  if (t.finalResultSeq) protectedSeqs.add(t.finalResultSeq);
+  if (t.callback?.finalMessageSeq) protectedSeqs.add(t.callback.finalMessageSeq);
+  for (const claim of Object.values(t.manualClaims ?? {})) {
+    if (claim.finalMessageSeq) protectedSeqs.add(claim.finalMessageSeq);
+  }
+
+  const intentsByWave = new Map<string, PersistedDispatchIntent[]>();
+  for (const intent of t.intents) {
+    const bucket = intentsByWave.get(intent.waveKey) ?? [];
+    bucket.push(intent);
+    intentsByWave.set(intent.waveKey, bucket);
+  }
+
+  const removableWaves = new Set<string>();
+  const removableSeqs = new Set<number>();
+  let remainingIntents = t.intents.length;
+  let remainingResults = t.resultMessageSeqs.length;
+
+  for (const waveKey of waveKeys) {
+    const intentsOk = remainingIntents + incomingIntents <= BOTGROUP_LEDGER_COMPACT_INTENT_THRESHOLD;
+    const resultsOk = remainingResults < BOTGROUP_LEDGER_MAX_RESULT_SEQS - 8;
+    if (intentsOk && resultsOk) break;
+    if (protectedWaveKeys.has(waveKey)) continue;
+
+    const wave = t.waves[waveKey];
+    if (!wave || wave.synthesisState !== "settled") continue;
+    const waveIntents = intentsByWave.get(waveKey) ?? [];
+    if (waveIntents.some(inFlight)) continue;
+    if (
+      (wave.synthesisResultSeq !== undefined && protectedSeqs.has(wave.synthesisResultSeq))
+      || waveIntents.some((i) => i.resultMessageSeq !== undefined && protectedSeqs.has(i.resultMessageSeq))
+    ) {
+      continue;
+    }
+
+    removableWaves.add(waveKey);
+    remainingIntents -= waveIntents.length;
+    for (const i of waveIntents) {
+      if (i.resultMessageSeq !== undefined && !protectedSeqs.has(i.resultMessageSeq)) {
+        removableSeqs.add(i.resultMessageSeq);
+      }
+    }
+    if (wave.synthesisResultSeq !== undefined && !protectedSeqs.has(wave.synthesisResultSeq)) {
+      removableSeqs.add(wave.synthesisResultSeq);
+    }
+    remainingResults = t.resultMessageSeqs.filter((seq) => !removableSeqs.has(seq)).length;
+  }
+
+  if (removableWaves.size === 0) return 0;
+  for (const waveKey of removableWaves) {
+    delete t.waves[waveKey];
+  }
+  t.intents = t.intents.filter((i) => !removableWaves.has(i.waveKey));
+  if (removableSeqs.size > 0) {
+    t.resultMessageSeqs = t.resultMessageSeqs.filter((seq) => !removableSeqs.has(seq));
+  }
+  return removableWaves.size;
+}
+
 export function addWave(t: PersistedTaskRecord, targets: string[], source: string,
-  delivery: PersistedDispatchIntent["delivery"], hop: number, synthesizerBotId?: string, seq?: number) {
+  delivery: PersistedDispatchIntent["delivery"], hop: number, synthesizerBotId?: string, seq?: number, preserveWaveKey?: string) {
+  compactSettledHistory(t, targets.length, preserveWaveKey);
   const waveKey = t.identity.taskId + ":w:" + t.nextWaveOrdinal++;
   const stamp = now();
   check(new Set(targets).size === targets.length);
@@ -241,7 +335,7 @@ export class BotGroupTaskLedger {
         check(!marker);
         return { schemaVersion: 1, revision: 0, groupId: this.groupId, tasks: {}, deliveredCallbacks: [], updatedAt: now() };
       }
-      check(stat.isFile() && stat.size <= limit);
+      check(stat.isFile() && stat.size <= BOTGROUP_LEDGER_MAX_BYTES);
       const f = JSON.parse(await fs.readFile(this.file,"utf8"));
       validate(f, this.groupId);
       return f;
@@ -266,7 +360,7 @@ export class BotGroupTaskLedger {
       const data = JSON.stringify(file);
       const spare = reserve ? Object.values(file.tasks).reduce((n,t) => n + t.intents.filter(inFlight).length * 384 +
         (t.callback?.status === "tracking" ? 768 : 0), 0) : 0;
-      check(Buffer.byteLength(data) + spare <= limit, true);
+      check(Buffer.byteLength(data) + spare <= BOTGROUP_LEDGER_MAX_BYTES, true);
       const tmp = this.file + "." + randomUUID();
       const writing=performance.now();
       try {
@@ -296,7 +390,7 @@ export class BotGroupTaskLedger {
 
   // 只淘汰无外部来源的已核对终态，保留投放/验收/定时去重依据。
   async ensureCapacity() {
-    const full=(f:BotGroupTaskLedgerFile)=>Object.keys(f.tasks).length>=64 || Buffer.byteLength(JSON.stringify(f))>110000;
+    const full=(f:BotGroupTaskLedgerFile)=>Object.keys(f.tasks).length>=64 || Buffer.byteLength(JSON.stringify(f))>BOTGROUP_LEDGER_ENSURE_CAPACITY_BYTES;
     if (!full(await this.read())) return;
     await this.write(f=>{
       for(const t of Object.values(f.tasks).sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt))) {
@@ -400,7 +494,7 @@ export class BotGroupTaskLedger {
         throw new BotGroupValidationError("派单回合已失效，波次状态已变更", "botgroup_dispatch_stale_wave", 409);
       }
       check(!t.intents.some((i) => i.sourceTurnId === source && targets.includes(i.targetBotId)));
-      const intents = addWave(t, targets, source, "queue", hop, lead);
+      const intents = addWave(t, targets, source, "queue", hop, lead, undefined, expectedWave.waveKey);
       return { intents, scope: deliveryScope(t, intents) };
     }, true);
   }
@@ -423,7 +517,10 @@ export class BotGroupTaskLedger {
         w.revision++;
       }
       if (b.resultSeq) {
-        if (!t.resultMessageSeqs.includes(b.resultSeq)) t.resultMessageSeqs.push(b.resultSeq);
+        if (!t.resultMessageSeqs.includes(b.resultSeq)) {
+          compactSettledHistory(t, 0, i.waveKey);
+          t.resultMessageSeqs.push(b.resultSeq);
+        }
         if (ask) t.pendingAskSeqs.push(b.resultSeq);
       }
       settle(t);
@@ -532,6 +629,7 @@ export async function beginDelivery(l: BotGroupTaskLedger, id: BotGroupTaskId, k
     if (synthesis) {
       check(w.synthesisState==="waiting" && w.synthesizerBotId===bot &&
         w.participantBotIds.every(b=>Object.hasOwn(w.branchResults,b)));
+      compactSettledHistory(t, 1, key);
       w.synthesisIntentId=randomUUID();
       w.synthesisState="running";
       t.intents.push({intentId:w.synthesisIntentId,delivery:"synthesis",sourceTurnId:key+":"+w.revision,

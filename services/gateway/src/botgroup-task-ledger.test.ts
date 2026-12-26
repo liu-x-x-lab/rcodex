@@ -1,7 +1,13 @@
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { beginDelivery, BotGroupTaskLedger } from "./botgroup/botgroup-task-ledger.js";
+import {
+  beginDelivery,
+  BOTGROUP_LEDGER_MAX_RESULT_SEQS,
+  BOTGROUP_LEDGER_MAX_TASK_INTENTS,
+  BotGroupTaskLedger,
+  compactSettledHistory,
+} from "./botgroup/botgroup-task-ledger.js";
 import type { BotGroupTaskIdentity } from "./botgroup/botgroup-types.js";
 async function setup(t:TestContext) {
   const root = await fs.mkdtemp(".test-ledger-");
@@ -52,17 +58,99 @@ test("意图、结果、回执与 UTF8 上限，失败后保留上次快照",asy
   const l=await setup(t);
   await l.createTask(identity(1),["a"],"root");
   await l.update("group:1",1,(t,f)=>{
-    t.intents=Array.from({length:32},(_,n)=>({...t.intents[0]!,intentId:String(n)}));
-    t.resultMessageSeqs=Array.from({length:64},(_,n)=>n+1);
+    t.intents=Array.from({length:BOTGROUP_LEDGER_MAX_TASK_INTENTS},(_,n)=>({...t.intents[0]!,intentId:String(n)}));
+    t.resultMessageSeqs=Array.from({length:BOTGROUP_LEDGER_MAX_RESULT_SEQS},(_,n)=>n+1);
     f.deliveredCallbacks=Array.from({length:200},(_,n)=>({key:"d:"+n,taskId:"group:1",deliveredAt:t.createdAt}));
   });
   for (const key of ["intent","result","receipt","size"]) await assert.rejects(l.update("group:1",2,(t,f)=>{
     if(key==="intent") t.intents.push({...t.intents[0]!,intentId:"extra"});
-    if(key==="result") t.resultMessageSeqs.push(65);
+    if(key==="result") t.resultMessageSeqs.push(BOTGROUP_LEDGER_MAX_RESULT_SEQS + 1);
     if(key==="receipt") f.deliveredCallbacks.push(f.deliveredCallbacks[0]!);
-    if(key==="size") t.attentionReason="字".repeat(45000);
+    if(key==="size") t.attentionReason="字".repeat(90000);
   }));
   assert.equal((await l.getTask("group:1")).revision,2);
+});
+
+test("长流水线自动按波次压缩已结算历史：突破旧 32 条上限、保留最近波次与 pendingAsk 锚点", async (t) => {
+  const l = await setup(t);
+  let seq = 2;
+  const first = await l.createTask(identity(1), ["a", "b"], "root", "lead");
+  let waveKey = first.intents[0]!.waveKey;
+  let intentA = first.intents.find((i) => i.targetBotId === "a")!;
+  let intentB = first.intents.find((i) => i.targetBotId === "b")!;
+
+  await beginDelivery(l, "group:1", waveKey, "a", intentA.intentId, false, 1);
+  await beginDelivery(l, "group:1", waveKey, "b", intentB.intentId, false, 1);
+  await l.recordOutcome("group:1", undefined, { botId: "a", intentId: intentA.intentId, status: "completed", resultSeq: seq++ });
+  await l.recordOutcome("group:1", undefined, { botId: "b", intentId: intentB.intentId, status: "completed", resultSeq: seq++ });
+  const syn1 = await beginDelivery(l, "group:1", waveKey, "lead", undefined, true, 2);
+
+  // 连续推进 45 个并行+汇总波次（模拟长链路：当前汇总轮派单开下一波再结算当前汇总，累计 > 135 条意图与结果序号）
+  let pendingSyn = syn1;
+  for (let round = 0; round < 45; round += 1) {
+    const cur = (await l.getTask("group:1"))!;
+    const created = await l.recordDispatchIntents("group:1", cur.revision, ["a", "b"], `turn-${round}`, round + 2, "lead");
+    await l.recordOutcome("group:1", undefined, { botId: "lead", intentId: pendingSyn.intentId, status: "completed", resultSeq: seq++ });
+    waveKey = created[0]!.waveKey;
+    intentA = created.find((i) => i.targetBotId === "a")!;
+    intentB = created.find((i) => i.targetBotId === "b")!;
+    await beginDelivery(l, "group:1", waveKey, "a", intentA.intentId, false, round + 2);
+    await beginDelivery(l, "group:1", waveKey, "b", intentB.intentId, false, round + 2);
+    await l.recordOutcome("group:1", undefined, { botId: "a", intentId: intentA.intentId, status: "completed", resultSeq: seq++ });
+    await l.recordOutcome("group:1", undefined, { botId: "b", intentId: intentB.intentId, status: "completed", resultSeq: seq++ });
+    pendingSyn = await beginDelivery(l, "group:1", waveKey, "lead", undefined, true, round + 3);
+  }
+  await l.recordOutcome("group:1", undefined, { botId: "lead", intentId: pendingSyn.intentId, status: "completed", resultSeq: seq++ });
+
+  const finalTask = (await l.getTask("group:1"))!;
+  assert.equal(finalTask.status, "completed");
+  assert.ok(finalTask.intents.length <= BOTGROUP_LEDGER_MAX_TASK_INTENTS);
+  assert.ok(finalTask.resultMessageSeqs.length <= BOTGROUP_LEDGER_MAX_RESULT_SEQS);
+  // 最近 4 个波次必须保留，更早已结算无引用波次（如 w:1）应已被自动压缩清理
+  assert.ok(finalTask.waves["group:1:w:46"]);
+  assert.ok(finalTask.waves["group:1:w:45"]);
+  assert.ok(finalTask.waves["group:1:w:44"]);
+  assert.ok(finalTask.waves["group:1:w:43"]);
+  assert.equal(finalTask.waves["group:1:w:1"], undefined);
+
+  // 独立校验 compactSettledHistory 对 pendingAskSeqs 锚点的保护：绝不删除带有未核销拍板序号的旧波次
+  const protectedWaveKey = Object.keys(finalTask.waves).sort()[0]!;
+  const protectedSeq = finalTask.intents.find((i) => i.waveKey === protectedWaveKey && i.resultMessageSeq)?.resultMessageSeq!;
+  assert.ok(protectedSeq);
+  const cloned = structuredClone(finalTask);
+  cloned.pendingAskSeqs = [protectedSeq];
+  // 人工塞入足够多已结算旧波次触发压缩
+  for (let extra = 100; extra < 130; extra += 1) {
+    const wk = `group:1:w:${extra}`;
+    const id = `extra-intent-${extra}`;
+    cloned.waves[wk] = {
+      waveKey: wk,
+      participantBotIds: ["a"],
+      branchResults: { a: { botId: "a", intentId: id, status: "completed", resultSeq: 500 + extra } },
+      revision: 1,
+      synthesisState: "settled",
+      dispatchedTargets: [],
+      deferredAskUserBotIds: [],
+      suggestions: [],
+    };
+    cloned.intents.push({
+      intentId: id,
+      waveKey: wk,
+      sourceTurnId: `src-${extra}`,
+      targetBotId: "a",
+      hop: 2,
+      delivery: "queue",
+      status: "completed",
+      resultMessageSeq: 500 + extra,
+      createdAt: cloned.createdAt,
+      updatedAt: cloned.updatedAt,
+    });
+    cloned.resultMessageSeqs.push(500 + extra);
+  }
+  const removedCount = compactSettledHistory(cloned, 2);
+  assert.ok(removedCount > 0);
+  assert.ok(cloned.waves[protectedWaveKey], "带 pendingAskSeqs 锚点的历史波次不得被压缩删除");
+  assert.ok(cloned.resultMessageSeqs.includes(protectedSeq));
 });
 
 test("手动独立领取不继承自动回传的保护标识，重启仅核对",async t=>{

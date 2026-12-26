@@ -3962,7 +3962,8 @@ test("enforced 汇总轮 invalid_handoffs 允许单次参数补偿（禁用 auto
   assert.equal(capTask.attentionReason, "max_hops");
   assert.equal(capTask.waves[`${capTask.identity.taskId}:w:2`]?.synthesisState, "attention");
 
-  // 2. botgroup_ledger_full 给出明确中文提示与 409 状态码
+  // 2. botgroup_ledger_full 给出明确中文提示与 409 状态码（在途意图均不可压缩，超过单任务上限后拒绝）
+  const { BOTGROUP_LEDGER_MAX_TASK_INTENTS } = await import("./botgroup/botgroup-task-ledger.js");
   const fullGroup = await botGroupStore.createGroup({
     name: "容量测试群",
     members: [{ botId: "horse", role: "lead", handle: "horse", focus: "研发" }],
@@ -3973,7 +3974,7 @@ test("enforced 汇总轮 invalid_handoffs 允许单次参数补偿（禁用 auto
   await fullLedger.createTask({ groupId: fullGroup.id, rootSeq: 1, taskId, origin: "human" }, ["horse"], "root");
   await assert.rejects(
     async () => {
-      for (let i = 0; i < 33; i++) {
+      for (let i = 0; i < BOTGROUP_LEDGER_MAX_TASK_INTENTS + 1; i++) {
         const cur = (await fullLedger.getTask(taskId))!;
         await fullLedger.recordDispatchIntents(taskId, cur.revision, ["horse"], `src-${i}`, i + 2, "horse");
       }
@@ -3983,7 +3984,7 @@ test("enforced 汇总轮 invalid_handoffs 允许单次参数补偿（禁用 auto
       && "code" in error
       && (error as { code: string; statusCode: number }).code === "botgroup_ledger_full"
       && (error as { code: string; statusCode: number }).statusCode === 409
-      && /32/.test(error.message),
+      && new RegExp(String(BOTGROUP_LEDGER_MAX_TASK_INTENTS)).test(error.message),
   );
 });
 
