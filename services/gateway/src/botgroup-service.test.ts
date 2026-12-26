@@ -2350,6 +2350,9 @@ test("长分支汇总两次退避后保留证据，授权重试只执行汇总�
   const {messages}=await service.getTimeline(g.id);
   const card=messages.find(m=>m.meta?.synthesisRecovery);
   assert.match(card?.content ?? "",/2 位专家已完成任务/);
+  assert.equal(card?.meta?.failureReason, "synthesis_failed");
+  assert.match(String(card?.meta?.failureDetail ?? ""), /context_length_exceeded/);
+  assert.match(card?.content ?? "", /context_length_exceeded/);
   const id=task.identity.taskId;
   const retry=(authorized=true,key?:string)=>handleBotGroupRoute({method:"POST",authorized,
     pathname:"/api/botgroups/"+g.id+"/tasks/"+encodeURIComponent(id)+"/retry-synthesis",
@@ -2566,4 +2569,61 @@ test("enforced 模式并发竞态：隐式 matchedAskSeq 进锁前已被核销�
     void origAppend;
   }
   await service.waitForIdle();
+});
+
+test("enforced 汇总轮撞上 botgroup_ledger_full 时降级保正文不吞回复，且不发出 synthesis_failed", async (t) => {
+  const { BOTGROUP_LEDGER_MAX_TASK_INTENTS } = await import("./botgroup/botgroup-task-ledger.js");
+  let turnCount = 0;
+  const env = await setupEnv(async () => {
+    turnCount += 1;
+    if (turnCount <= 2) return `分支分析完成 #${turnCount}。`;
+    // 第 3 次是 Lead 汇总轮：在返回前把台账填满到硬上限（全部不可压缩在途意图），触发 recordDispatchIntentsAtomic 报 botgroup_ledger_full
+    const ledger = env.service.ledger(groupId);
+    const task = Object.values((await ledger.read()).tasks)[0]!;
+    const activeWave = task.intents[0]!.waveKey;
+    await ledger.update(task.identity.taskId, undefined, (rec) => {
+      while (rec.intents.length < BOTGROUP_LEDGER_MAX_TASK_INTENTS) {
+        rec.intents.push({
+          intentId: `pad-${rec.intents.length}`,
+          waveKey: activeWave,
+          sourceTurnId: "pad",
+          targetBotId: "qa-gemini",
+          hop: 1,
+          delivery: "queue",
+          status: "dispatched",
+          createdAt: rec.createdAt,
+          updatedAt: rec.updatedAt,
+        });
+      }
+    });
+    return [
+      "已完成 M1 退出门禁终审汇总收口：代码与架构门禁正式 PASS，报告已落盘。",
+      "```botgroup-action",
+      JSON.stringify({ action: "delegate", handoffs: [{ to: "@qa", task: "请执行 M1 真库端到端验收" }] }),
+      "```",
+    ].join("\n");
+  });
+  t.after(env.cleanup);
+  const { service } = env;
+  const g = await service.createGroup({
+    name: "台账满保正文测试",
+    workspacePath: env.repoDir,
+    orchestration: { taskIsolationMode: "enforced", autonomousEnabled: true },
+    members: [
+      { botId: "lead-claude", role: "lead", handle: "lead" },
+      { botId: "qa-gemini", role: "reviewer", handle: "qa" },
+    ],
+  });
+  const groupId = g.id;
+  await service.sendGroupMessage(g.id, { content: "@lead @qa 并行分析并汇总交棒" });
+  await service.waitForIdle();
+
+  const { messages } = await service.getTimeline(g.id);
+  const synthesisMsg = messages.find((m) => m.senderBotId === "lead-claude" && m.meta?.synthesis === true);
+  assert.ok(synthesisMsg, "汇总正文必须完整落盘发到群聊，不能被 botgroup_ledger_full 吞掉");
+  assert.match(synthesisMsg.content, /M1 退出门禁终审汇总收口/);
+  assert.match(synthesisMsg.content, /任务台账容量已满/);
+  assert.equal(synthesisMsg.meta?.dispatchPausedReason, "botgroup_ledger_full");
+  assert.equal(synthesisMsg.meta?.handoffs, undefined);
+  assert.equal(messages.some((m) => m.meta?.failureReason === "synthesis_failed"), false);
 });

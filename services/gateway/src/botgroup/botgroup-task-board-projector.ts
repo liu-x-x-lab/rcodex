@@ -102,6 +102,39 @@ function summarizeReplyContent(rawContent: string): string {
   return truncateChars(cleaned, 120);
 }
 
+const KNOWN_FAILURE_REASON_LABELS: Record<string, string> = {
+  synthesis_failed: "汇总暂未完成，可点击重试汇总",
+  synthesis_branch_missing: "部分并行分支结果缺失，无法自动汇总",
+  botgroup_ledger_full: "任务台账容量已满，请新起一条消息继续",
+  botgroup_ledger_unavailable: "任务台账暂不可用，请核对后重试",
+  botgroup_dispatch_stale_task: "任务状态已变更，当前派单已失效",
+  botgroup_dispatch_stale_wave: "波次状态已变更，当前派单已失效",
+  capability_denied: "当前成员缺少对应操作权限，已拦截",
+};
+
+/**
+ * 格式化看板错误节点摘要：优先透出结构化失败明细与中文映射，
+ * 避免将下划线错误码交给 Markdown 去符号正则而产生 `synthesisfailed` 之类的乱码文案。
+ */
+export function formatBoardFailureSummary(
+  failureReason: unknown,
+  failureDetail: unknown,
+  fallbackContent?: string,
+): string {
+  const reason = typeof failureReason === "string" ? failureReason.replace(/\s+/g, " ").trim() : "";
+  const detail = typeof failureDetail === "string" ? failureDetail.replace(/\s+/g, " ").trim() : "";
+  if (reason === "synthesis_failed") {
+    return truncateChars(detail ? `汇总中断：${detail}` : KNOWN_FAILURE_REASON_LABELS.synthesis_failed!, 120);
+  }
+  if (detail) {
+    return truncateChars(detail, 120);
+  }
+  if (reason) {
+    return truncateChars(KNOWN_FAILURE_REASON_LABELS[reason] ?? reason, 120);
+  }
+  return summarizeReplyContent(fallbackContent ?? "");
+}
+
 function extractDeliverableArtifact(msg: BotGroupMessage): string | undefined {
   const gitChanges = msg.meta?.gitChanges as
     | { commits?: Array<{ shortHash?: string }>; files?: Array<{ path?: string }> }
@@ -784,9 +817,6 @@ export function projectGroupTaskBoardIncremental(input: {
           stepBySeq: stepMap,
         });
         const member = resolveMemberProfile(botId, msg.senderName, undefined, input.memberByBotId);
-        const failureText = typeof msg.meta?.failureReason === "string" && msg.meta.failureReason.trim()
-          ? msg.meta.failureReason.trim()
-          : msg.content;
         const errStep: BoardTaskStep = {
           id: stepId,
           col,
@@ -797,7 +827,11 @@ export function projectGroupTaskBoardIncremental(input: {
           state: "error",
           seq: msg.seq,
           at: msg.createdAt,
-          summary: summarizeReplyContent(failureText),
+          summary: formatBoardFailureSummary(
+            msg.meta?.failureReason,
+            msg.meta?.failureDetail,
+            msg.content,
+          ),
         };
         targetTask.steps.push(errStep);
         parentMap.set(stepId, parentSteps.map((p) => p.id));
