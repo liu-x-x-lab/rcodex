@@ -7,6 +7,7 @@ import 'domains/auth_gateway_translations.dart';
 import 'domains/botgroups_translations.dart';
 import 'domains/common_translations.dart';
 import 'domains/compact_translations.dart';
+import 'domains/leaderboard_translations.dart';
 import 'domains/memory_files_translations.dart';
 import 'domains/provider_usage_translations.dart';
 import 'domains/sessions_translations.dart';
@@ -29,6 +30,7 @@ class AppText {
     ...authGatewayEnglish,
     ...botgroupsEnglish,
     ...commonEnglish,
+    ...leaderboardEnglish,
     ...memoryFilesEnglish,
     ...providerUsageEnglish,
     ...sessionsEnglish,

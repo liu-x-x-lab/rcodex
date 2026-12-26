@@ -14,6 +14,8 @@ import '../../../widgets/account_avatar.dart';
 
 import '../../../widgets/taskbots/taskbot_avatar.dart';
 import '../state/account_profile_editor_controller.dart';
+import '../../usage/leaderboard/data/leaderboard_avatar_service.dart';
+import '../../usage/leaderboard/data/leaderboard_repository.dart';
 import '../../../di/app_scope.dart';
 import '../../../routing/app_router.dart';
 import '../state/account_image_picker.dart';
@@ -30,6 +32,9 @@ class AccountProfileScreen extends StatefulWidget {
     required this.cacheService,
     required this.store,
     this.pickAlbumImage,
+    this.namespaceId,
+    this.leaderboardRepository,
+    this.leaderboardAvatarService,
   });
 
   final AuthConfig config;
@@ -38,6 +43,9 @@ class AccountProfileScreen extends StatefulWidget {
   final BotAvatarCacheService cacheService;
   final AccountProfileStore store;
   final AccountAlbumImagePicker? pickAlbumImage;
+  final String? namespaceId;
+  final LeaderboardRepository? leaderboardRepository;
+  final LeaderboardAvatarService? leaderboardAvatarService;
 
   @override
   State<AccountProfileScreen> createState() => _AccountProfileScreenState();
@@ -46,6 +54,7 @@ class AccountProfileScreen extends StatefulWidget {
 class _AccountProfileScreenState extends State<AccountProfileScreen> {
   late AccountProfileEditorController _c;
   void _bind() {
+    final deps = context.getInheritedWidgetOfExactType<AppScope>()?.dependencies;
     _c = AccountProfileEditorController(
       config: widget.config,
       gatewayApi: widget.gatewayApi,
@@ -53,6 +62,11 @@ class _AccountProfileScreenState extends State<AccountProfileScreen> {
       cacheService: widget.cacheService,
       store: widget.store,
       pickAlbumImage: widget.pickAlbumImage,
+      namespaceId: widget.namespaceId,
+      leaderboardRepository:
+          widget.leaderboardRepository ?? deps?.leaderboardRepository,
+      leaderboardAvatarService:
+          widget.leaderboardAvatarService ?? deps?.leaderboardAvatarService,
       complete: (v) => Navigator.pop(context, v),
     );
     _c.start();

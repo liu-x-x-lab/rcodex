@@ -499,6 +499,19 @@ class LeaderboardRepository {
     _clearBoardAndBadgesForIdentity(idKey);
   }
 
+  /// 账号头像缩略图后台同步成功后失效当前身份榜单缓存并通知订阅者静默刷新。
+  void notifyAvatarSynced(String idKey) {
+    _clearBoardAndBadgesForIdentity(idKey);
+    if (!_invalidationController.isClosed) {
+      _invalidationController.add(
+        LeaderboardInvalidationEvent(
+          identityKey: idKey,
+          kind: LeaderboardInvalidationKind.profileChanged,
+        ),
+      );
+    }
+  }
+
   /// 关闭统计时立即清理本人、成就、事件记录与相关缓存。
   void clearSensitiveIdentityData(String idKey) {
     _badgesCache.remove(idKey);

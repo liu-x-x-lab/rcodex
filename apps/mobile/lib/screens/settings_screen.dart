@@ -24,6 +24,9 @@ import 'provider_quota_summary_screen.dart';
 import 'version_upgrade_screen.dart';
 import 'schedules_screen.dart';
 import '../features/settings/state/settings_home_controller.dart';
+import '../features/usage/leaderboard/data/leaderboard_repository.dart';
+import '../features/usage/leaderboard/state/public_profile_controller.dart';
+import '../features/usage/leaderboard/ui/sheets/leaderboard_settings_sheet.dart';
 import '../di/app_scope.dart';
 import '../routing/app_router.dart';
 part '../features/settings/ui/settings_home_sections.dart';
@@ -129,9 +132,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return openAccountProfile(
       context,
       config: _c.config,
+      namespaceId: _c.namespace.id,
       initialProfile: _c.accountProfileStore.profileFor(_c.config),
       store: _c.accountProfileStore,
     );
+  }
+
+  Future<void> _openLeaderboardSettings() async {
+    final idKey = LeaderboardRepository.identityKey(
+      namespaceId: _c.namespace.id,
+      config: _c.config,
+    );
+    final controller = LeaderboardPublicProfileController(
+      namespaceId: _c.namespace.id,
+      identityKey: idKey,
+      config: _c.config,
+      repository: _c.deps.leaderboardRepository,
+    );
+    try {
+      await showLeaderboardSettingsSheet(
+        context,
+        controller: controller,
+        accountDisplayName: _c.accountProfileStore
+            .profileFor(_c.config)
+            .effectiveDisplayName,
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
   Future<void> _openCacheManagement() async {

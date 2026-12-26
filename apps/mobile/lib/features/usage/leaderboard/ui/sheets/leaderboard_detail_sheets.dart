@@ -1,0 +1,764 @@
+import 'package:flutter/material.dart';
+import 'package:rcodex_protocol/models/auth_config.dart';
+import 'package:rcodex_protocol/models/leaderboard_board.dart';
+import 'package:rcodex_protocol/models/leaderboard_honors.dart';
+
+import '../../../../../l10n/app_text.dart';
+import '../../../../../l10n/domains/leaderboard_translations.dart';
+import '../../../../../theme/app_theme_tokens.dart';
+import '../../../../../widgets/app_modal_bottom_sheet.dart';
+import '../../data/leaderboard_avatar_service.dart';
+import '../badge_sculpture.dart';
+import '../leaderboard_avatar.dart';
+
+/// 王冠席位与永久碑文 Sheet（0.72 封顶）。
+Future<void> showLeaderboardCrownSheet(
+  BuildContext context, {
+  required LeaderboardCrownItemModel crown,
+  required AuthConfig config,
+  required LeaderboardAvatarService avatarService,
+  LeaderboardBadgeCatalog? catalog,
+}) {
+  return showAppModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    maxHeightRatio: 0.72,
+    showDragHandle: true,
+    builder: (sheetCtx) {
+      final tokens = sheetCtx.appThemeTokens;
+      final title = LeaderboardText.crownName(crown.id, fallback: crown.name);
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: LeaderboardBadgeSculpture(
+                id: crown.id,
+                name: title,
+                size: 64,
+                catalog: catalog,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: tokens.textPrimary,
+              ),
+            ),
+            if (crown.ruleText.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                crown.ruleText,
+                textAlign: TextAlign.center,
+                style: Theme.of(sheetCtx).textTheme.bodySmall?.copyWith(
+                  color: tokens.textSecondary,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Text(
+              sheetCtx.tr('当前席位'),
+              style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (crown.holders.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  sheetCtx.tr('暂无席位持有者'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: tokens.textMuted),
+                ),
+              )
+            else
+              Container(
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  children: <Widget>[
+                    for (var i = 0; i < crown.holders.length; i += 1) ...[
+                      if (i > 0)
+                        Divider(
+                          height: 0.5,
+                          thickness: 0.5,
+                          color: tokens.border,
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            LeaderboardDeveloperAvatar(
+                              identity: crown.holders[i].identity,
+                              config: config,
+                              avatarService: avatarService,
+                              size: 34,
+                              rank: crown.holders[i].slot,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                crown.holders[i].identity.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              crown.holders[i].metricLabel,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: tokens.textPrimary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            if (crown.myHistory != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                sheetCtx.tr('永久碑文'),
+                style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
+                  color: tokens.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  children: <Widget>[
+                    _InfoRow(
+                      label: sheetCtx.tr('历史持有次数'),
+                      value: '${crown.myHistory!.heldCount}',
+                    ),
+                    const SizedBox(height: 6),
+                    _InfoRow(
+                      label: sheetCtx.tr('最长连续天数'),
+                      value: LeaderboardText.daysCount(
+                        crown.myHistory!.bestDays,
+                      ),
+                    ),
+                    if (!crown.myHistory!.holding &&
+                        crown.myHistory!.gapToSeatLabel != null) ...[
+                      const SizedBox(height: 6),
+                      _InfoRow(
+                        label: sheetCtx.tr('距入席差额'),
+                        value: crown.myHistory!.gapToSeatLabel!,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 开发者荣誉名片 Sheet（0.72 封顶，完整展示无截断昵称、全部王冠与 3 枚佩戴雕塑）。
+Future<void> showLeaderboardDeveloperSheet(
+  BuildContext context, {
+  required LeaderboardRowModel row,
+  required AuthConfig config,
+  required LeaderboardAvatarService avatarService,
+  LeaderboardBadgeCatalog? catalog,
+}) {
+  return showAppModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    maxHeightRatio: 0.72,
+    showDragHandle: true,
+    builder: (sheetCtx) {
+      final tokens = sheetCtx.appThemeTokens;
+      final tierTitle = LeaderboardText.tierName(
+        row.rankTierId,
+        fallback: row.rankTierName,
+      );
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: LeaderboardDeveloperAvatar(
+                identity: row.identity,
+                config: config,
+                avatarService: avatarService,
+                size: 56,
+                rank: row.rank,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              row.identity.displayName,
+              textAlign: TextAlign.center,
+              style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: tokens.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                LeaderboardBadgeSculpture(
+                  id: row.rankTierId,
+                  name: tierTitle,
+                  size: 22,
+                  warning: row.rankWarning,
+                  catalog: catalog,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '#${row.rank} · $tierTitle',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: tokens.surfaceSoft,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                children: <Widget>[
+                  _InfoRow(
+                    label: sheetCtx.tr('总消耗'),
+                    value: LeaderboardText.formatTokens(row.totalTokens),
+                  ),
+                  const SizedBox(height: 8),
+                  _InfoRow(
+                    label: sheetCtx.tr('缓存命中'),
+                    value: row.cacheHitPercent == null
+                        ? '--'
+                        : '${row.cacheHitPercent}%',
+                  ),
+                  const SizedBox(height: 8),
+                  _InfoRow(
+                    label: sheetCtx.tr('连胜天数'),
+                    value: LeaderboardText.daysCount(row.streakDays),
+                  ),
+                ],
+              ),
+            ),
+            if (row.heldCrownIds.isNotEmpty ||
+                row.equippedBadges.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                sheetCtx.tr('佩戴徽章'),
+                style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
+                  color: tokens.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: <Widget>[
+                  for (final crownId in row.heldCrownIds)
+                    _HonorMiniItem(
+                      id: crownId,
+                      label: LeaderboardText.crownName(crownId),
+                      catalog: catalog,
+                    ),
+                  for (final badge in row.equippedBadges)
+                    _HonorMiniItem(
+                      id: badge.id,
+                      label: LeaderboardText.badgeName(
+                        badge.id,
+                        fallback: badge.name,
+                      ),
+                      stage: badge.stage ?? 1,
+                      catalog: catalog,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 段位标准与赛季履历 Sheet（0.78 封顶）。
+Future<void> showLeaderboardTierSheet(
+  BuildContext context, {
+  required LeaderboardRankStatusModel rankStatus,
+  LeaderboardBadgeCatalog? catalog,
+}) {
+  return showAppModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    maxHeightRatio: 0.78,
+    showDragHandle: true,
+    builder: (sheetCtx) {
+      final tokens = sheetCtx.appThemeTokens;
+      final tierTitle = LeaderboardText.tierName(
+        rankStatus.tierId,
+        fallback: rankStatus.tierName,
+      );
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: LeaderboardBadgeSculpture(
+                id: rankStatus.tierId,
+                name: tierTitle,
+                size: 72,
+                warning: rankStatus.warning?.active == true,
+                catalog: catalog,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              tierTitle,
+              textAlign: TextAlign.center,
+              style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: tokens.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: tokens.surfaceSoft,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                children: <Widget>[
+                  _InfoRow(
+                    label: sheetCtx.tr('近 7 天'),
+                    value: LeaderboardText.formatTokens(
+                      rankStatus.rolling7dTokens,
+                    ),
+                  ),
+                  if (rankStatus.percentileTop != null) ...[
+                    const SizedBox(height: 8),
+                    _InfoRow(
+                      label: sheetCtx.tr('我的排名'),
+                      value: LeaderboardText.percentileTopLabel(
+                        rankStatus.percentileTop!,
+                      ),
+                    ),
+                  ],
+                  if (rankStatus.nextTierName != null &&
+                      rankStatus.nextTierGapTokens != null) ...[
+                    const SizedBox(height: 8),
+                    _InfoRow(
+                      label: LeaderboardText.tierName(
+                        rankStatus.nextTierId ?? '',
+                        fallback: rankStatus.nextTierName,
+                      ),
+                      value: LeaderboardText.formatTokens(
+                        rankStatus.nextTierGapTokens!,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              sheetCtx.tr('赛季最高段位'),
+              style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (rankStatus.seasonHistory.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  sheetCtx.tr('暂无历史赛季记录'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: tokens.textMuted),
+                ),
+              )
+            else
+              Container(
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  children: <Widget>[
+                    for (var i = 0; i < rankStatus.seasonHistory.length; i += 1) ...[
+                      if (i > 0)
+                        Divider(
+                          height: 0.5,
+                          thickness: 0.5,
+                          color: tokens.border,
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Text(
+                              rankStatus.seasonHistory[i].month,
+                              style: TextStyle(
+                                color: tokens.textSecondary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const Spacer(),
+                            LeaderboardBadgeSculpture(
+                              id: rankStatus.seasonHistory[i].peakTierId,
+                              size: 20,
+                              catalog: catalog,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              LeaderboardText.tierName(
+                                rankStatus.seasonHistory[i].peakTierId,
+                                fallback:
+                                    rankStatus.seasonHistory[i].peakTierName,
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 徽章详情与 5 阶材料阶梯 Sheet（0.78 封顶，底部支持切换榜单展示）。
+Future<void> showLeaderboardBadgeDetailSheet(
+  BuildContext context, {
+  required String id,
+  required String name,
+  required String description,
+  required String ruleHint,
+  required double unlockRate,
+  required bool unlocked,
+  required int stage,
+  required bool equipped,
+  required String progressLabel,
+  List<LeaderboardMasteryStageModel> stages = const [],
+  required Future<bool> Function() onToggleEquip,
+  LeaderboardBadgeCatalog? catalog,
+}) {
+  return showAppModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    maxHeightRatio: 0.78,
+    showDragHandle: true,
+    builder: (sheetCtx) {
+      var localEquipped = equipped;
+      var busy = false;
+      return StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final tokens = ctx.appThemeTokens;
+          final title = LeaderboardText.badgeName(id, fallback: name);
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Center(
+                  child: LeaderboardBadgeSculpture(
+                    id: id,
+                    name: title,
+                    size: 72,
+                    stage: unlocked ? (stage > 0 ? stage : 1) : 0,
+                    locked: !unlocked,
+                    catalog: catalog,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: tokens.textPrimary,
+                  ),
+                ),
+                if (description.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    description,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                ],
+                if (ruleHint.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    ruleHint,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceSoft,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    children: <Widget>[
+                      _InfoRow(
+                        label: ctx.tr('全网达成率'),
+                        value: '${unlockRate.toStringAsFixed(1)}%',
+                      ),
+                      if (progressLabel.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _InfoRow(label: ctx.tr('阶梯进度'), value: progressLabel),
+                      ],
+                    ],
+                  ),
+                ),
+                if (stages.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceSoft,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      children: <Widget>[
+                        for (var i = 0; i < stages.length; i += 1) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 0.5,
+                              thickness: 0.5,
+                              color: tokens.border,
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                LeaderboardBadgeSculpture(
+                                  id: id,
+                                  stage: stages[i].stage,
+                                  size: 24,
+                                  locked: !stages[i].reached,
+                                  catalog: catalog,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    '${stages[i].numeral} · ${LeaderboardText.materialName(stages[i].materialName)}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: stages[i].reached
+                                          ? tokens.textPrimary
+                                          : tokens.textMuted,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  stages[i].targetLabel,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: stages[i].reached
+                                        ? tokens.success
+                                        : tokens.textMuted,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceSoft,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          ctx.tr('在榜单展示'),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: unlocked
+                                ? tokens.textPrimary
+                                : tokens.textMuted,
+                          ),
+                        ),
+                      ),
+                      Switch.adaptive(
+                        key: ValueKey('badge-detail-switch-$id'),
+                        value: localEquipped,
+                        onChanged: (!unlocked || busy)
+                            ? null
+                            : (_) async {
+                                setModalState(() => busy = true);
+                                final ok = await onToggleEquip();
+                                if (!ctx.mounted) return;
+                                setModalState(() {
+                                  busy = false;
+                                  if (ok) localEquipped = !localEquipped;
+                                });
+                              },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    return Row(
+      children: <Widget>[
+        Text(label, style: TextStyle(fontSize: 13, color: tokens.textSecondary)),
+        const Spacer(),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: tokens.textPrimary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HonorMiniItem extends StatelessWidget {
+  const _HonorMiniItem({
+    required this.id,
+    required this.label,
+    this.stage = 1,
+    this.catalog,
+  });
+
+  final String id;
+  final String label;
+  final int stage;
+  final LeaderboardBadgeCatalog? catalog;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: tokens.surfaceSoft,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          LeaderboardBadgeSculpture(
+            id: id,
+            name: label,
+            stage: stage,
+            size: 24,
+            catalog: catalog,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: tokens.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

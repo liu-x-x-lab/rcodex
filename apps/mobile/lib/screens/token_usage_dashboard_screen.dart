@@ -1,13 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:rcodex_protocol/models/leaderboard_board.dart';
+import 'package:rcodex_protocol/models/leaderboard_honors.dart';
 
+import '../di/app_scope.dart';
+import '../features/usage/leaderboard/data/leaderboard_avatar_service.dart';
+import '../features/usage/leaderboard/data/leaderboard_repository.dart';
+import '../features/usage/leaderboard/state/badges_controller.dart';
+import '../features/usage/leaderboard/state/board_controller.dart';
+import '../features/usage/leaderboard/state/public_profile_controller.dart';
+import '../features/usage/leaderboard/ui/badge_sculpture.dart';
+import '../features/usage/leaderboard/ui/badges_view.dart';
+import '../features/usage/leaderboard/ui/board_view.dart';
+import '../features/usage/leaderboard/ui/sheets/leaderboard_detail_sheets.dart';
+import '../features/usage/leaderboard/ui/sheets/leaderboard_opt_in_sheet.dart';
+import '../features/usage/leaderboard/ui/sheets/leaderboard_settings_sheet.dart';
+import '../features/usage/state/token_usage_dashboard_controller.dart';
 import '../l10n/app_text.dart';
+import '../l10n/domains/leaderboard_translations.dart';
 import '../l10n/domains/usage_text.dart';
 import '../models/auth_config.dart';
 import '../models/token_usage_dashboard.dart';
-import '../di/app_scope.dart';
-import '../features/usage/state/token_usage_dashboard_controller.dart';
+import '../services/account_profile_store.dart';
+import '../theme/app_floating_style.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_theme_tokens.dart';
 import '../widgets/app_floating_app_bar.dart';
@@ -29,6 +45,9 @@ import '../widgets/token_usage_trend_chart.dart';
 
 part '../features/usage/ui/token_usage_dashboard_cards.dart';
 part '../features/usage/ui/token_usage_dashboard_share.dart';
+part '../features/usage/ui/token_usage_personal_view.dart';
+
+enum TokenUsageDashboardTab { personal, leaderboard, badges }
 
 class TokenUsageDashboardScreen extends StatefulWidget {
   const TokenUsageDashboardScreen({
@@ -40,6 +59,11 @@ class TokenUsageDashboardScreen extends StatefulWidget {
     this.onStartConversation,
     this.shareService,
     this.displayName,
+    this.leaderboardRepository,
+    this.leaderboardAvatarService,
+    this.badgeCatalog,
+    this.accountProfileStore,
+    this.initialTab = TokenUsageDashboardTab.personal,
   });
 
   final String namespaceId;
@@ -49,6 +73,11 @@ class TokenUsageDashboardScreen extends StatefulWidget {
   final VoidCallback? onStartConversation;
   final UsageShareService? shareService;
   final String? displayName;
+  final LeaderboardRepository? leaderboardRepository;
+  final LeaderboardAvatarService? leaderboardAvatarService;
+  final LeaderboardBadgeCatalog? badgeCatalog;
+  final AccountProfileStore? accountProfileStore;
+  final TokenUsageDashboardTab initialTab;
 
   @override
   State<TokenUsageDashboardScreen> createState() =>
@@ -68,21 +97,63 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
   }
 
   bool _allowMotion = true;
+  late TokenUsageDashboardTab _activeTab = widget.initialTab;
+  bool _boardLoadedOnce = false;
+  bool _badgesLoadedOnce = false;
+
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _rankRowAnchorKey = GlobalKey();
+  final GlobalKey _meRowKey = GlobalKey();
+
+  bool _showFloatingLocateCapsule = false;
+  bool _highlightedMyRow = false;
+  Timer? _highlightTimer;
+  AppLifecycleListener? _lifecycleListener;
 
   late final AnimationController _refreshSpinController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 800),
   );
 
+  late TokenUsageDashboardController _c;
+  late LeaderboardRepository _leaderboardRepo;
+  late LeaderboardAvatarService _avatarService;
+  late AccountProfileStore _accountProfileStore;
+  late LeaderboardBoardController _boardCtrl;
+  late LeaderboardBadgesController _badgesCtrl;
+  late LeaderboardPublicProfileController _profileCtrl;
+
+  String get _identityKey => LeaderboardRepository.identityKey(
+    namespaceId: widget.namespaceId,
+    config: widget.config,
+  );
+
+  String get _accountDisplayName {
+    final explicit = widget.displayName?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    return _accountProfileStore.profileFor(widget.config).effectiveDisplayName;
+  }
+
   @override
   void initState() {
     super.initState();
-
+    _scrollController.addListener(_recomputeFloatingLocateVisibility);
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        if (mounted) _boardCtrl.onAppResumed();
+      },
+    );
     _bind();
   }
 
-  late TokenUsageDashboardController _c;
   void _bind() {
+    final deps = AppScope.read(context);
+    _leaderboardRepo =
+        widget.leaderboardRepository ?? deps.leaderboardRepository;
+    _avatarService =
+        widget.leaderboardAvatarService ?? deps.leaderboardAvatarService;
+    _accountProfileStore = widget.accountProfileStore ?? deps.accountProfile;
+
     _c = TokenUsageDashboardController(
       config: widget.config,
       namespaceId: widget.namespaceId,
@@ -91,20 +162,88 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
       onError: (message) => AppToast.showError(context, message),
     )..addListener(_sync);
     unawaited(_c.load(fromInitState: true));
+
+    final idKey = _identityKey;
+    _boardCtrl = LeaderboardBoardController(
+      identityKey: idKey,
+      config: widget.config,
+      repository: _leaderboardRepo,
+      onLostCrowns: _handleLostCrowns,
+      onNewlyUnlockedBadges: _handleNewlyUnlockedBadges,
+    )..addListener(_handleBoardChanged);
+
+    _badgesCtrl = LeaderboardBadgesController(
+      identityKey: idKey,
+      config: widget.config,
+      repository: _leaderboardRepo,
+    )..addListener(_sync);
+
+    _profileCtrl = LeaderboardPublicProfileController(
+      namespaceId: widget.namespaceId,
+      identityKey: idKey,
+      config: widget.config,
+      repository: _leaderboardRepo,
+    );
+
+    _boardLoadedOnce = false;
+    _badgesLoadedOnce = false;
+
+    // 个人页首屏渲染完成后独立异步探测引导条状态，绝不阻塞本地统计首屏。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_profileCtrl.probeForPersonalBanner());
+      if (_activeTab == TokenUsageDashboardTab.leaderboard &&
+          !_boardLoadedOnce) {
+        _boardLoadedOnce = true;
+        unawaited(_boardCtrl.load());
+      } else if (_activeTab == TokenUsageDashboardTab.badges &&
+          !_badgesLoadedOnce) {
+        _badgesLoadedOnce = true;
+        unawaited(_badgesCtrl.load());
+      }
+    });
   }
 
-  void _sync() => _syncRefreshSpin(_c.loading);
+  void _disposeControllers() {
+    _c.dispose();
+    _boardCtrl.dispose();
+    _badgesCtrl.dispose();
+    _profileCtrl.dispose();
+  }
+
+  void _handleBoardChanged() {
+    _sync();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _recomputeFloatingLocateVisibility();
+    });
+  }
+
+  void _sync() {
+    final activeSpin = switch (_activeTab) {
+      TokenUsageDashboardTab.personal => _c.loading,
+      TokenUsageDashboardTab.leaderboard => _boardCtrl.syncing,
+      TokenUsageDashboardTab.badges =>
+        _badgesCtrl.status == LeaderboardLoadStatus.loading,
+    };
+    _syncRefreshSpin(activeSpin);
+  }
+
   @override
   void didUpdateWidget(TokenUsageDashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.namespaceId != widget.namespaceId ||
         oldWidget.service != widget.service ||
+        oldWidget.leaderboardRepository != widget.leaderboardRepository ||
+        oldWidget.leaderboardAvatarService != widget.leaderboardAvatarService ||
         oldWidget.config.baseUrl != widget.config.baseUrl ||
         oldWidget.config.token != widget.config.token ||
         oldWidget.config.username != widget.config.username ||
         oldWidget.config.activeRemoteNodeId !=
             widget.config.activeRemoteNodeId) {
-      _c.dispose();
+      _disposeControllers();
+      _showFloatingLocateCapsule = false;
+      _highlightedMyRow = false;
+      _highlightTimer?.cancel();
       _bind();
       _sync();
     }
@@ -114,18 +253,23 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _allowMotion = !AppMotion.isReduced(context);
-    _syncRefreshSpin(_c.loading);
+    _sync();
   }
 
   @override
   void dispose() {
-    _c.dispose();
+    _highlightTimer?.cancel();
+    _lifecycleListener?.dispose();
+    _scrollController
+      ..removeListener(_recomputeFloatingLocateVisibility)
+      ..dispose();
+    _disposeControllers();
     _refreshSpinController.dispose();
     super.dispose();
   }
 
   void _syncRefreshSpin(bool active) {
-    if (active && _allowMotion) {
+    if (active && _allowMotion && AppMotion.shouldRunAmbientLoop(context)) {
       if (!_refreshSpinController.isAnimating) {
         _refreshSpinController.repeat();
       }
@@ -135,25 +279,302 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
     }
   }
 
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _c,
-    builder: (context, _) => _body(context),
-  );
-  Widget _body(BuildContext context) {
-    final tokens = context.appThemeTokens;
-    final disableAnim = AppMotion.isReduced(context);
-    final isInitialLoading = _c.loading && _c.dashboard == null;
-    final isOverlayLoading = _c.loading && _c.dashboard != null;
-    final showShareDisabled =
-        isInitialLoading || (_c.dashboard?.totalTokens ?? 0) <= 0;
+  void _selectTab(TokenUsageDashboardTab next) {
+    if (_activeTab == next) return;
+    setState(() {
+      _activeTab = next;
+      if (next != TokenUsageDashboardTab.leaderboard) {
+        _showFloatingLocateCapsule = false;
+      }
+    });
+    if (next == TokenUsageDashboardTab.leaderboard && !_boardLoadedOnce) {
+      _boardLoadedOnce = true;
+      unawaited(_boardCtrl.load());
+    } else if (next == TokenUsageDashboardTab.badges && !_badgesLoadedOnce) {
+      _badgesLoadedOnce = true;
+      unawaited(_badgesCtrl.load());
+    }
+    _sync();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _recomputeFloatingLocateVisibility();
+    });
+  }
 
-    return SettingsScaffold(
-      scrollBodyBehindAppBar: true,
-      backgroundColor: tokens.pageBackground,
-      appBar: AppFloatingAppBar(
-        title: Text(context.tr('Token 用量')),
-        actions: [
+  /// 仅当状态卡锚点滑出顶部且本人行不在当前视口内时显示右下角悬浮「定位我 · #N」胶囊。
+  void _recomputeFloatingLocateVisibility() {
+    if (!mounted ||
+        _activeTab != TokenUsageDashboardTab.leaderboard ||
+        !_boardCtrl.canLocateMe) {
+      if (_showFloatingLocateCapsule) {
+        setState(() => _showFloatingLocateCapsule = false);
+      }
+      return;
+    }
+
+    final topEdge = MediaQuery.paddingOf(context).top + kToolbarHeight;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+
+    var anchorAboveTop = false;
+    final anchorCtx = _rankRowAnchorKey.currentContext;
+    if (anchorCtx != null) {
+      final box = anchorCtx.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize && box.attached) {
+        final bottomY = box.localToGlobal(Offset(0, box.size.height)).dy;
+        anchorAboveTop = bottomY < topEdge;
+      }
+    } else if (_scrollController.hasClients && _scrollController.offset > 180) {
+      anchorAboveTop = true;
+    }
+
+    var meRowVisible = false;
+    final meCtx = _meRowKey.currentContext;
+    if (meCtx != null) {
+      final box = meCtx.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize && box.attached) {
+        final topY = box.localToGlobal(Offset.zero).dy;
+        final bottomY = topY + box.size.height;
+        meRowVisible = bottomY > topEdge && topY < viewportHeight;
+      }
+    }
+
+    final shouldShow = anchorAboveTop && !meRowVisible;
+    if (shouldShow != _showFloatingLocateCapsule) {
+      setState(() => _showFloatingLocateCapsule = shouldShow);
+    }
+  }
+
+  Future<void> _handleLocateMe() async {
+    final idx = await _boardCtrl.locateMe();
+    if (!mounted) return;
+    if (idx != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final meCtx = _meRowKey.currentContext;
+        if (meCtx != null) {
+          unawaited(
+            Scrollable.ensureVisible(
+              meCtx,
+              alignment: 0.5,
+              duration: AppMotion.isReduced(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+            ),
+          );
+        }
+        _triggerOneShotHighlight();
+      });
+    } else {
+      AppToast.show(context, context.tr('未在当前周期公开榜前 100 名中找到你'));
+    }
+  }
+
+  void _triggerOneShotHighlight() {
+    _highlightTimer?.cancel();
+    setState(() => _highlightedMyRow = true);
+    _highlightTimer = Timer(const Duration(milliseconds: 600), () {
+      if (mounted) {
+        setState(() => _highlightedMyRow = false);
+      }
+    });
+  }
+
+  Future<void> _handleSyncNow() async {
+    if (widget.config.isDemo) {
+      AppToast.show(context, context.tr('演示模式下暂不可用，连接网关后即可使用'));
+      return;
+    }
+    final res = await _boardCtrl.syncNow();
+    if (!mounted) return;
+    if (res.ok) {
+      AppToast.showSuccess(context, context.tr('已同步最新榜单数据'));
+    } else if (res.errorMessage != null) {
+      AppToast.showError(context, res.errorMessage!);
+    }
+  }
+
+  Future<void> _handleTapFreeze() async {
+    if (widget.config.isDemo) {
+      AppToast.show(context, context.tr('演示模式下暂不可用，连接网关后即可使用'));
+      return;
+    }
+    if (_boardCtrl.freezing) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(dialogCtx.tr('启用休假冻结')),
+        content: Text(
+          dialogCtx.tr('启用休假冻结后将立即消耗 1 天配额（24 小时内保护连胜不断签），且不可撤销。'),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(dialogCtx.tr('取消')),
+          ),
+          FilledButton(
+            key: const ValueKey('leaderboard-freeze-confirm-btn'),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: Text(dialogCtx.tr('确认启用')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final res = await _boardCtrl.freezeRank();
+    if (!mounted) return;
+    if (res.ok) {
+      AppToast.showSuccess(context, context.tr('已启用休假冻结，连胜将在 24 小时内受保护'));
+    } else if (res.errorMessage != null) {
+      AppToast.showError(context, res.errorMessage!);
+    }
+  }
+
+  Future<void> _openOptInSheet() async {
+    if (widget.config.isDemo) {
+      AppToast.show(context, context.tr('演示模式下暂不可用，连接网关后即可使用'));
+      return;
+    }
+    final joined = await showLeaderboardOptInSheet(
+      context,
+      controller: _profileCtrl,
+      accountDisplayName:
+          _profileCtrl.currentPublicDisplayName ?? _accountDisplayName,
+    );
+    if (mounted && joined == true) {
+      AppToast.showSuccess(context, context.tr('已加入公开榜'));
+    }
+  }
+
+  Future<void> _openLeaderboardSettings() {
+    return showLeaderboardSettingsSheet(
+      context,
+      controller: _profileCtrl,
+      accountDisplayName:
+          _profileCtrl.currentPublicDisplayName ?? _accountDisplayName,
+    );
+  }
+
+  Future<void> _handleTogglePin(String badgeId) async {
+    final res = await _badgesCtrl.togglePin(badgeId);
+    if (!mounted) return;
+    if (!res.ok && res.errorMessage != null) {
+      AppToast.showError(context, res.errorMessage!);
+    }
+  }
+
+  void _handleLostCrowns(List<LeaderboardLostCrownEventModel> events) {
+    if (!mounted || events.isEmpty) return;
+    final first = events.first;
+    AppToast.show(
+      context,
+      LeaderboardText.lostCrownToast(
+        crownId: first.crownId,
+        crownNameFallback: first.crownName,
+        takenByName: first.takenByName,
+        gapLabel: first.gapLabel,
+      ),
+      notificationId: 'lost-crown-${first.dedupKey}',
+    );
+  }
+
+  void _handleNewlyUnlockedBadges(List<LeaderboardBadgeSummaryModel> badges) {
+    if (!mounted || badges.isEmpty) return;
+    final first = badges.first;
+    AppToast.show(
+      context,
+      LeaderboardText.unlockedBadgeToast(
+        badgeId: first.id,
+        badgeNameFallback: first.name,
+        stage: first.stage,
+      ),
+      tone: AppToastTone.success,
+      actionLabel: context.tr('查看'),
+      onAction: () => _jumpToBadgeDetail(first.id),
+      notificationId: 'badge-unlock-${first.id}-${first.stage ?? 0}',
+    );
+  }
+
+  Future<void> _jumpToBadgeDetail(String badgeId) async {
+    _selectTab(TokenUsageDashboardTab.badges);
+    if (_badgesCtrl.showcase == null) {
+      await _badgesCtrl.load(forceRefresh: true);
+    }
+    if (!mounted) return;
+    final showcase = _badgesCtrl.showcase;
+    if (showcase == null) return;
+    for (final m in showcase.masteryBadges) {
+      if (m.id == badgeId) {
+        _openMasteryBadgeDetail(m);
+        return;
+      }
+    }
+    for (final c in showcase.challengeBadges) {
+      if (c.id == badgeId) {
+        _openChallengeBadgeDetail(c);
+        return;
+      }
+    }
+  }
+
+  void _openMasteryBadgeDetail(LeaderboardMasteryBadgeModel badge) {
+    unawaited(
+      showLeaderboardBadgeDetailSheet(
+        context,
+        id: badge.id,
+        name: badge.name,
+        description: badge.description,
+        ruleHint: badge.ruleHint,
+        unlockRate: badge.unlockRate,
+        unlocked: badge.unlocked,
+        stage: badge.stage,
+        equipped: badge.equipped,
+        progressLabel: badge.progressLabel,
+        stages: badge.stages,
+        catalog: widget.badgeCatalog,
+        onToggleEquip: () async {
+          final res = await _badgesCtrl.togglePin(badge.id);
+          if (mounted && !res.ok && res.errorMessage != null) {
+            AppToast.showError(context, res.errorMessage!);
+          }
+          return res.ok;
+        },
+      ),
+    );
+  }
+
+  void _openChallengeBadgeDetail(LeaderboardChallengeBadgeModel badge) {
+    unawaited(
+      showLeaderboardBadgeDetailSheet(
+        context,
+        id: badge.id,
+        name: badge.name,
+        description: badge.description,
+        ruleHint: badge.ruleHint,
+        unlockRate: badge.unlockRate,
+        unlocked: badge.unlocked,
+        stage: badge.unlocked ? 1 : 0,
+        equipped: badge.equipped,
+        progressLabel: badge.progress.label,
+        catalog: widget.badgeCatalog,
+        onToggleEquip: () async {
+          final res = await _badgesCtrl.togglePin(badge.id);
+          if (mounted && !res.ok && res.errorMessage != null) {
+            AppToast.showError(context, res.errorMessage!);
+          }
+          return res.ok;
+        },
+      ),
+    );
+  }
+
+  List<Widget> _buildAppBarActions(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    switch (_activeTab) {
+      case TokenUsageDashboardTab.personal:
+        final isInitialLoading = _c.loading && _c.dashboard == null;
+        final showShareDisabled =
+            isInitialLoading || (_c.dashboard?.totalTokens ?? 0) <= 0;
+        return <Widget>[
           IconButton(
             key: const ValueKey('token-usage-share-button'),
             tooltip: context.tr('分享战绩'),
@@ -174,163 +595,261 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
               child: const Icon(Icons.refresh_rounded),
             ),
           ),
-        ],
-      ),
-      body: SettingsPageBody(
-        onRefresh: () => _c.load(forceRefresh: true),
-        topPadding: 6,
-        bottomPadding: 28,
-        children: [
-          TokenUsagePeriodRail(
-            key: const ValueKey('token-usage-period-rail'),
-            period: _c.period,
-            onChanged: _c.changePeriod,
-            onCalendar: _calendar,
+        ];
+
+      case TokenUsageDashboardTab.leaderboard:
+        final showSyncButton =
+            !widget.config.isDemo &&
+            _boardCtrl.board?.telemetryEnabled == true &&
+            _boardCtrl.board?.lockedByEnv != true;
+        final cooldown = _boardCtrl.syncCooldownSeconds;
+        return <Widget>[
+          IconButton(
+            key: const ValueKey('leaderboard-settings-button'),
+            tooltip: context.tr('匿名统计与排行榜'),
+            onPressed: _openLeaderboardSettings,
+            icon: const Icon(Icons.tune_rounded),
           ),
-          AnimatedSize(
-            duration: disableAnim ? Duration.zero : AppMotion.fast,
-            child: _c.selectedDate == null
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: UsageDayStepper(
-                      day: usageDay(_c.selectedDate!),
-                      today: _c.today,
-                      onDay: _c.chooseDay,
-                      open: _calendar,
+          if (showSyncButton)
+            cooldown > 0
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Center(
+                      child: Text(
+                        key: const ValueKey('leaderboard-sync-cooldown'),
+                        '${cooldown}s',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: tokens.textMuted,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    key: const ValueKey('leaderboard-sync-button'),
+                    tooltip: context.tr('立即同步'),
+                    onPressed: _boardCtrl.canSync ? _handleSyncNow : null,
+                    icon: RotationTransition(
+                      turns: _refreshSpinController,
+                      child: const Icon(Icons.sync_rounded),
                     ),
                   ),
+        ];
+
+      case TokenUsageDashboardTab.badges:
+        return <Widget>[
+          IconButton(
+            key: const ValueKey('badges-settings-button'),
+            tooltip: context.tr('匿名统计与排行榜'),
+            onPressed: _openLeaderboardSettings,
+            icon: const Icon(Icons.tune_rounded),
           ),
-          if (_c.periodFallbackNotice && !_c.fallbackNoticeDismissed) ...[
-            const SizedBox(height: 8),
-            _PeriodFallbackNotice(
-              today: _c.period == TokenUsagePeriod.today,
-              onDismiss: () =>
-                  _c.change(() => _c.fallbackNoticeDismissed = true),
+          IconButton(
+            key: const ValueKey('badges-refresh-button'),
+            tooltip: context.tr('刷新'),
+            onPressed: _badgesCtrl.status == LeaderboardLoadStatus.loading
+                ? null
+                : () => _badgesCtrl.load(forceRefresh: true),
+            icon: RotationTransition(
+              turns: _refreshSpinController,
+              child: const Icon(Icons.refresh_rounded),
             ),
-          ],
-          const SizedBox(height: 10),
-          if (isInitialLoading)
-            AnimatedOpacity(
-              opacity: .55,
-              duration: disableAnim ? Duration.zero : AppMotion.fast,
-              child: const TokenUsageBentoSkeleton(),
-            )
-          else if (_c.dashboard == null)
-            _ErrorState(
-              message: _c.errorMessage,
-              onRetry: () => _c.load(forceRefresh: true),
-            )
-          else
-            AnimatedOpacity(
-              opacity: isOverlayLoading ? 0.55 : 1.0,
-              duration: disableAnim
-                  ? Duration.zero
-                  : const Duration(milliseconds: 160),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_c.errorMessage != null) ...[
-                    _InlineError(
-                      message: _c.errorMessage!,
-                      onRetry: () => _c.load(forceRefresh: true),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  // ① Hero 战绩主卡
-                  TokenUsageSummaryCard(
-                    data: _c.dashboard!,
-                    period: _c.period,
-                    syncingPricing: _c.refreshingPricing,
-                    onSyncPricing: _c.loading ? null : _c.refreshPricing,
+          ),
+        ];
+    }
+  }
+
+  Future<void> _onPullToRefresh() {
+    return switch (_activeTab) {
+      TokenUsageDashboardTab.personal => _c.load(forceRefresh: true),
+      TokenUsageDashboardTab.leaderboard => _boardCtrl.load(forceRefresh: true),
+      TokenUsageDashboardTab.badges => _badgesCtrl.load(forceRefresh: true),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        _c,
+        _boardCtrl,
+        _badgesCtrl,
+        _profileCtrl,
+      ]),
+      builder: (context, _) => _body(context),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    final myRank = _boardCtrl.board?.me?.rank;
+
+    return SettingsScaffold(
+      scrollBodyBehindAppBar: true,
+      backgroundColor: tokens.pageBackground,
+      appBar: AppFloatingAppBar(
+        title: Text(context.tr('Token 用量')),
+        actions: _buildAppBarActions(context),
+      ),
+      body: Stack(
+        children: <Widget>[
+          SettingsPageBody(
+            controller: _scrollController,
+            onRefresh: _onPullToRefresh,
+            topPadding: 6,
+            bottomPadding: 36,
+            children: <Widget>[
+              SettingsSegmentedControl<TokenUsageDashboardTab>(
+                key: const ValueKey('usage-dashboard-tab-segmented'),
+                compact: true,
+                segments: <ButtonSegment<TokenUsageDashboardTab>>[
+                  ButtonSegment<TokenUsageDashboardTab>(
+                    value: TokenUsageDashboardTab.personal,
+                    label: Text(context.tr('个人')),
                   ),
-                  if (_c.dashboard!.totalTokens <= 0) ...[
-                    const SizedBox(height: 10),
-                    TokenUsageEmptyStateCard(
-                      selectedDate: _c.selectedDate,
-                      period: _c.period,
-                      onSwitchToThirtyDays: () =>
-                          _c.changePeriod(TokenUsagePeriod.thirtyDays),
-                      onSwitchToAll: () =>
-                          _c.changePeriod(TokenUsagePeriod.all),
-                      onStartConversation: widget.onStartConversation,
-                    ),
-                  ] else ...[
-                    const SizedBox(height: 10),
-                    // ② 2 列核心速览 Bento 卡
-                    TokenUsageOverviewBentoPair(data: _c.dashboard!),
-                    // ③ 12 周活跃热力图（缺失自动隐藏）
-                    if (_c.dashboard!.dailyActivity != null) ...[
-                      const SizedBox(height: 10),
-                      TokenUsageHeatmapCard(
-                        activity: _c.dashboard!.dailyActivity!,
-                      ),
-                    ],
-                    // ④ 24H 昼夜节律波形（缺失自动隐藏）
-                    if (_c.dashboard!.hourlyRhythm != null) ...[
-                      const SizedBox(height: 10),
-                      TokenUsageRhythmCard(rhythm: _c.dashboard!.hourlyRhythm!),
-                    ],
-                    // ⑤ 多维环形占比图
-                    const SizedBox(height: 10),
-                    TokenUsageBreakdownBentoCard(data: _c.dashboard!),
-                    // ⑥ 渐变面积 / 堆叠趋势图
-                    const SizedBox(height: 10),
-                    _TrendBentoCard(
-                      data: _c.dashboard!,
-                      detailed: _c.detailedTrend,
-                      selectedPoint: _c.selectedTrendPoint,
-                      onToggleDetailed: (v) => _c.change(() {
-                        _c.detailedTrend = v;
-                        _c.selectedTrendPoint = null;
-                      }),
-                      onSelectedPointChanged: (pt) =>
-                          _c.change(() => _c.selectedTrendPoint = pt),
-                    ),
-                    // ⑦ 精简消耗排行
-                    const SizedBox(height: 10),
-                    _RankingBentoCard(
-                      data: _c.dashboard!,
-                      rankingTab: _c.rankingTab,
-                      onTabChanged: (v) => _c.change(() => _c.rankingTab = v),
-                      onOpenSession: widget.onOpenSession,
-                    ),
-                    // 默认折叠：效率明细与参考单价
-                    const SizedBox(height: 10),
-                    _EfficiencyAndPricingAccordion(
-                      data: _c.dashboard!,
-                      expanded: _c.efficiencyExpanded,
-                      refreshingPricing: _c.refreshingPricing,
-                      onToggleExpanded: () => _c.change(
-                        () => _c.efficiencyExpanded = !_c.efficiencyExpanded,
-                      ),
-                      onSyncPricing: _c.refreshPricing,
-                      onOpenQuota: (anchorContext) => unawaited(
-                        showProviderQuotaSummarySheet(
-                          context,
-                          config: widget.config,
-                          anchorContext: anchorContext,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (_c.dashboard!.generatedAt != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      UsageText.tokenUsageUpdatedAt(
-                        _formatUpdatedAt(_c.dashboard!.generatedAt!),
-                      ),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: tokens.textMuted,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+                  ButtonSegment<TokenUsageDashboardTab>(
+                    value: TokenUsageDashboardTab.leaderboard,
+                    label: Text(context.tr('排行榜')),
+                  ),
+                  ButtonSegment<TokenUsageDashboardTab>(
+                    value: TokenUsageDashboardTab.badges,
+                    label: Text(context.tr('成就馆')),
+                  ),
                 ],
+                selected: <TokenUsageDashboardTab>{_activeTab},
+                onSelectionChanged: (selected) {
+                  if (selected.isNotEmpty) _selectTab(selected.first);
+                },
+              ),
+              const SizedBox(height: 10),
+              if (_activeTab == TokenUsageDashboardTab.personal)
+                ..._buildPersonalTabChildren(context)
+              else if (_activeTab == TokenUsageDashboardTab.leaderboard)
+                LeaderboardBoardView(
+                  controller: _boardCtrl,
+                  config: widget.config,
+                  avatarService: _avatarService,
+                  rankRowAnchorKey: _rankRowAnchorKey,
+                  meRowKey: _meRowKey,
+                  highlightedMyRow: _highlightedMyRow,
+                  catalog: widget.badgeCatalog,
+                  onTapTier: () {
+                    final rankStatus = _boardCtrl.board?.me?.rankStatus;
+                    if (rankStatus == null) return;
+                    unawaited(
+                      showLeaderboardTierSheet(
+                        context,
+                        rankStatus: rankStatus,
+                        catalog: widget.badgeCatalog,
+                      ),
+                    );
+                  },
+                  onTapFreeze: _handleTapFreeze,
+                  onTapLocateMe: _handleLocateMe,
+                  onTapJoin: _openOptInSheet,
+                  onTapCrown: (crown) => unawaited(
+                    showLeaderboardCrownSheet(
+                      context,
+                      crown: crown,
+                      config: widget.config,
+                      avatarService: _avatarService,
+                      catalog: widget.badgeCatalog,
+                    ),
+                  ),
+                  onTapDeveloper: (row) => unawaited(
+                    showLeaderboardDeveloperSheet(
+                      context,
+                      row: row,
+                      config: widget.config,
+                      avatarService: _avatarService,
+                      catalog: widget.badgeCatalog,
+                    ),
+                  ),
+                  onBackToPersonal: () =>
+                      _selectTab(TokenUsageDashboardTab.personal),
+                )
+              else
+                LeaderboardBadgesView(
+                  controller: _badgesCtrl,
+                  catalog: widget.badgeCatalog,
+                  onTapMasteryBadge: _openMasteryBadgeDetail,
+                  onTapChallengeBadge: _openChallengeBadgeDetail,
+                  onTogglePin: _handleTogglePin,
+                  onTapEnableJoin: _openOptInSheet,
+                  onBackToPersonal: () =>
+                      _selectTab(TokenUsageDashboardTab.personal),
+                ),
+            ],
+          ),
+          if (_activeTab == TokenUsageDashboardTab.leaderboard &&
+              _boardCtrl.canLocateMe &&
+              _showFloatingLocateCapsule &&
+              myRank != null)
+            PositionedDirectional(
+              end: 16,
+              bottom: MediaQuery.paddingOf(context).bottom + 16,
+              child: _FloatingLocateMeCapsule(
+                rank: myRank,
+                loading: _boardCtrl.locatingMe,
+                onTap: _handleLocateMe,
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _FloatingLocateMeCapsule extends StatelessWidget {
+  const _FloatingLocateMeCapsule({
+    required this.rank,
+    required this.loading,
+    required this.onTap,
+  });
+
+  final int rank;
+  final bool loading;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    return DecoratedBox(
+      key: const ValueKey('leaderboard-floating-locate-btn'),
+      decoration: AppFloatingStyle.surface(tokens),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: loading ? null : onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.my_location_rounded,
+                  size: 16,
+                  color: tokens.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  LeaderboardText.locateMeRank(rank),
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: tokens.textPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
