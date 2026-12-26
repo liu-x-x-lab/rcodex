@@ -130,6 +130,12 @@ extension on _SettingsScreenState {
                 title: context.tr('自动授权'),
                 onTap: _openApprovalRules,
               ),
+              CompactSettingsRow(
+                key: const ValueKey('settings-leaderboard-privacy-row'),
+                icon: Icons.emoji_events_outlined,
+                title: context.tr('匿名统计与排行榜'),
+                onTap: _openLeaderboardSettings,
+              ),
             ],
           ),
           const SettingsSectionGap(),

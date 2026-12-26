@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:rcodex_protocol/models/leaderboard_honors.dart';
 import '../../../features/settings/state/account_image_picker.dart';
+import '../../../features/usage/leaderboard/data/leaderboard_avatar_service.dart';
+import '../../../features/usage/leaderboard/data/leaderboard_repository.dart';
 import '../../../utils/view_controller.dart';
 import '../../../l10n/app_text.dart';
 import '../../../models/account_profile.dart';
@@ -25,6 +28,9 @@ class AccountProfileEditorController extends ViewController {
     required this.store,
     required this.pickAlbumImage,
     required this.complete,
+    this.namespaceId,
+    this.leaderboardRepository,
+    this.leaderboardAvatarService,
   });
   final AuthConfig config;
   final GatewayApi gatewayApi;
@@ -33,6 +39,9 @@ class AccountProfileEditorController extends ViewController {
   final AccountProfileStore store;
   final AccountAlbumImagePicker? pickAlbumImage;
   final ValueChanged<AccountProfileModel> complete;
+  final String? namespaceId;
+  final LeaderboardRepository? leaderboardRepository;
+  final LeaderboardAvatarService? leaderboardAvatarService;
   late final controller = TextEditingController(
     text: initialProfile.effectiveDisplayName,
   );
@@ -181,6 +190,7 @@ class AccountProfileEditorController extends ViewController {
           image.bytes,
         );
         await store.updateProfile(config, saved, supported: true);
+        unawaited(_syncLeaderboardAvatarThumbnailInBackground(saved, image.bytes));
       }
       if (mounted) complete(saved);
     } on GatewayApiException catch (error) {
@@ -197,6 +207,70 @@ class AccountProfileEditorController extends ViewController {
       if (!mounted) return;
       update(() => saving = false);
       _showError(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  /// 账号自定义头像保存成功后，后台静默同步 96×96 <=32KiB 缩略图至排行榜（仅在已开启匿名统计且公开上榜时触发）。
+  /// 失败不撤销账号资料保存，每次 await 后校验身份与 avatarVersion 防止并发覆盖。
+  Future<void> _syncLeaderboardAvatarThumbnailInBackground(
+    AccountProfileModel uploadedProfile,
+    Uint8List sourceBytes,
+  ) async {
+    final repo = leaderboardRepository;
+    final avatarService = leaderboardAvatarService;
+    if (repo == null ||
+        avatarService == null ||
+        config.isDemo ||
+        uploadedProfile.avatarMode != AccountAvatarMode.custom) {
+      return;
+    }
+
+    final idKey = LeaderboardRepository.identityKey(
+      namespaceId: namespaceId ?? '',
+      config: config,
+    );
+    final initialWriteGen = repo.currentWriteGeneration(idKey);
+
+    bool isStillCurrent() {
+      final latest = store.profileFor(config);
+      return latest.username == uploadedProfile.username &&
+          latest.avatarVersion == uploadedProfile.avatarVersion &&
+          latest.avatarMode == AccountAvatarMode.custom &&
+          repo.currentWriteGeneration(idKey) == initialWriteGen;
+    }
+
+    if (!isStillCurrent()) return;
+
+    try {
+      final report = await repo.fetchUsageReport(idKey: idKey, config: config);
+      if (!isStillCurrent() || !report.enabled || report.lockedByEnv) return;
+
+      // 直接走带 30s TTL 与 single-flight 的 fetchBoard，禁止读取可能过期的 peekBoard。
+      final board = await repo.fetchBoard(
+        idKey: idKey,
+        config: config,
+        period: LeaderboardPeriod.today,
+        page: 1,
+        forceRefresh: false,
+      );
+      if (!isStillCurrent() || board.me?.publicOptIn != true) return;
+
+      final result = await avatarService.syncAccountAvatarThumbnail(
+        identityKey: idKey,
+        config: config,
+        profile: uploadedProfile,
+        sourceBytes: sourceBytes,
+        telemetryEnabled: report.enabled,
+        lockedByEnv: report.lockedByEnv,
+        isPublicOptIn: board.me?.publicOptIn == true,
+        currentRemoteAvatarHash: board.me?.identity.avatarHash,
+        isStillCurrent: isStillCurrent,
+      );
+      if (result.uploaded && isStillCurrent()) {
+        repo.notifyAvatarSynced(idKey);
+      }
+    } catch (_) {
+      // 榜单头像同步属于最佳努力后台增强，失败静默忽略，绝不回滚账号资料保存。
     }
   }
 }

@@ -5,7 +5,6 @@ import {
   RefreshCwIcon,
 } from "lucide-react"
 import { ModelBrandIcon } from "@/components/model-brand-icon"
-import { ModelGroupQuickPopover } from "@/components/model-group-quick-popover"
 import { StatusBarPluginStrip } from "@/components/plugins/plugin-placement-slots"
 import { QuotaDetails, quotaPopoverClass } from "@/components/quota-details"
 import { Button } from "@/components/ui/button"
@@ -170,5 +169,5 @@ export function AppStatusBar({ enabled = true, rightSlot }: { enabled?: boolean;
   const quota = useQuotaSummary(enabled)
   if (!enabled && !hasPlugins && !rightSlot) return null
   const plugins = <>{hasPlugins && <StatusBarPluginStrip />}{rightSlot}</>
-  return <div role="region" aria-label="状态栏" className="flex h-7 w-full shrink-0 items-center gap-2 border-t border-border/70 bg-sidebar/75 px-2.5 text-[11px] leading-none text-muted-foreground select-none whitespace-nowrap"><div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"><StatusBarUsageArea enabled={enabled} quota={quota} refreshRef={refreshRef} />{enabled && <><span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-border/80" /><ModelGroupQuickPopover triggerVariant="status-bar" side="top" align="end" /></>}</div><div className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1">{enabled && (hasPlugins || rightSlot) && <span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-border/80" />}{plugins}</div></div>
+  return <div role="region" aria-label="状态栏" className="flex h-7 w-full shrink-0 items-center gap-2 border-t border-border/70 bg-sidebar/75 px-2.5 text-[11px] leading-none text-muted-foreground select-none whitespace-nowrap"><div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"><StatusBarUsageArea enabled={enabled} quota={quota} refreshRef={refreshRef} /></div><div className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1">{enabled && (hasPlugins || rightSlot) && <span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-border/80" />}{plugins}</div></div>
 }

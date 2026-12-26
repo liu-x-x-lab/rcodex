@@ -281,3 +281,10 @@ test("StatusBarUsageArea 移除 layout 自依赖并通过 rAF 合并与单帧步
   assert.match(src, /\}, \[enabled, chips\]\)/)
   assert.doesNotMatch(src, /\}, \[enabled, chips, layout\]\)/)
 })
+
+test("群聊顶栏与底部状态栏已移除快捷模型调度入口", () => {
+  const statusBarSrc = readFileSync(new URL("../src/components/quota-status-bar.tsx", import.meta.url), "utf8")
+  const botGroupsSrc = readFileSync(new URL("../src/views/botgroups-view.tsx", import.meta.url), "utf8")
+  assert.doesNotMatch(statusBarSrc, /ModelGroupQuickPopover/)
+  assert.doesNotMatch(botGroupsSrc, /ModelGroupQuickPopover/)
+})

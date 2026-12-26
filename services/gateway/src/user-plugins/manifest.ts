@@ -83,7 +83,7 @@ export const PLUGIN_CAPABILITY_DESCRIPTIONS: Record<PluginCapabilityId, string> 
   "session:read": "只读查看会话列表与最近对话消息（不含敏感路径与密钥）",
   "session:write": "创建新会话或向既有会话发送消息",
   "botgroup:read": "只读查看协作群列表、消息与交付产物清单",
-  "botgroup:write": "向协作群发送消息",
+  "botgroup:write": "向协作群发送消息，或通过脱敏模板创建/克隆协作群",
   "agent:read": "查看已启用的模型与 Provider 列表",
   "agent:invoke": "受控调用已配置的模型接口进行推理（受限流与日配额保护）",
   "telemetry:read": "只读读取实时 Token 速率、用量分析汇总与 Provider 配额快照（已脱敏）",

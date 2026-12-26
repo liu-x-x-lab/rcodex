@@ -29,6 +29,7 @@ import {
 } from "@/lib/plugins-api"
 import {
   hasPluginGrantedCapability,
+  resolvePluginGrantedCapabilities,
   serializeCapabilitiesSignature,
   usePluginHost,
 } from "@/lib/plugin-slot-registry"
@@ -124,13 +125,6 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
   const host = usePluginHost()
   const registerTelemetryListener = host?.registerTelemetryListener
 
-  const themeTokens = React.useMemo(
-    () => collectConsoleThemeTokens(theme),
-    // accent / customAccent 变化会更新根节点 CSS 变量，需要同步刷新注入 Token
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [theme, accent, customAccent]
-  )
-
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null)
   const bridgeRef = React.useRef<PluginHostBridgeController | null>(null)
   const [phase, setPhase] = React.useState<SandboxPhase>("loading")
@@ -140,18 +134,19 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
   const [localReloadNonce, setLocalReloadNonce] = React.useState(0)
   const [disabling, setDisabling] = React.useState(false)
 
+  const resolvedDeclaredCapabilities =
+    plugin.capabilities?.declaredCapabilities ?? plugin.declaredCapabilities
   const capabilitySignature = React.useMemo(
-    () => serializeCapabilitiesSignature(plugin.approvedCapabilities, plugin.declaredCapabilities),
-    [plugin.approvedCapabilities, plugin.declaredCapabilities]
+    () => serializeCapabilitiesSignature(plugin.approvedCapabilities, resolvedDeclaredCapabilities),
+    [plugin.approvedCapabilities, resolvedDeclaredCapabilities]
   )
 
   const themeRef = React.useRef(theme)
-  const themeTokensRef = React.useRef(themeTokens)
+  const themeTokensRef = React.useRef<Record<string, string>>({})
   const localeRef = React.useRef(locale)
   const payloadRef = React.useRef(initialPayload)
   const activeWorkspaceIdRef = React.useRef(activeWorkspaceId)
-  const approvedCapabilitiesRef = React.useRef(plugin.approvedCapabilities)
-  const declaredCapabilitiesRef = React.useRef(plugin.declaredCapabilities)
+  const grantedCapabilitiesRef = React.useRef<string[]>(resolvePluginGrantedCapabilities(plugin))
   const callbacksRef = React.useRef({
     onOpenFile,
     onOpenPanel,
@@ -164,12 +159,10 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
 
   React.useEffect(() => {
     themeRef.current = theme
-    themeTokensRef.current = themeTokens
     localeRef.current = locale
     payloadRef.current = initialPayload
     activeWorkspaceIdRef.current = activeWorkspaceId
-    approvedCapabilitiesRef.current = plugin.approvedCapabilities
-    declaredCapabilitiesRef.current = plugin.declaredCapabilities
+    grantedCapabilitiesRef.current = resolvePluginGrantedCapabilities(plugin)
     callbacksRef.current = {
       onOpenFile,
       onOpenPanel,
@@ -179,12 +172,10 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
     }
   }, [
     theme,
-    themeTokens,
     locale,
     initialPayload,
     activeWorkspaceId,
-    plugin.approvedCapabilities,
-    plugin.declaredCapabilities,
+    plugin,
     onOpenFile,
     onOpenPanel,
     onRunCommand,
@@ -217,7 +208,10 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
         const uiHandlers: BridgeUiHandlers = {
           getContext: () => ({
             theme: themeRef.current,
-            themeTokens: themeTokensRef.current,
+            themeTokens:
+              Object.keys(themeTokensRef.current).length > 0
+                ? themeTokensRef.current
+                : collectConsoleThemeTokens(themeRef.current),
             locale: localeRef.current,
             initialPayload: payloadRef.current,
           }),
@@ -231,6 +225,42 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
               description: input.description,
               confirmText: input.confirmText,
             }),
+          copyText: async (text) => {
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+              try {
+                await navigator.clipboard.writeText(text)
+                return
+              } catch {
+                // 局域网非 HTTPS 环境下退回隐藏 textarea 复制
+              }
+            }
+            const ta = document.createElement("textarea")
+            ta.value = text
+            ta.setAttribute("readonly", "")
+            ta.style.position = "fixed"
+            ta.style.left = "-9999px"
+            ta.style.opacity = "0"
+            document.body.appendChild(ta)
+            ta.select()
+            const ok = document.execCommand("copy")
+            document.body.removeChild(ta)
+            if (!ok) {
+              throw new Error("剪贴板写入失败，请手动复制")
+            }
+          },
+          downloadFile: ({ filename, content, mimeType }) => {
+            const blob = new Blob([content], { type: `${mimeType};charset=utf-8` })
+            const url = URL.createObjectURL(blob)
+            const a = document.createElement("a")
+            a.href = url
+            a.download = filename
+            a.rel = "noopener"
+            a.style.display = "none"
+            document.body.appendChild(a)
+            a.click()
+            document.body.removeChild(a)
+            window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+          },
           openFile: async (relPath, opts) => {
             await callbacksRef.current.onOpenFile?.(relPath, opts)
           },
@@ -248,15 +278,18 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
           },
         }
 
+        // 在 passive effect 阶段实时采样已落盘到 documentElement 的最新主题 Token
+        const freshTokens = collectConsoleThemeTokens(themeRef.current)
+        themeTokensRef.current = freshTokens
+
         const bridge = createPluginHostBridge({
           context: {
             pluginId: plugin.id,
             slotId: panel.id,
             theme: themeRef.current,
-            themeTokens: themeTokensRef.current,
+            themeTokens: freshTokens,
             locale: localeRef.current,
-            grantedCapabilities:
-              approvedCapabilitiesRef.current ?? declaredCapabilitiesRef.current ?? [],
+            grantedCapabilities: grantedCapabilitiesRef.current,
             activeWorkspaceId: activeWorkspaceIdRef.current,
             initialPayload: payloadRef.current,
           },
@@ -312,10 +345,13 @@ export function PluginPanelSandbox(props: PluginPanelSandboxProps) {
     localReloadNonce,
   ])
 
-  // 主题变化实时推送到沙箱
+  // 主题变化实时推送到沙箱：必须在 useEffect（ThemeProvider 的 useLayoutEffect 更新 .dark 之后）实时采样 DOM CSS 变量
   React.useEffect(() => {
-    bridgeRef.current?.pushEvent("theme.changed", { theme, themeTokens })
-  }, [theme, themeTokens])
+    const freshTokens = collectConsoleThemeTokens(theme)
+    themeRef.current = theme
+    themeTokensRef.current = freshTokens
+    bridgeRef.current?.pushEvent("theme.changed", { theme, themeTokens: freshTokens })
+  }, [theme, accent, customAccent])
 
   // 上下文或载荷变化推送
   React.useEffect(() => {

@@ -72,7 +72,11 @@ export const RPC_METHOD_CAPABILITY: Readonly<Record<string, PluginCapabilityId>>
   "botgroups.listBots": "botgroup:read",
   "botgroups.getMessages": "botgroup:read",
   "botgroups.listDeliverables": "botgroup:read",
+  "botgroups.exportTemplate": "botgroup:read",
+  "botgroups.getCloneResources": "botgroup:read",
+  "botgroups.previewImport": "botgroup:read",
   "botgroups.postMessage": "botgroup:write",
+  "botgroups.importTemplate": "botgroup:write",
   "agents.listModels": "agent:read",
   "agents.invoke": "agent:invoke",
   "telemetry.getRecentRequests": "telemetry:read",
@@ -92,6 +96,7 @@ const AUDITED_WRITE_METHODS = new Set([
   "sessions.create",
   "sessions.sendMessage",
   "botgroups.postMessage",
+  "botgroups.importTemplate",
   "storage.set",
   "storage.delete",
   "network.fetch",
@@ -215,6 +220,10 @@ export interface PluginRpcBotGroupDeps {
   listDeliverables: (
     groupId: string,
   ) => Promise<Array<{ name: string; sizeBytes: number; updatedAt: string }>>;
+  exportTemplate?: (groupId: string) => Promise<unknown>;
+  getCloneResources?: () => Promise<unknown>;
+  previewImport?: (input: Record<string, unknown>) => Promise<unknown>;
+  importTemplate?: (pluginId: string, input: Record<string, unknown>) => Promise<unknown>;
 }
 
 export interface PluginRpcAgentDeps {
@@ -1136,6 +1145,38 @@ export class UserPluginRpcService {
         const groupId = typeof params.groupId === "string" ? params.groupId.trim() : "";
         if (!groupId) throw new PluginRpcError(400, "INVALID_PARAMS", "缺少 groupId");
         return this.botgroups.listDeliverables(groupId);
+      }
+
+      case "botgroups.exportTemplate": {
+        if (!this.botgroups?.exportTemplate) {
+          throw new PluginRpcError(404, "NOT_FOUND", "协作群模板导出能力不可用");
+        }
+        const groupId = typeof params.groupId === "string" ? params.groupId.trim() : "";
+        if (!groupId) throw new PluginRpcError(400, "INVALID_PARAMS", "缺少 groupId");
+        return this.botgroups.exportTemplate(groupId);
+      }
+
+      case "botgroups.getCloneResources": {
+        if (!this.botgroups?.getCloneResources) {
+          throw new PluginRpcError(404, "NOT_FOUND", "协作群克隆资源查询能力不可用");
+        }
+        return this.botgroups.getCloneResources();
+      }
+
+      case "botgroups.previewImport": {
+        if (!this.botgroups?.previewImport) {
+          throw new PluginRpcError(404, "NOT_FOUND", "协作群导入预检能力不可用");
+        }
+        return this.botgroups.previewImport(params);
+      }
+
+      case "botgroups.importTemplate": {
+        if (!this.botgroups?.importTemplate) {
+          throw new PluginRpcError(404, "NOT_FOUND", "协作群模板导入能力不可用");
+        }
+        // 高成本批量建群写操作专用限流：每插件每分钟最多 5 次
+        this.consumeRateLimit(`botgroup-import:${ctx.pluginId}`, 5, 60_000);
+        return this.botgroups.importTemplate(ctx.pluginId, params);
       }
 
       case "agents.listModels": {

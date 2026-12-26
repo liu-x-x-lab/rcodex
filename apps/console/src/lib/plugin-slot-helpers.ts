@@ -446,17 +446,26 @@ const ALLOWED_BRIDGE_EVENTS = new Set<string>([
   "workspace.fileChanged",
 ])
 
+/** 解析插件实际生效的授予能力清单（优先 approvedCapabilities，其次 Gateway 下发的 capabilities.declaredCapabilities，再回退顶层 declaredCapabilities）。 */
+export function resolvePluginGrantedCapabilities(
+  plugin: Pick<PluginView, "approvedCapabilities" | "declaredCapabilities" | "capabilities">
+): string[] {
+  if (Array.isArray(plugin.approvedCapabilities)) {
+    return [...plugin.approvedCapabilities]
+  }
+  if (Array.isArray(plugin.capabilities?.declaredCapabilities)) {
+    return [...plugin.capabilities.declaredCapabilities]
+  }
+  if (Array.isArray(plugin.declaredCapabilities)) {
+    return [...plugin.declaredCapabilities]
+  }
+  return []
+}
+
 /** 检查插件是否已授予指定能力（优先读取 approvedCapabilities，兼容内置/旧数据回退）。 */
 export function hasPluginGrantedCapability(plugin: PluginView, cap: string): boolean {
   if (!isPluginRunnable(plugin)) return false
-  if (Array.isArray(plugin.approvedCapabilities)) {
-    return plugin.approvedCapabilities.includes(cap)
-  }
-  return Array.isArray(plugin.capabilities?.declaredCapabilities)
-    ? plugin.capabilities!.declaredCapabilities.includes(cap)
-    : Array.isArray(plugin.declaredCapabilities)
-      ? plugin.declaredCapabilities.includes(cap)
-      : false
+  return resolvePluginGrantedCapabilities(plugin).includes(cap)
 }
 
 /** 计算当前遥测轮询间隔：页面可见且存在活跃遥测面板时，运行中会话 2s、静默退避 8s；其余返回 null 暂停。 */

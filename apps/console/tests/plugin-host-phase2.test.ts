@@ -8,8 +8,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import {
   createPluginHostBridge,
   PLUGIN_HOST_PROTOCOL,
+  PLUGIN_UI_MAX_PAYLOAD_BYTES,
   RCODEX_PLUGIN_API_DTS,
+  validatePluginCopyText,
+  validatePluginDownloadInput,
 } from "../src/lib/plugin-host-bridge.ts"
+import { EN_EXACT_MESSAGES } from "../src/lib/i18n-en.ts"
 import {
   extractActivePluginSlots,
   fitStatusBarPanels,
@@ -21,6 +25,7 @@ import {
   resolveAllowedPlacementsForPanel,
   resolvePanelIdFromSlotAction,
   resolvePanelPresentation,
+  resolvePluginGrantedCapabilities,
   resolveTelemetryPollIntervalMs,
   serializeCapabilitiesSignature,
   TELEMETRY_POLL_ACTIVE_MS,
@@ -28,7 +33,7 @@ import {
   touchLruSlotKeys,
 } from "../src/lib/plugin-slot-helpers.ts"
 import { resolveSafePluginLogoSrc } from "../src/lib/plugin-ui-overrides.ts"
-import { PLUGIN_CAPABILITY_LABELS } from "../src/lib/plugins-helpers.ts"
+import { parseBridgeErrorObject, PLUGIN_CAPABILITY_LABELS } from "../src/lib/plugins-helpers.ts"
 import {
   buildHostThemeCss,
   collectConsoleThemeTokens,
@@ -820,4 +825,324 @@ test("抽屉切换宽度、视口钳制、LRU 与全局上限，沙箱仅允许�
   const sandbox = fs.readFileSync(new URL("../src/components/plugins/plugin-panel-sandbox.tsx", import.meta.url), "utf8")
   assert.match(sandbox, /sandbox="allow-scripts allow-forms"/)
   assert.doesNotMatch(sandbox, /allow-same-origin|allow-top-navigation|allow-popups/)
+})
+
+test("Host Bridge ui.copyText 与 ui.downloadFile 校验 256KiB 上限、安全扩展名白名单与双语权限文案", async () => {
+  const { bus, iframeWin, postedToIframe, dispatchFrom } = createMockBus()
+  const copied: string[] = []
+  const downloaded: Array<{ filename: string; content: string; mimeType: string }> = []
+
+  const bridge = createPluginHostBridge({
+    context: {
+      pluginId: "rcodex.botgroup-cloner",
+      slotId: "cloner",
+      theme: "light",
+      locale: "zh-CN",
+      grantedCapabilities: ["botgroup:read", "botgroup:write", "ui:notify"],
+    },
+    getContentWindow: () => iframeWin,
+    messageTarget: bus,
+    handshakeTimeoutMs: 5_000,
+    uiHandlers: {
+      getContext: () => ({ theme: "light", locale: "zh-CN" }),
+      notify: () => {},
+      confirm: async () => true,
+      copyText: (text) => {
+        copied.push(text)
+      },
+      downloadFile: (input) => {
+        downloaded.push(input)
+      },
+      openFile: () => {},
+      openPanel: () => {},
+      runCommand: () => {},
+    },
+    invokeRpc: async () => null,
+  })
+
+  dispatchFrom(iframeWin, { protocol: PLUGIN_HOST_PROTOCOL, type: "bridge:hello", apiVersion: 1 })
+
+  // 1. 合法复制与合法下载
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "c-1",
+    method: "ui.copyText",
+    params: { text: "{\"schemaVersion\":1}" },
+  })
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "d-1",
+    method: "ui.downloadFile",
+    params: { filename: "team-template.json", content: "{\"ok\":true}" },
+  })
+  // 2. 超 256KiB 拒绝
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "c-big",
+    method: "ui.copyText",
+    params: { text: "A".repeat(PLUGIN_UI_MAX_PAYLOAD_BYTES + 1) },
+  })
+  // 3. 路径穿越与非法扩展名拒绝
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "d-bad-ext",
+    method: "ui.downloadFile",
+    params: { filename: "evil.html", content: "<script>alert(1)</script>" },
+  })
+  dispatchFrom(iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "d-traversal",
+    method: "ui.downloadFile",
+    params: { filename: "../escape.json", content: "{}" },
+  })
+
+  await new Promise((r) => setTimeout(r, 20))
+
+  assert.deepEqual(copied, ["{\"schemaVersion\":1}"])
+  assert.equal(downloaded.length, 1)
+  assert.equal(downloaded[0]?.filename, "team-template.json")
+  assert.equal(downloaded[0]?.mimeType, "application/json")
+
+  const resBig = postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "c-big") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resBig.ok, false)
+  assert.equal(resBig.error?.code, "PAYLOAD_TOO_LARGE")
+
+  const resBadExt = postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "d-bad-ext") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resBadExt.ok, false)
+  assert.equal(resBadExt.error?.code, "INVALID_PARAMS")
+
+  const resTraversal = postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "d-traversal") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resTraversal.ok, false)
+  assert.equal(resTraversal.error?.code, "INVALID_PARAMS")
+
+  // 直接单元测试辅助函数（含 Windows 保留字符拦截）
+  assert.equal(validatePluginCopyText({ text: "ok" }), "ok")
+  assert.equal(validatePluginDownloadInput({ filename: "readme.md", content: "# Hi" }).mimeType, "text/markdown")
+  assert.throws(() => validatePluginDownloadInput({ filename: "a.json", content: "{}", mimeType: "text/html" }))
+  for (const badName of ["a:b.json", "a*b.json", "a?b.json", 'a"b.json', "a<b.json", "a>b.json", "a|b.json"]) {
+    assert.throws(() => validatePluginDownloadInput({ filename: badName, content: "{}" }), `应拦截非法文件名 ${badName}`)
+  }
+
+  // SDK 声明与双语权限文案同步
+  assert.match(RCODEX_PLUGIN_API_DTS, /exportTemplate\(/)
+  assert.match(RCODEX_PLUGIN_API_DTS, /importTemplate\(/)
+  assert.match(RCODEX_PLUGIN_API_DTS, /copyText\(/)
+  assert.match(RCODEX_PLUGIN_API_DTS, /downloadFile\(/)
+  const writeLabel = PLUGIN_CAPABILITY_LABELS["botgroup:write"].label
+  assert.ok(EN_EXACT_MESSAGES[writeLabel], `英文词表缺少 botgroup:write 标签翻译: ${writeLabel}`)
+
+  bridge.destroy()
+
+  // 未授 ui:notify 能力时，ui.copyText 与 ui.downloadFile 必须被 PERMISSION_DENIED 拦截
+  const bus2 = createMockBus()
+  let deniedCopyCount = 0
+  let deniedDownloadCount = 0
+  const deniedMethods: string[] = []
+  const restrictedBridge = createPluginHostBridge({
+    context: {
+      pluginId: "acme.no-ui-cap",
+      slotId: "panel",
+      theme: "light",
+      locale: "zh-CN",
+      grantedCapabilities: ["botgroup:read"],
+    },
+    getContentWindow: () => bus2.iframeWin,
+    messageTarget: bus2.bus,
+    handshakeTimeoutMs: 5_000,
+    uiHandlers: {
+      getContext: () => ({ theme: "light", locale: "zh-CN" }),
+      notify: () => {},
+      confirm: async () => true,
+      copyText: () => {
+        deniedCopyCount += 1
+      },
+      downloadFile: () => {
+        deniedDownloadCount += 1
+      },
+      openFile: () => {},
+      openPanel: () => {},
+      runCommand: () => {},
+    },
+    invokeRpc: async () => null,
+    onPermissionDenied: (method) => {
+      deniedMethods.push(method)
+    },
+  })
+
+  bus2.dispatchFrom(bus2.iframeWin, { protocol: PLUGIN_HOST_PROTOCOL, type: "bridge:hello", apiVersion: 1 })
+  bus2.dispatchFrom(bus2.iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: restrictedBridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "deny-copy",
+    method: "ui.copyText",
+    params: { text: "secret" },
+  })
+  bus2.dispatchFrom(bus2.iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: restrictedBridge.sessionNonce,
+    type: "bridge:req",
+    reqId: "deny-dl",
+    method: "ui.downloadFile",
+    params: { filename: "out.json", content: "{}" },
+  })
+
+  await new Promise((r) => setTimeout(r, 20))
+
+  assert.equal(deniedCopyCount, 0)
+  assert.equal(deniedDownloadCount, 0)
+  assert.deepEqual(deniedMethods, ["ui.copyText", "ui.downloadFile"])
+  const resDenyCopy = bus2.postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "deny-copy") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  const resDenyDl = bus2.postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "deny-dl") as {
+    ok: boolean
+    error?: { code: string }
+  }
+  assert.equal(resDenyCopy.ok, false)
+  assert.equal(resDenyCopy.error?.code, "PERMISSION_DENIED")
+  assert.equal(resDenyDl.ok, false)
+  assert.equal(resDenyDl.error?.code, "PERMISSION_DENIED")
+
+  restrictedBridge.destroy()
+})
+
+test("resolvePluginGrantedCapabilities 兼容 Gateway capabilities.declaredCapabilities、parseBridgeErrorObject 透传桥接错误且主题仅在 useEffect 采样", async () => {
+  // 1. 真实 Gateway 返回形状：仅在 capabilities.declaredCapabilities 携带权限，顶层无 approvedCapabilities / declaredCapabilities
+  const gatewayShapePlugin = {
+    capabilities: {
+      declaredCapabilities: ["botgroup:read", "botgroup:write", "ui:notify"],
+    },
+  } as unknown as PluginView
+  assert.deepEqual(resolvePluginGrantedCapabilities(gatewayShapePlugin), [
+    "botgroup:read",
+    "botgroup:write",
+    "ui:notify",
+  ])
+
+  // 2. 优先级：approvedCapabilities > capabilities.declaredCapabilities > declaredCapabilities
+  assert.deepEqual(
+    resolvePluginGrantedCapabilities({
+      approvedCapabilities: ["ui:notify"],
+      declaredCapabilities: ["botgroup:read"],
+      capabilities: { declaredCapabilities: ["botgroup:write"] },
+    } as unknown as PluginView),
+    ["ui:notify"]
+  )
+  assert.deepEqual(
+    resolvePluginGrantedCapabilities({
+      declaredCapabilities: ["botgroup:read"],
+    } as unknown as PluginView),
+    ["botgroup:read"]
+  )
+  assert.deepEqual(resolvePluginGrantedCapabilities({} as unknown as PluginView), [])
+
+  // 3. parseBridgeErrorObject 透传合法桥接错误对象（PERMISSION_DENIED / INVALID_PARAMS / RATE_LIMITED）
+  assert.deepEqual(
+    parseBridgeErrorObject({ code: "PERMISSION_DENIED", message: 'ui.copyText requires capability "ui:notify"' }),
+    { code: "PERMISSION_DENIED", message: 'ui.copyText requires capability "ui:notify"' }
+  )
+  assert.deepEqual(
+    parseBridgeErrorObject({ code: "INVALID_PARAMS", message: "filename extension must be .json, .txt, or .md" }),
+    { code: "INVALID_PARAMS", message: "filename extension must be .json, .txt, or .md" }
+  )
+  assert.deepEqual(
+    parseBridgeErrorObject({ code: "RATE_LIMITED", message: "slow down", retryAfterMs: 3000 }),
+    { code: "RATE_LIMITED", message: "slow down", retryAfterMs: 3000 }
+  )
+  assert.equal(parseBridgeErrorObject({ code: "UNKNOWN_CODE", message: "x" }), null)
+
+  // 4. 配合真实 Gateway 视图形状通过 createPluginHostBridge + mapRpcError（走 parseBridgeErrorObject）验证 copyText 放行与越权准确透传
+  const bus3 = createMockBus()
+  const copied3: string[] = []
+  const denied3: Array<{ method: string; message: string }> = []
+  const bridge3 = createPluginHostBridge({
+    context: {
+      pluginId: "rcodex.botgroup-cloner",
+      slotId: "cloner",
+      theme: "light",
+      locale: "zh-CN",
+      grantedCapabilities: resolvePluginGrantedCapabilities(gatewayShapePlugin),
+    },
+    getContentWindow: () => bus3.iframeWin,
+    messageTarget: bus3.bus,
+    handshakeTimeoutMs: 5_000,
+    uiHandlers: {
+      getContext: () => ({ theme: "light", locale: "zh-CN" }),
+      notify: () => {},
+      confirm: async () => true,
+      copyText: (text) => {
+        copied3.push(text)
+      },
+      downloadFile: () => {},
+      openFile: () => {},
+      openPanel: () => {},
+      runCommand: () => {},
+    },
+    invokeRpc: async () => null,
+    mapRpcError: (err) => parseBridgeErrorObject(err) ?? { code: "INTERNAL_ERROR", message: "Plugin RPC error" },
+    onPermissionDenied: (method, message) => {
+      denied3.push({ method, message })
+    },
+  })
+  bus3.dispatchFrom(bus3.iframeWin, { protocol: PLUGIN_HOST_PROTOCOL, type: "bridge:hello", apiVersion: 1 })
+  bus3.dispatchFrom(bus3.iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge3.sessionNonce,
+    type: "bridge:req",
+    reqId: "ok-copy",
+    method: "ui.copyText",
+    params: { text: "hello-cloner" },
+  })
+  bus3.dispatchFrom(bus3.iframeWin, {
+    protocol: PLUGIN_HOST_PROTOCOL,
+    sessionNonce: bridge3.sessionNonce,
+    type: "bridge:req",
+    reqId: "bad-dl",
+    method: "ui.downloadFile",
+    params: { filename: "bad.exe", content: "x" },
+  })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(copied3, ["hello-cloner"])
+  assert.equal(denied3.length, 0)
+  const badDlRes = bus3.postedToIframe.find((m) => (m as Record<string, unknown>).reqId === "bad-dl") as {
+    ok: boolean
+    error?: { code: string; message: string }
+  }
+  assert.equal(badDlRes.ok, false)
+  assert.equal(badDlRes.error?.code, "INVALID_PARAMS")
+  assert.match(badDlRes.error?.message ?? "", /\.json, \.txt, or \.md/)
+  bridge3.destroy()
+
+  // 5. 静态校验 PluginPanelSandbox 不在 render 阶段 useMemo 采样主题 Token，而在 useEffect 中实时采样并推送 theme.changed
+  const sandboxSrc = fs.readFileSync(
+    new URL("../src/components/plugins/plugin-panel-sandbox.tsx", import.meta.url),
+    "utf8"
+  )
+  assert.match(sandboxSrc, /resolvePluginGrantedCapabilities\(plugin\)/)
+  assert.doesNotMatch(sandboxSrc, /useMemo\([\s\S]{0,120}collectConsoleThemeTokens/)
+  assert.match(
+    sandboxSrc,
+    /useEffect\(\(\)\s*=>\s*\{\s*const freshTokens = collectConsoleThemeTokens\(theme\)[\s\S]*?pushEvent\("theme\.changed"/
+  )
 })

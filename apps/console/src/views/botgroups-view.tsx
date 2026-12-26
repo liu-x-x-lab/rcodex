@@ -26,7 +26,6 @@ import {
   XIcon,
 } from "lucide-react"
 import { BotAvatar } from "@/components/bot-avatar"
-import { ModelGroupQuickPopover } from "@/components/model-group-quick-popover"
 import { triggerBotAttachmentDownload } from "@/components/bot-message-attachments"
 import { useAccountProfile } from "@/lib/account-profile-state"
 import { ChatApprovalBar, type ChatApprovalItem } from "@/components/chat-approval-bar"
@@ -706,19 +705,6 @@ export function BotGroupsView({
   const [loadingOlderMessages, setLoadingOlderMessages] = React.useState(false)
   const [loadedOlderMessages, setLoadedOlderMessages] = React.useState(false)
   const [olderLoadError, setOlderLoadError] = React.useState(false)
-  const activeGroupMemberIds = React.useMemo(
-    () => new Set((activeGroup?.members ?? []).map((m) => m.botId)),
-    [activeGroup?.members]
-  )
-  const prioritizedModelGroupIds = React.useMemo(() => {
-    const ids = new Set<string>()
-    for (const bot of allBots) {
-      if (bot.modelGroupId && activeGroupMemberIds.has(bot.id)) {
-        ids.add(bot.modelGroupId)
-      }
-    }
-    return ids
-  }, [allBots, activeGroupMemberIds])
 
   const activeGroupLatestSeqRef = React.useRef<number | undefined>(undefined)
   activeGroupLatestSeqRef.current = activeGroup?.stats?.latestSeq
@@ -3630,12 +3616,6 @@ export function BotGroupsView({
               </div>
 
               <div className="flex shrink-0 flex-nowrap items-center gap-0.5">
-                <ModelGroupQuickPopover
-                  prioritizedGroupIds={prioritizedModelGroupIds}
-                  triggerVariant="header"
-                  side="bottom"
-                  align="end"
-                />
                 <BotGroupInteractionFlowTrigger
                   iconOnly
                   open={interactionFlowOpen}

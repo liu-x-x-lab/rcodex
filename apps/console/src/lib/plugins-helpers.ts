@@ -23,7 +23,7 @@ export const PLUGIN_CAPABILITY_LABELS: Record<
   "session:read": { label: "读取会话记录", highRisk: false },
   "session:write": { label: "发送会话消息", highRisk: true },
   "botgroup:read": { label: "读取协作群消息", highRisk: false },
-  "botgroup:write": { label: "向协作群发消息", highRisk: true },
+  "botgroup:write": { label: "向协作群发消息或克隆建群", highRisk: true },
   "agent:read": { label: "读取智能体与模型列表", highRisk: false },
   "agent:invoke": { label: "调用已配模型推理", highRisk: true },
   "storage:plugin": { label: "读写插件独立存储", highRisk: false },
@@ -70,6 +70,34 @@ export type BridgeErrorCode =
   | "TIMEOUT"
   | "PLUGIN_DISABLED"
   | "INTERNAL_ERROR"
+
+const VALID_BRIDGE_ERROR_CODES = new Set<string>([
+  "PERMISSION_DENIED",
+  "RATE_LIMITED",
+  "INVALID_PARAMS",
+  "NOT_FOUND",
+  "PAYLOAD_TOO_LARGE",
+  "NETWORK_BLOCKED",
+  "TIMEOUT",
+  "PLUGIN_DISABLED",
+  "INTERNAL_ERROR",
+])
+
+/** 识别并透传本地 Host Bridge 抛出的结构化错误对象 { code, message, retryAfterMs? }。 */
+export function parseBridgeErrorObject(err: unknown): {
+  code: BridgeErrorCode
+  message: string
+  retryAfterMs?: number
+} | null {
+  if (!err || typeof err !== "object" || !("code" in err)) return null
+  const rec = err as { code?: unknown; message?: unknown; retryAfterMs?: unknown }
+  if (typeof rec.code !== "string" || !VALID_BRIDGE_ERROR_CODES.has(rec.code)) return null
+  return {
+    code: rec.code as BridgeErrorCode,
+    message: typeof rec.message === "string" && rec.message ? rec.message : "Plugin RPC error",
+    ...(typeof rec.retryAfterMs === "number" ? { retryAfterMs: rec.retryAfterMs } : {}),
+  }
+}
 
 export const PLUGIN_ID_PATTERN = /^(?:[a-z0-9][a-z0-9-]{1,31}\.)?[a-z0-9][a-z0-9-]{1,47}$/
 

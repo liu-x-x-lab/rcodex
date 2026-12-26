@@ -2,6 +2,8 @@ import 'dart:io';
 import '../services/attachment_file_cache_service.dart';
 import '../services/attachment_write_through_service.dart';
 
+import '../features/usage/leaderboard/data/leaderboard_avatar_service.dart';
+import '../features/usage/leaderboard/data/leaderboard_repository.dart';
 import '../services/account_profile_store.dart';
 import '../services/agent_provider_repository.dart';
 import '../services/android_session_overlay_service.dart';
@@ -57,6 +59,8 @@ abstract final class ServiceRegistry {
     fileCache: attachmentFileCache,
   );
   static final generatedImageCache = GeneratedImageCacheService();
+  static final leaderboardRepository = LeaderboardRepository();
+  static final leaderboardAvatarService = LeaderboardAvatarService();
   static final p2pTunnel = P2pTunnelService();
   static final relayE2eeKeyStore = RelayE2eeKeyStore();
   static final sessionDetailCache = SessionDetailCacheService();
@@ -80,6 +84,7 @@ abstract final class ServiceRegistry {
     attachmentCache: attachmentFileCache,
     avatarCache: botAvatarCache,
     faviconCache: externalFaviconCache,
+    leaderboardAvatarCache: leaderboardAvatarService,
   );
   static final appUpdate = AppUpdateService(
     isAppResumed: PlatformBinding.isAppResumed,

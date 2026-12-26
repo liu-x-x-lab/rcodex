@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
+import '../models/account_profile.dart';
 import '../models/gateway_namespace.dart';
 import '../theme/app_theme_tokens.dart';
 import '../widgets/account_avatar.dart';
@@ -24,6 +25,9 @@ import 'provider_quota_summary_screen.dart';
 import 'version_upgrade_screen.dart';
 import 'schedules_screen.dart';
 import '../features/settings/state/settings_home_controller.dart';
+import '../features/usage/leaderboard/data/leaderboard_repository.dart';
+import '../features/usage/leaderboard/state/public_profile_controller.dart';
+import '../features/usage/leaderboard/ui/sheets/leaderboard_settings_sheet.dart';
 import '../di/app_scope.dart';
 import '../routing/app_router.dart';
 part '../features/settings/ui/settings_home_sections.dart';
@@ -129,9 +133,75 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return openAccountProfile(
       context,
       config: _c.config,
+      namespaceId: _c.namespace.id,
       initialProfile: _c.accountProfileStore.profileFor(_c.config),
       store: _c.accountProfileStore,
     );
+  }
+
+  Future<void> _openLeaderboardSettings() async {
+    final idKey = LeaderboardRepository.identityKey(
+      namespaceId: _c.namespace.id,
+      config: _c.config,
+    );
+    final controller = LeaderboardPublicProfileController(
+      namespaceId: _c.namespace.id,
+      identityKey: idKey,
+      config: _c.config,
+      repository: _c.deps.leaderboardRepository,
+      onAccountProfileMayHaveChanged: () async {
+        await _c.accountProfileStore.ensureLoaded(
+          _c.config,
+          forceRefresh: true,
+        );
+      },
+      onJoinedPublicLeaderboard: () async {
+        if (_c.config.isDemo) return;
+        final profile = _c.accountProfileStore.profileFor(_c.config);
+        if (profile.avatarMode != AccountAvatarMode.custom) return;
+        final mediaPath = profile.resolvedAvatarMediaPath;
+        if (mediaPath == null || mediaPath.isEmpty) return;
+        final bytes = await _c.deps.botAvatarCache.loadCachedMediaBytes(
+          mediaPath,
+        );
+        if (!mounted || bytes == null || bytes.isEmpty) return;
+        final initialWriteGen = _c.deps.leaderboardRepository
+            .currentWriteGeneration(idKey);
+        final res = await _c.deps.leaderboardAvatarService
+            .syncAccountAvatarThumbnail(
+              identityKey: idKey,
+              config: _c.config,
+              profile: profile,
+              sourceBytes: bytes,
+              telemetryEnabled: true,
+              lockedByEnv: false,
+              isPublicOptIn: true,
+              isStillCurrent: () =>
+                  mounted &&
+                  _c.deps.leaderboardRepository.currentWriteGeneration(idKey) ==
+                      initialWriteGen &&
+                  _c.accountProfileStore.profileFor(_c.config).avatarVersion ==
+                      profile.avatarVersion,
+            );
+        if (res.uploaded && mounted) {
+          _c.deps.leaderboardRepository.notifyAvatarSynced(idKey);
+        }
+      },
+    );
+    try {
+      await showLeaderboardSettingsSheet(
+        context,
+        controller: controller,
+        accountDisplayName: _c.accountProfileStore
+            .profileFor(_c.config)
+            .effectiveDisplayName,
+        config: _c.config,
+        accountProfileStore: _c.accountProfileStore,
+        onOpenAccountProfile: () => unawaited(_openProfile()),
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
   Future<void> _openCacheManagement() async {

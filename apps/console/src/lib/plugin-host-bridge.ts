@@ -2,6 +2,14 @@ import type { BridgeErrorCode } from "./plugins-helpers.ts"
 
 export const PLUGIN_HOST_PROTOCOL = "rcodex-host-bridge/v1"
 export const DEFAULT_BRIDGE_HANDSHAKE_TIMEOUT_MS = 8_000
+export const PLUGIN_UI_MAX_PAYLOAD_BYTES = 256 * 1024
+export const PLUGIN_DOWNLOAD_ALLOWED_EXTENSIONS = [".json", ".txt", ".md"] as const
+export type PluginDownloadMimeType = "application/json" | "text/plain" | "text/markdown"
+const PLUGIN_DOWNLOAD_ALLOWED_MIMES = new Set<string>([
+  "application/json",
+  "text/plain",
+  "text/markdown",
+])
 const MAX_SEEN_REQ_IDS = 500
 
 export type BridgeEventName =
@@ -59,6 +67,12 @@ export interface BridgeUiHandlers {
   }
   notify: (input: { level: "info" | "success" | "warning" | "error"; message: string }) => void | Promise<void>
   confirm: (input: { title: string; description?: string; confirmText?: string }) => Promise<boolean>
+  copyText?: (text: string) => void | Promise<void>
+  downloadFile?: (input: {
+    filename: string
+    content: string
+    mimeType: PluginDownloadMimeType
+  }) => void | Promise<void>
   openFile: (relPath: string, opts?: { viewerId?: string }) => void | Promise<void>
   openPanel: (panelId: string, payload?: unknown) => void | Promise<void>
   runCommand: (commandId: string, args?: unknown) => void | Promise<void>
@@ -107,6 +121,75 @@ function sanitizeBridgeContext(ctx: BridgeInitContext): BridgeInitContext {
     ...(ctx.activeWorkspaceId ? { activeWorkspaceId: ctx.activeWorkspaceId } : {}),
     ...(ctx.initialPayload !== undefined ? { initialPayload: ctx.initialPayload } : {}),
   }
+}
+
+function measureUtf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+/** 校验插件侧 ui.downloadFile 参数：仅允许安全基础文件名与 .json/.txt/.md 扩展名，上限 256 KiB。 */
+export function validatePluginDownloadInput(params: Record<string, unknown>): {
+  filename: string
+  content: string
+  mimeType: PluginDownloadMimeType
+} {
+  const rawFilename = typeof params.filename === "string" ? params.filename.trim() : ""
+  if (
+    !rawFilename ||
+    rawFilename.length > 120 ||
+    rawFilename.startsWith(".") ||
+    rawFilename.includes("/") ||
+    rawFilename.includes("\\") ||
+    rawFilename.includes("..") ||
+    /[:*?"<>|]/.test(rawFilename) ||
+    hasControlChar(rawFilename)
+  ) {
+    throw { code: "INVALID_PARAMS" as BridgeErrorCode, message: "filename must be a safe basename without path separators" }
+  }
+  const lower = rawFilename.toLowerCase()
+  const matchedExt = PLUGIN_DOWNLOAD_ALLOWED_EXTENSIONS.find((ext) => lower.endsWith(ext))
+  if (!matchedExt) {
+    throw { code: "INVALID_PARAMS" as BridgeErrorCode, message: "filename extension must be .json, .txt, or .md" }
+  }
+  if (typeof params.content !== "string") {
+    throw { code: "INVALID_PARAMS" as BridgeErrorCode, message: "content must be a string" }
+  }
+  if (measureUtf8Bytes(params.content) > PLUGIN_UI_MAX_PAYLOAD_BYTES) {
+    throw { code: "PAYLOAD_TOO_LARGE" as BridgeErrorCode, message: "download content exceeds 256 KiB limit" }
+  }
+  let mimeType: PluginDownloadMimeType
+  if (params.mimeType === undefined) {
+    mimeType =
+      matchedExt === ".json"
+        ? "application/json"
+        : matchedExt === ".md"
+          ? "text/markdown"
+          : "text/plain"
+  } else if (typeof params.mimeType === "string" && PLUGIN_DOWNLOAD_ALLOWED_MIMES.has(params.mimeType)) {
+    mimeType = params.mimeType as PluginDownloadMimeType
+  } else {
+    throw { code: "INVALID_PARAMS" as BridgeErrorCode, message: "unsupported mimeType for downloadFile" }
+  }
+  return { filename: rawFilename, content: params.content, mimeType }
+}
+
+/** 校验插件侧 ui.copyText 参数：上限 256 KiB。 */
+export function validatePluginCopyText(params: Record<string, unknown>): string {
+  if (typeof params.text !== "string") {
+    throw { code: "INVALID_PARAMS" as BridgeErrorCode, message: "text must be a string" }
+  }
+  if (measureUtf8Bytes(params.text) > PLUGIN_UI_MAX_PAYLOAD_BYTES) {
+    throw { code: "PAYLOAD_TOO_LARGE" as BridgeErrorCode, message: "copyText exceeds 256 KiB limit" }
+  }
+  return params.text
 }
 
 function defaultMapError(err: unknown): {
@@ -215,6 +298,34 @@ export function createPluginHostBridge(
         description: typeof p.description === "string" ? p.description : undefined,
         confirmText: typeof p.confirmText === "string" ? p.confirmText : undefined,
       })
+    }
+    if (method === "ui.copyText") {
+      if (!options.context.grantedCapabilities.includes("ui:notify")) {
+        throw {
+          code: "PERMISSION_DENIED" as BridgeErrorCode,
+          message: 'ui.copyText requires capability "ui:notify"',
+        }
+      }
+      const text = validatePluginCopyText(p)
+      if (!options.uiHandlers.copyText) {
+        throw { code: "NOT_FOUND" as BridgeErrorCode, message: "copyText is not available" }
+      }
+      await options.uiHandlers.copyText(text)
+      return null
+    }
+    if (method === "ui.downloadFile") {
+      if (!options.context.grantedCapabilities.includes("ui:notify")) {
+        throw {
+          code: "PERMISSION_DENIED" as BridgeErrorCode,
+          message: 'ui.downloadFile requires capability "ui:notify"',
+        }
+      }
+      const validated = validatePluginDownloadInput(p)
+      if (!options.uiHandlers.downloadFile) {
+        throw { code: "NOT_FOUND" as BridgeErrorCode, message: "downloadFile is not available" }
+      }
+      await options.uiHandlers.downloadFile(validated)
+      return null
     }
     if (method === "ui.openFile") {
       const relPath = typeof p.relPath === "string" ? p.relPath : ""
@@ -445,6 +556,10 @@ export interface RcodesPluginApiV1 {
     getMessages(groupId: string, opts?: { limit?: number }): Promise<Array<{ id: string; sender: string; senderBotId?: string; text: string; createdAt: string }>>;
     postMessage(groupId: string, input: { text: string }): Promise<{ messageId: string }>;
     listDeliverables(groupId: string): Promise<Array<{ name: string; sizeBytes: number; updatedAt: string }>>;
+    exportTemplate(groupId: string): Promise<{ template: Record<string, unknown>; markdownText: string; sanitization: { redactedCount: number; findings: Array<Record<string, unknown>> } }>;
+    getCloneResources(): Promise<{ providers: Array<Record<string, unknown>>; existingBots: Array<Record<string, unknown>>; existingGroupNames: string[]; limits: Record<string, number> }>;
+    previewImport(input: { template?: Record<string, unknown>; templateJson?: string; overrides?: Record<string, unknown> }): Promise<Record<string, unknown>>;
+    importTemplate(input: { template?: Record<string, unknown>; templateJson?: string; overrides?: Record<string, unknown>; clientRequestId: string; confirmedByUser: true }): Promise<Record<string, unknown>>;
   };
 
   readonly agents: {
@@ -462,6 +577,8 @@ export interface RcodesPluginApiV1 {
     getContext(): Promise<{ theme: "light" | "dark"; themeTokens?: Record<string, string>; locale: string; initialPayload?: unknown }>;
     notify(input: { level: "info" | "success" | "warning" | "error"; message: string }): Promise<void>;
     confirm(input: { title: string; description?: string; confirmText?: string }): Promise<boolean>;
+    copyText(text: string): Promise<void>;
+    downloadFile(input: { filename: string; content: string; mimeType?: "application/json" | "text/plain" | "text/markdown" }): Promise<void>;
     openFile(relPath: string, opts?: { viewerId?: string }): Promise<void>;
     openPanel(panelId: string, payload?: unknown): Promise<void>;
     runCommand(commandId: string, args?: unknown): Promise<void>;

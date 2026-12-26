@@ -16,7 +16,7 @@ export const OFFLINE_VIEWER_HEADER_CSP =
 
 export const SANDBOX_BUNDLE_CACHE_MAX_ENTRIES = 16;
 export const SANDBOX_BUNDLE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-const BOOTSTRAP_VERSION = "rcodex-host-bridge/v1:4";
+const BOOTSTRAP_VERSION = "rcodex-host-bridge/v1:5";
 
 export interface BuiltViewerBundle {
   html: string;
@@ -52,10 +52,10 @@ get slotId(){return C.slotId||"";},
 get grantedCapabilities(){return ob((C.grantedCapabilities||[]).slice());},
 workspace:ob({getActive:function(){return ca("workspace.getActive");},listDir:function(r){return ca("workspace.listDir",{relPath:r});},readFile:function(r,o){return ca("workspace.readFile",mg({relPath:r},o));},writeFile:function(r,c,o){return ca("workspace.writeFile",mg({relPath:r,content:c},o));},gitStatus:function(){return ca("workspace.gitStatus");},gitDiff:function(o){return ca("workspace.gitDiff",o);},gitLog:function(o){return ca("workspace.gitLog",o);}}),
 sessions:ob({list:function(o){return ca("sessions.list",o);},getMessages:function(s,o){return ca("sessions.getMessages",mg({sessionId:s},o));},create:function(i){return ca("sessions.create",i);},sendMessage:function(s,i){return ca("sessions.sendMessage",mg({sessionId:s},i));}}),
-botgroups:ob({list:function(){return ca("botgroups.list");},listBots:function(o){return ca("botgroups.listBots",o);},getMessages:function(g,o){return ca("botgroups.getMessages",mg({groupId:g},o));},postMessage:function(g,i){return ca("botgroups.postMessage",mg({groupId:g},i));},listDeliverables:function(g){return ca("botgroups.listDeliverables",{groupId:g});}}),
+botgroups:ob({list:function(){return ca("botgroups.list");},listBots:function(o){return ca("botgroups.listBots",o);},getMessages:function(g,o){return ca("botgroups.getMessages",mg({groupId:g},o));},postMessage:function(g,i){return ca("botgroups.postMessage",mg({groupId:g},i));},listDeliverables:function(g){return ca("botgroups.listDeliverables",{groupId:g});},exportTemplate:function(g){return ca("botgroups.exportTemplate",{groupId:g});},getCloneResources:function(){return ca("botgroups.getCloneResources");},previewImport:function(i){return ca("botgroups.previewImport",i);},importTemplate:function(i){return ca("botgroups.importTemplate",i);}}),
 agents:ob({listModels:function(){return ca("agents.listModels");},invoke:function(i){return ca("agents.invoke",i);}}),
 telemetry:ob({getRecentRequests:function(o){return ca("telemetry.getRecentRequests",o);},getLive:function(o){return ca("telemetry.getLive",o);},getSummary:function(o){return ca("telemetry.getSummary",o);},getQuotas:function(o){return ca("telemetry.getQuotas",o);}}),
-ui:ob({getContext:function(){return wr().then(function(){return {theme:C.theme||"dark",locale:C.locale||"zh-CN",initialPayload:C.initialPayload};});},notify:function(i){return ca("ui.notify",i);},confirm:function(i){return ca("ui.confirm",i);},openFile:function(r,o){return ca("ui.openFile",mg({relPath:r},o));},openPanel:function(p,a){return ca("ui.openPanel",{panelId:p,payload:a});},runCommand:function(c,a){return ca("ui.runCommand",{commandId:c,args:a});}}),
+ui:ob({getContext:function(){return wr().then(function(){return {theme:C.theme||"dark",locale:C.locale||"zh-CN",initialPayload:C.initialPayload};});},notify:function(i){return ca("ui.notify",i);},confirm:function(i){return ca("ui.confirm",i);},copyText:function(t){return ca("ui.copyText",{text:t});},downloadFile:function(i){return ca("ui.downloadFile",i);},openFile:function(r,o){return ca("ui.openFile",mg({relPath:r},o));},openPanel:function(p,a){return ca("ui.openPanel",{panelId:p,payload:a});},runCommand:function(c,a){return ca("ui.runCommand",{commandId:c,args:a});}}),
 storage:ob({get:function(k){return ca("storage.get",{key:k});},set:function(k,v){return ca("storage.set",{key:k,value:v});},delete:function(k){return ca("storage.delete",{key:k});},listKeys:function(){return ca("storage.listKeys");},getPublicSettings:function(){return ca("storage.getPublicSettings");}}),
 network:ob({fetch:function(i){return ca("network.fetch",i);}}),
 events:ob({on:function(ev,fn){if(typeof fn!=="function")return function(){};if(!L[ev])L[ev]=[];L[ev].push(fn);return function(){var a=L[ev];if(!a)return;var i=a.indexOf(fn);if(i>=0)a.splice(i,1);};}})

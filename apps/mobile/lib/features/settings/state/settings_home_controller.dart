@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../di/app_scope.dart';
+import '../../usage/leaderboard/data/leaderboard_repository.dart';
 import '../../../utils/view_controller.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../../../models/app_cache_usage.dart';
@@ -165,17 +166,29 @@ class SettingsHomeController extends ViewController
   }
 
   void exitDemo() {
+    deps.leaderboardRepository.clearIdentity(
+      LeaderboardRepository.identityKey(
+        namespaceId: namespace.id,
+        config: config,
+      ),
+    );
     DemoModeConfig.setDemoActive(false);
     deps.demoGateway.reset();
   }
 
   Future<void> removeNamespace() async {
     if (removingNamespace) return;
+    final oldIdKey = LeaderboardRepository.identityKey(
+      namespaceId: namespace.id,
+      config: config,
+    );
     try {
       update(() {
         removingNamespace = true;
       });
       final next = await namespaceRepository.removeActive();
+      deps.leaderboardRepository.clearIdentity(oldIdKey);
+      unawaited(deps.leaderboardAvatarService.clearAll());
       if (!mounted) return;
       handleNamespaceChanged(next);
     } finally {

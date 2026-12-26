@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 2,
+  "pluginApi": 1,
+  "id": "rcodex.botgroup-cloner",
+  "name": "协作群克隆",
+  "version": "1.0.0",
+  "description": "一键导出脱敏协作群模板，支持同机克隆与跨机导入重建协作群。",
+  "defaultEnabled": false,
+  "engines": {
+    "gateway": ">=2.2.0"
+  },
+  "profile": "sandboxed-ui",
+  "capabilities": [
+    "botgroup:read",
+    "botgroup:write",
+    "ui:notify"
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "cloner",
+        "title": "群聊克隆",
+        "icon": "copy",
+        "logo": "./icon.svg",
+        "location": "page",
+        "placement": "sidebar.nav",
+        "allowedPlacements": [
+          "sidebar.nav",
+          "workspace.header",
+          "status.bar"
+        ],
+        "openMode": "page",
+        "displayMode": "icon-label",
+        "entry": "./panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "rcodex.botgroup-cloner.open",
+        "title": "打开协作群克隆",
+        "when": "always",
+        "handler": "panel:cloner"
+      }
+    ]
+  }
+}
