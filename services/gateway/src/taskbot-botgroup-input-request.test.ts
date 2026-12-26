@@ -16,6 +16,19 @@ import { summarizeGroupLiveActivities } from "./botgroup/botgroup-queue-view.js"
 import { handleBotGroupRoute } from "./botgroup/botgroup-route.js";
 import { BotGroupService } from "./botgroup/botgroup-service.js";
 
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 3000,
+  intervalMs = 10,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  assert.ok(await predicate(), `waitFor timed out after ${timeoutMs}ms`);
+}
+
 function makePendingInput(id: string, sessionId: string, summary = "请确认发布环境"): InputRequest {
   return {
     id,
@@ -178,8 +191,8 @@ test("TaskBot 对话与任务支持 waiting_input、防错 ID 误清、三套 re
     // 1. 主对话发起回合后触发 input-requested（带额外 answers 时也应被剥离/脱敏）
     const started = await service.sendChatMessage("input-bot", { content: "帮我检查部署选项" });
     assert.equal(started.deliveredMode, "started");
-    await new Promise((r) => setTimeout(r, 20));
-    const chatSessionId = [...sessions.sessions.keys()][0]!;
+    await waitFor(async () => Boolean((await service.getPrimaryChatView("input-bot")).thread.sessionId));
+    const chatSessionId = (await service.getPrimaryChatView("input-bot")).thread.sessionId!;
 
     const req1 = makePendingInput("in_chat_1", chatSessionId, "请选择目标环境");
     req1.questions[0]!.isSecret = true;
@@ -189,7 +202,11 @@ test("TaskBot 对话与任务支持 waiting_input、防错 ID 误清、三套 re
       sessionId: chatSessionId,
       payload: { sessionId: chatSessionId, request: req1 },
     });
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(
+      async () =>
+        (await service.getBotPublicViewWithRuntime("input-bot"))?.stats.pendingInputCount === 1 &&
+        (await service.getPrimaryChatView("input-bot")).thread.status === "waiting_input",
+    );
 
     const botWaiting = await service.getBotPublicViewWithRuntime("input-bot");
     assert.equal(botWaiting?.stats.pendingInputCount, 1);
@@ -245,7 +262,11 @@ test("TaskBot 对话与任务支持 waiting_input、防错 ID 误清、三套 re
     assert.equal((okChatRes?.body as { ok: boolean; request: InputRequest }).ok, true);
     assert.equal((okChatRes?.body as { request: InputRequest }).request.status, "submitted");
 
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(
+      async () =>
+        (await service.getPrimaryChatView("input-bot")).thread.pendingInput === undefined &&
+        (await service.getBotPublicViewWithRuntime("input-bot"))?.stats.pendingInputCount === 0,
+    );
     const afterResolveView = await service.getPrimaryChatView("input-bot");
     assert.equal(afterResolveView.thread.pendingInput, undefined);
     assert.equal(afterResolveView.thread.status, "running");
@@ -258,7 +279,7 @@ test("TaskBot 对话与任务支持 waiting_input、防错 ID 误清、三套 re
       sessionId: chatSessionId,
       payload: { sessionId: chatSessionId, request: req2 },
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(async () => (await service.getPrimaryChatView("input-bot")).thread.pendingInput?.id === "in_chat_2");
     await service.interruptChatThread("input-bot");
     const afterInterrupt = await service.getPrimaryChatView("input-bot");
     assert.equal(afterInterrupt.thread.status, "idle");
@@ -271,15 +292,15 @@ test("TaskBot 对话与任务支持 waiting_input、防错 ID 误清、三套 re
       mode: "direct",
       trigger: "console",
     });
-    await new Promise((r) => setTimeout(r, 30));
-    const taskSessionId = [...sessions.sessions.keys()].find((sid) => sid !== chatSessionId)!;
+    await waitFor(async () => Boolean((await store.getTask("input-bot", createdTask.task.id))?.activeSessionId));
+    const taskSessionId = (await store.getTask("input-bot", createdTask.task.id))!.activeSessionId!;
     const taskReq = makePendingInput("in_task_1", taskSessionId, "请选择任务模式");
     sessions.emit({
       type: "input-requested",
       sessionId: taskSessionId,
       payload: { sessionId: taskSessionId, request: taskReq },
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(async () => (await store.getTask("input-bot", createdTask.task.id))?.status === "waiting_input");
 
     const waitingTask = await store.getTask("input-bot", createdTask.task.id);
     assert.equal(waitingTask?.status, "waiting_input");
@@ -309,7 +330,9 @@ test("TaskBot 对话与任务支持 waiting_input、防错 ID 误清、三套 re
       sessionId: taskSessionId,
       payload: { sessionId: taskSessionId, request: makePendingInput("in_task_zombie", taskSessionId) },
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(
+      async () => (await store.getTask("input-bot", createdTask.task.id))?.pendingInput?.id === "in_task_zombie",
+    );
     await store.updateChatThread("input-bot", "primary", (t) => ({
       ...t,
       status: "waiting_input",
@@ -329,9 +352,10 @@ test("TaskBot 对话与任务支持 waiting_input、防错 ID 误清、三套 re
     await service.waitForIdle();
   } finally {
     await service.interruptChatThread("input-bot").catch(() => undefined);
+    await waitFor(() => !service.isBotBusy("input-bot")).catch(() => undefined);
     await service.waitForIdle().catch(() => undefined);
     service.close();
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -348,6 +372,7 @@ test("BotGroup 运行时 waiting_input/pendingInputCount、与 ask_user 隔离�
     sessions,
     validateWorkspacePath: () => {},
   });
+  let groupAId: string | undefined;
 
   try {
     await taskBotStore.createBot({ id: "lead-bot", name: "产品经理", workspacePath: tempDir });
@@ -356,6 +381,7 @@ test("BotGroup 运行时 waiting_input/pendingInputCount、与 ask_user 隔离�
       workspacePath: tempDir,
       members: [{ botId: "lead-bot", role: "lead", handle: "pm" }],
     });
+    groupAId = groupA.id;
     const groupB = await service.createGroup({
       name: "群B",
       workspacePath: tempDir,
@@ -375,8 +401,8 @@ test("BotGroup 运行时 waiting_input/pendingInputCount、与 ask_user 隔离�
 
     // 预置群A历史 pendingAsk，验证运行时 input-requested 与 ask_user 完全分层不覆盖
     await service.sendGroupMessage(groupA.id, { content: "@pm 请开始分析" });
-    await new Promise((r) => setTimeout(r, 40));
-    const groupSessionId = [...sessions.sessions.keys()][0]!;
+    await waitFor(async () => (await service.getTimeline(groupA.id)).liveActivities.some((a) => Boolean(a.sessionId)));
+    const groupSessionId = (await service.getTimeline(groupA.id)).liveActivities[0]!.sessionId!;
 
     const groupReq = makePendingInput("in_group_1", groupSessionId, "需要确认测试范围");
     sessions.emit({
@@ -384,7 +410,9 @@ test("BotGroup 运行时 waiting_input/pendingInputCount、与 ask_user 隔离�
       sessionId: groupSessionId,
       payload: { sessionId: groupSessionId, request: groupReq },
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(
+      async () => (await service.getTimeline(groupA.id)).liveActivities[0]?.status === "waiting_input",
+    );
 
     const timeline = await service.getTimeline(groupA.id);
     assert.equal(timeline.liveActivities.length, 1);
@@ -454,13 +482,17 @@ test("BotGroup 运行时 waiting_input/pendingInputCount、与 ask_user 隔离�
         request: makePendingInput("in_group_2", groupSessionId, "中断清理测试"),
       },
     });
-    await new Promise((r) => setTimeout(r, 15));
+    await waitFor(async () => (await service.getGroup(groupA.id))?.stats.pendingInputCount === 1);
     assert.equal((await service.getGroup(groupA.id))?.stats.pendingInputCount, 1);
     await service.interruptGroup(groupA.id);
     assert.equal((await service.getGroup(groupA.id))?.stats.pendingInputCount, 0);
     assert.equal((await service.getTimeline(groupA.id)).liveActivities.length, 0);
   } finally {
+    if (groupAId) {
+      await service.interruptGroup(groupAId).catch(() => undefined);
+    }
     service.dispose();
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await new Promise((r) => setTimeout(r, 30));
+    await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
