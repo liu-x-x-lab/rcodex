@@ -29,6 +29,7 @@ import '../theme/app_theme_tokens.dart';
 import '../widgets/app_floating_app_bar.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/provider_quota_summary_sheet.dart';
+import '../widgets/settings/account_profile_sheets.dart';
 import '../widgets/settings_scaffold.dart';
 import '../widgets/settings_segmented_control.dart';
 import '../widgets/settings_surface.dart';
@@ -399,31 +400,27 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
       return;
     }
     if (_boardCtrl.freezing) return;
-    final confirmed = await showDialog<bool>(
+    final freeze = _boardCtrl.board?.me?.rankStatus.freeze;
+    final remaining = freeze?.quotaRemaining ?? 0;
+    final total = freeze?.quotaTotal ?? 2;
+    final confirmed = await showSettingsConfirmDialog(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: Text(dialogCtx.tr('启用休假冻结')),
-        content: Text(
-          dialogCtx.tr('启用休假冻结后将立即消耗 1 天配额（24 小时内保护连胜不断签），且不可撤销。'),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: Text(dialogCtx.tr('取消')),
-          ),
-          FilledButton(
-            key: const ValueKey('leaderboard-freeze-confirm-btn'),
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: Text(dialogCtx.tr('确认启用')),
-          ),
-        ],
-      ),
+      title: context.tr('休假冻结'),
+      message:
+          '${LeaderboardText.freezeQuotaBalance(remaining, total)}\n'
+          '${context.tr('暂停保级倒计时和降段 24 小时。确认后立即扣除一天，不可撤回。')}',
+      confirmLabel: context.tr('确认冻结'),
+      cancelLabel: context.tr('取消'),
+      icon: Icons.ac_unit_rounded,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     final res = await _boardCtrl.freezeRank();
     if (!mounted) return;
     if (res.ok) {
-      AppToast.showSuccess(context, context.tr('已启用休假冻结，连胜将在 24 小时内受保护'));
+      AppToast.showSuccess(
+        context,
+        context.tr('已开启休假冻结，保级倒计时已暂停 24 小时'),
+      );
     } else if (res.errorMessage != null) {
       AppToast.showError(context, res.errorMessage!);
     }
@@ -434,11 +431,14 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
       AppToast.show(context, context.tr('演示模式下暂不可用，连接网关后即可使用'));
       return;
     }
+    final me = _boardCtrl.board?.me ?? _profileCtrl.latestBoardProbe?.me;
     final joined = await showLeaderboardOptInSheet(
       context,
       controller: _profileCtrl,
       accountDisplayName:
           _profileCtrl.currentPublicDisplayName ?? _accountDisplayName,
+      simulatedRank: me?.simulatedRank,
+      beatPercent: me?.beatPercent,
     );
     if (mounted && joined == true) {
       AppToast.showSuccess(context, context.tr('已加入公开榜'));
@@ -451,6 +451,19 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
       controller: _profileCtrl,
       accountDisplayName:
           _profileCtrl.currentPublicDisplayName ?? _accountDisplayName,
+      config: widget.config,
+      accountProfileStore: _accountProfileStore,
+      onOpenAccountProfile: () {
+        unawaited(
+          openAccountProfile(
+            context,
+            config: widget.config,
+            namespaceId: widget.namespaceId,
+            initialProfile: _accountProfileStore.profileFor(widget.config),
+            store: _accountProfileStore,
+          ),
+        );
+      },
     );
   }
 

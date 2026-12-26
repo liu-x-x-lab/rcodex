@@ -33,12 +33,19 @@ const Map<String, String> leaderboardEnglish = <String, String>{
       'Only your leaderboard profile and aggregated usage are public. You can opt out anytime.',
   '暂停保级倒计时和降段 24 小时。确认后立即扣除一天，不可撤回。':
       'Pauses demotion countdown for 24 hours. Uses 1 freeze day immediately and cannot be undone.',
-  '启用休假冻结': 'Activate Rank Freeze',
-  '启用休假冻结后将立即消耗 1 天配额（24 小时内保护连胜不断签），且不可撤销。':
-      'Uses 1 freeze day immediately to protect your streak for 24 hours. This cannot be undone.',
-  '确认启用': 'Confirm',
   '确认冻结': 'Confirm Freeze',
-  '已启用休假冻结，连胜将在 24 小时内受保护': 'Rank freeze active for the next 24 hours',
+  '已开启休假冻结，保级倒计时已暂停 24 小时':
+      'Rank freeze active. Demotion countdown paused for 24 hours.',
+  '倒计时已暂停': 'Countdown paused',
+  '段位标准': 'Tier Standards',
+  '修改昵称将同步更新账号昵称与公开榜单展示。':
+      'Updating your nickname also updates your account display name.',
+  '暂无符合条件的徽章': 'No matching badges',
+  '初始段位': 'Starting Tier',
+  '≥ 5B · 前 45%': '≥ 5B · Top 45%',
+  '≥ 15B · 前 18%': '≥ 15B · Top 18%',
+  '≥ 40B · 前 5%': '≥ 40B · Top 5%',
+  '≥ 100B · 前 1% · 前 10 名': '≥ 100B · Top 1% · Top 10',
   '已同步最新榜单数据': 'Leaderboard synced',
   '未在当前周期公开榜前 100 名中找到你': 'You are not in the top 100 for this period',
   '返回个人统计': 'Back to Personal',
@@ -235,6 +242,44 @@ abstract final class LeaderboardText {
 
   static String freezeButtonLabel(int quota) {
     return AppText.isCurrentEnglish ? 'Freeze ($quota)' : '休假冻结 ($quota)';
+  }
+
+  static String freezeQuotaBalance(int remaining, int total) {
+    return AppText.isCurrentEnglish
+        ? 'Remaining this month: $remaining / $total d'
+        : '本月剩余 $remaining / $total 天';
+  }
+
+  static String tierRollingSummary(int rolling7dTokens, double? percentileTop) {
+    final tokensLabel = formatTokens(rolling7dTokens);
+    if (percentileTop == null) {
+      return AppText.isCurrentEnglish ? '7d $tokensLabel' : '近 7 天 $tokensLabel';
+    }
+    final pct = percentileTopLabel(percentileTop);
+    return AppText.isCurrentEnglish
+        ? '7d $tokensLabel · $pct'
+        : '近 7 天 $tokensLabel · $pct';
+  }
+
+  static String nextTierGapLabel(int gapTokens) {
+    final formatted = formatTokens(gapTokens);
+    return AppText.isCurrentEnglish
+        ? '$formatted to next tier'
+        : '距下一段还差 $formatted';
+  }
+
+  static String warningGapTokensLabel(int gapTokens) {
+    final formatted = formatTokens(gapTokens);
+    return AppText.isCurrentEnglish ? 'Gap $formatted' : '差额 $formatted';
+  }
+
+  static String cacheHitLabel(int? cachePercent) {
+    final hit = cachePercent == null ? '--' : '$cachePercent%';
+    return AppText.isCurrentEnglish ? 'Hit $hit' : '命中 $hit';
+  }
+
+  static String streakShortLabel(int streak) {
+    return AppText.isCurrentEnglish ? '${streak}d' : '$streak 天';
   }
 
   static String remainingHoursMinutes(int ms) {

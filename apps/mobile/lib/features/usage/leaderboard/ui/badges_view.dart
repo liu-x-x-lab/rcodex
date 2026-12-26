@@ -140,7 +140,7 @@ class LeaderboardBadgesView extends StatelessWidget {
             ? 3
             : 2;
         final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final tileHeight = math.max(156.0, 114.0 + 44.0 * textScale);
+        final tileHeight = math.max(164.0, 122.0 + 44.0 * textScale);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -190,7 +190,7 @@ class LeaderboardBadgesView extends StatelessWidget {
                 child: Column(
                   children: <Widget>[
                     Text(
-                      context.tr('暂未解锁徽章'),
+                      context.tr('暂无符合条件的徽章'),
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         color: tokens.textPrimary,
                         fontWeight: FontWeight.w600,
@@ -226,13 +226,14 @@ class LeaderboardBadgesView extends StatelessWidget {
                       _BadgeGridCard(
                         key: ValueKey('badge-card-${badge.id}'),
                         id: badge.id,
-                        title: LeaderboardText.badgeName(
-                          badge.id,
-                          fallback: badge.name,
-                        ),
-                        subtitle: badge.stage > 0
-                            ? '${_numeral(badge.stage)} · ${badge.progressLabel}'
-                            : badge.progressLabel,
+                        title: badge.stage > 0
+                            ? '${LeaderboardText.badgeName(badge.id, fallback: badge.name)} ${_numeral(badge.stage)}'
+                            : LeaderboardText.badgeName(
+                                badge.id,
+                                fallback: badge.name,
+                              ),
+                        subtitle: badge.progressLabel,
+                        progressRatio: badge.progressRatio,
                         stage: badge.stage,
                         unlocked: badge.unlocked,
                         equipped: badge.equipped,
@@ -267,6 +268,7 @@ class LeaderboardBadgesView extends StatelessWidget {
                           fallback: badge.name,
                         ),
                         subtitle: badge.progress.label,
+                        progressRatio: badge.unlocked ? 1.0 : badge.progress.ratio,
                         stage: badge.unlocked ? 1 : 0,
                         unlocked: badge.unlocked,
                         equipped: badge.equipped,
@@ -310,6 +312,7 @@ class _BadgeGridCard extends StatelessWidget {
     required this.id,
     required this.title,
     required this.subtitle,
+    required this.progressRatio,
     required this.stage,
     required this.unlocked,
     required this.equipped,
@@ -322,6 +325,7 @@ class _BadgeGridCard extends StatelessWidget {
   final String id;
   final String title;
   final String subtitle;
+  final double progressRatio;
   final int stage;
   final bool unlocked;
   final bool equipped;
@@ -385,6 +389,20 @@ class _BadgeGridCard extends StatelessWidget {
                           ),
                         ),
                       ],
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: progressRatio.clamp(0.0, 1.0),
+                          minHeight: 2.5,
+                          backgroundColor: tokens.surfaceSoft,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            unlocked
+                                ? brandDot
+                                : tokens.textMuted.withValues(alpha: 0.45),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),

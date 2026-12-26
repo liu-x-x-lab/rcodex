@@ -55,9 +55,15 @@ class LeaderboardCrownStrip extends StatelessWidget {
             separatorBuilder: (_, _) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
               final crown = crowns[index];
-              final topHolder = crown.holders.isNotEmpty
-                  ? crown.holders.first
-                  : null;
+              LeaderboardCrownHolderModel? topHolder;
+              for (final holder in crown.holders) {
+                if (holder.isMe) {
+                  topHolder = holder;
+                  break;
+                }
+              }
+              topHolder ??=
+                  crown.holders.isNotEmpty ? crown.holders.first : null;
               final holding = crown.myHistory?.holding == true;
               final title = LeaderboardText.crownName(
                 crown.id,
@@ -89,14 +95,27 @@ class LeaderboardCrownStrip extends StatelessWidget {
                                 ),
                                 const Spacer(),
                                 if (holding)
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    margin: const EdgeInsets.only(top: 4),
-                                    decoration: BoxDecoration(
-                                      color: brandDot,
-                                      shape: BoxShape.circle,
-                                    ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          color: brandDot,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        context.tr('持有中'),
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: brandDot,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                               ],
                             ),

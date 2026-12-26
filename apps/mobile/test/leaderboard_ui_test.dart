@@ -628,14 +628,16 @@ void main() {
     // 等待 600ms 一次性高亮定时器自然结束
     await tester.pump(const Duration(milliseconds: 650));
 
-    // 点击休假冻结 -> 二次确认弹窗 -> 确认启用
+    // 点击休假冻结 -> 二次确认弹窗展示余额与保级暂停语义 -> 确认冻结
     final freezeBtn = find.byKey(const ValueKey('leaderboard-freeze-btn'));
     await tester.ensureVisible(freezeBtn);
     await tester.pumpAndSettle();
     await tester.tap(freezeBtn);
     await tester.pumpAndSettle();
-    expect(find.text('启用休假冻结'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('leaderboard-freeze-confirm-btn')));
+    expect(find.text('休假冻结'), findsOneWidget);
+    expect(find.textContaining('本月剩余 2 / 2 天'), findsOneWidget);
+    expect(find.textContaining('暂停保级倒计时和降段 24 小时'), findsOneWidget);
+    await tester.tap(find.text('确认冻结'));
     await tester.pumpAndSettle();
     expect(freezeCalls, 1);
     // 等待 AppToast 2s 计时器自然关闭
@@ -683,6 +685,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('leaderboard-private-join-btn')));
     await tester.pumpAndSettle();
+
+    // 私有态模拟排名软底激励条可见，且文案不含「缩略图」技术味词汇
+    expect(
+      find.byKey(const ValueKey('opt-in-simulated-rank-banner')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('缩略图'), findsNothing);
 
     // 默认昵称「管理员」自动展开输入框
     final field = find.byKey(const ValueKey('opt-in-nickname-field'));
@@ -1010,6 +1019,176 @@ void main() {
     expect(completed?.avatarVersion, 2);
     expect(leaderboardUploadCalls, 2);
     ctrl2.dispose();
+  });
+
+  testWidgets('走查补修专项：6 阶段位表、公开设置内联报错与更换头像、我标签 AA 对比度及王冠优先展示本人', (
+    tester,
+  ) async {
+    final boardPayload = _boardJson(
+      publicOptIn: true,
+      myRank: 2,
+      freezeActive: true,
+    );
+    // 注入保级预警（冻结中显示倒计时已暂停 + 差额）与第 2 席位本人王冠
+    ((boardPayload['me'] as Map<String, dynamic>)['rankStatus']
+        as Map<String, dynamic>)['warning'] = <String, dynamic>{
+      'active': true,
+      'remainingMs': 3600000,
+      'gapTokens': 5000000,
+    };
+    boardPayload['crowns'] = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'id': 'crown_weekly_consul',
+        'name': '周榜执政',
+        'seats': 3,
+        'ruleText': '本周前 3 名持有',
+        'holders': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'slot': 1,
+            'displayName': 'OtherOne',
+            'avatarMode': 'initial',
+            'isMe': false,
+            'metricValue': 90000000,
+            'metricLabel': '90.0M',
+          },
+          <String, dynamic>{
+            'slot': 2,
+            'displayName': 'AliceDev',
+            'avatarMode': 'initial',
+            'isMe': true,
+            'metricValue': 52000000,
+            'metricLabel': '52.0M',
+          },
+        ],
+        'myHistory': <String, dynamic>{
+          'holding': true,
+          'heldCount': 1,
+          'bestDays': 3,
+        },
+      },
+    ];
+
+    final client = MockClient((req) async {
+      if (req.url.path == '/console-api/leaderboard') {
+        return _utf8Json(boardPayload);
+      }
+      if (req.url.path == '/console-api/leaderboard/profile' &&
+          req.method == 'PATCH') {
+        return _utf8Json(
+          <String, dynamic>{'error': 'bad_request', 'message': '昵称不可用'},
+          status: 400,
+        );
+      }
+      if (req.url.path == '/console-api/leaderboard/badges') {
+        return _utf8Json(_badgesJson());
+      }
+      return _utf8Json(<String, dynamic>{
+        'enabled': true,
+        'lockedByEnv': false,
+        'tokenReportIntervalMinutes': 60,
+      });
+    });
+
+    final repo = LeaderboardRepository(gatewayApi: GatewayApi(environment: _TestEnv(client)));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppThemeFactory.warmPaper(),
+        home: TokenUsageDashboardScreen(
+          namespaceId: 'ns-polish',
+          config: _kTestConfig,
+          service: _fakeUsageService(),
+          leaderboardRepository: repo,
+          leaderboardAvatarService: LeaderboardAvatarService(),
+          badgeCatalog: catalog,
+          initialTab: TokenUsageDashboardTab.leaderboard,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // P1-2: 状态卡补全近 7 天、距下一段差额、冻结态暂停预警
+    expect(find.textContaining('近 7 天'), findsWidgets);
+    expect(find.textContaining('距下一段还差'), findsOneWidget);
+    expect(find.textContaining('倒计时已暂停'), findsOneWidget);
+    expect(find.textContaining('差额 5.0M'), findsOneWidget);
+
+    // P2-3: 王冠带优先展示第 2 席位本人 + 持有中标签
+    expect(find.text('持有中'), findsOneWidget);
+    expect(find.text('AliceDev · 52.0M'), findsOneWidget);
+
+    // P1-5: 「我」标签实底高对比度 (>= 4.5:1)
+    final meBadge = find.byKey(const ValueKey('leaderboard-me-badge'));
+    expect(meBadge, findsOneWidget);
+    final meContainer = tester.widget<Container>(meBadge);
+    final bg = (meContainer.decoration! as BoxDecoration).color!;
+    final meText = tester.widget<Text>(
+      find.descendant(of: meBadge, matching: find.byType(Text)),
+    );
+    final fg = meText.style!.color!;
+    final l1 = fg.computeLuminance() + 0.05;
+    final l2 = bg.computeLuminance() + 0.05;
+    final contrast = l1 > l2 ? l1 / l2 : l2 / l1;
+    expect(contrast, greaterThanOrEqualTo(4.5));
+
+    // P1-3: 点击段位区弹出段位标准表（6 阶 + 当前高亮）
+    await tester.tap(find.text('首席').first);
+    await tester.pumpAndSettle();
+    final tierTable = find.byKey(const ValueKey('tier-standards-table'));
+    expect(tierTable, findsOneWidget);
+    expect(find.text('段位标准'), findsOneWidget);
+    expect(
+      find.descendant(of: tierTable, matching: find.text('启程')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tierTable, matching: find.text('奇点')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tierTable, matching: find.text('当前')),
+      findsOneWidget,
+    );
+    Navigator.of(tester.element(find.text('段位标准'))).pop();
+    await tester.pumpAndSettle();
+
+    // P1-4: 公开设置 Sheet 展示头像/更换头像，改昵称失败显示顶部内联错误 + PopScope 拦截
+    await tester.tap(find.byKey(const ValueKey('leaderboard-settings-button')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings-leaderboard-profile-avatar')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings-leaderboard-change-avatar-btn')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('settings-leaderboard-rename-btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('settings-leaderboard-rename-field')),
+      'NewNick99',
+    );
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('settings-leaderboard-rename-save-btn')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings-rename-inline-error')),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('未保存的修改'), findsOneWidget);
+    await tester.tap(find.text('放弃离开'));
+    await tester.pumpAndSettle();
+
+    // P2-2: 成就馆进化主章罗马数字紧跟主标题
+    await tester.tap(find.text('成就馆'));
+    await tester.pumpAndSettle();
+    expect(find.text('算力熔炉 IV'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

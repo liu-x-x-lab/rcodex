@@ -156,6 +156,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         accountDisplayName: _c.accountProfileStore
             .profileFor(_c.config)
             .effectiveDisplayName,
+        config: _c.config,
+        accountProfileStore: _c.accountProfileStore,
+        onOpenAccountProfile: () => unawaited(_openProfile()),
       );
     } finally {
       controller.dispose();

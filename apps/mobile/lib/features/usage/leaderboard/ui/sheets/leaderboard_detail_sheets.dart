@@ -402,6 +402,19 @@ Future<void> showLeaderboardTierSheet(
             ),
             const SizedBox(height: 16),
             Text(
+              sheetCtx.tr('段位标准'),
+              style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _TierStandardsTable(
+              currentTierId: rankStatus.tierId,
+              catalog: catalog,
+            ),
+            const SizedBox(height: 16),
+            Text(
               sheetCtx.tr('赛季最高段位'),
               style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
                 color: tokens.textMuted,
@@ -758,6 +771,138 @@ class _HonorMiniItem extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TierStandardEntry {
+  const _TierStandardEntry(this.id, this.ruleKey);
+
+  final String id;
+  final String ruleKey;
+}
+
+const List<_TierStandardEntry> _kTierStandards = <_TierStandardEntry>[
+  _TierStandardEntry('tier_origin', '初始段位'),
+  _TierStandardEntry('tier_craftsman_ti', '≥ 1B'),
+  _TierStandardEntry('tier_artisan_bronze', '≥ 5B · 前 45%'),
+  _TierStandardEntry('tier_chief_obsidian', '≥ 15B · 前 18%'),
+  _TierStandardEntry('tier_grandmaster_vermilion', '≥ 40B · 前 5%'),
+  _TierStandardEntry('tier_singularity_gold', '≥ 100B · 前 1% · 前 10 名'),
+];
+
+class _TierStandardsTable extends StatelessWidget {
+  const _TierStandardsTable({
+    required this.currentTierId,
+    this.catalog,
+  });
+
+  final String currentTierId;
+  final LeaderboardBadgeCatalog? catalog;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appThemeTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final brandDot = isDark ? const Color(0xFFF06440) : const Color(0xFFC24120);
+
+    return ClipRRect(
+      key: const ValueKey('tier-standards-table'),
+      borderRadius: BorderRadius.circular(14),
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: tokens.surfaceSoft),
+        child: Column(
+          children: <Widget>[
+            for (var i = 0; i < _kTierStandards.length; i += 1) ...[
+              if (i > 0)
+                Divider(height: 0.5, thickness: 0.5, color: tokens.border),
+              Builder(
+                builder: (context) {
+                  final item = _kTierStandards[i];
+                  final isCurrent = item.id == currentTierId;
+                  final name = LeaderboardText.tierName(item.id);
+                  return Container(
+                    color: isCurrent
+                        ? Color.alphaBlend(
+                            brandDot.withValues(alpha: 0.10),
+                            tokens.surfaceSoft,
+                          )
+                        : null,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        LeaderboardBadgeSculpture(
+                          id: item.id,
+                          name: name,
+                          size: 24,
+                          catalog: catalog,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          name,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight:
+                                isCurrent ? FontWeight.w700 : FontWeight.w600,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        if (isCurrent) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: brandDot,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              context.tr('当前'),
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? tokens.onDarkAction
+                                    : Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            context.tr(item.ruleKey),
+                            textAlign: TextAlign.end,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: isCurrent
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: isCurrent
+                                  ? tokens.textPrimary
+                                  : tokens.textSecondary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

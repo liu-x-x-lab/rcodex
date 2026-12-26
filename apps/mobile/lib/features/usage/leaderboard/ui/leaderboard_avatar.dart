@@ -1,20 +1,28 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:rcodex_protocol/models/auth_config.dart';
 import 'package:rcodex_protocol/models/leaderboard_board.dart';
 import 'package:rcodex_protocol/models/leaderboard_honors.dart';
+import 'package:rcodex_protocol/models/taskbot.dart';
+import 'package:rcodex_protocol/models/taskbot_worklog.dart';
 
+import '../../../../di/app_scope.dart';
+import '../../../../services/bot_avatar_cache_service.dart';
+import '../../../../services/gateway_api.dart';
 import '../../../../theme/app_theme_tokens.dart';
+import '../../../../widgets/taskbots/taskbot_avatar.dart';
 import '../data/leaderboard_avatar_service.dart';
 
-/// 排行榜人物正圆形头像（Top 1~3 配 1.5dp 哑光金属细环，custom 仅走严格代理校验缓存）。
+/// 排行榜人物正圆形头像（Top 1~3 配 1.5dp 哑光金属细环；支持 custom 代理缓存、preset 预设缓存与首字母回退）。
 class LeaderboardDeveloperAvatar extends StatefulWidget {
   const LeaderboardDeveloperAvatar({
     super.key,
     required this.identity,
     required this.config,
     required this.avatarService,
+    this.presetCacheService,
     this.size = 34,
     this.rank,
   });
@@ -22,6 +30,7 @@ class LeaderboardDeveloperAvatar extends StatefulWidget {
   final LeaderboardIdentityModel identity;
   final AuthConfig config;
   final LeaderboardAvatarService avatarService;
+  final BotAvatarCacheService? presetCacheService;
   final double size;
   final int? rank;
 
@@ -34,6 +43,15 @@ class _LeaderboardDeveloperAvatarState
     extends State<LeaderboardDeveloperAvatar> {
   Uint8List? _bytes;
   String? _loadedHash;
+  bool _presetFetchTriggered = false;
+
+  BotAvatarCacheService? _resolvePresetCache() {
+    return widget.presetCacheService ??
+        context
+            .getInheritedWidgetOfExactType<AppScope>()
+            ?.dependencies
+            .botAvatarCache;
+  }
 
   @override
   void initState() {
@@ -47,14 +65,59 @@ class _LeaderboardDeveloperAvatarState
     if (oldWidget.identity.avatarHash != widget.identity.avatarHash ||
         oldWidget.identity.avatarUrl != widget.identity.avatarUrl ||
         oldWidget.identity.avatarMode != widget.identity.avatarMode ||
+        oldWidget.identity.avatarPresetId != widget.identity.avatarPresetId ||
         oldWidget.config.baseUrl != widget.config.baseUrl ||
         oldWidget.config.activeRemoteNodeId !=
             widget.config.activeRemoteNodeId) {
+      _presetFetchTriggered = false;
       _resolveAvatar();
     }
   }
 
+  TaskBotPresetAvatarModel? _findPreset(BotAvatarCacheService? cache) {
+    final presetId = widget.identity.avatarPresetId?.trim();
+    if (cache == null || presetId == null || presetId.isEmpty) return null;
+    final list = cache.peekPresetAvatars(widget.config);
+    if (list == null) return null;
+    for (final item in list) {
+      if (item.id == presetId) return item;
+    }
+    return null;
+  }
+
   void _resolveAvatar() {
+    if (widget.identity.avatarMode == LeaderboardAvatarMode.preset) {
+      if (_bytes != null || _loadedHash != null) {
+        setState(() {
+          _bytes = null;
+          _loadedHash = null;
+        });
+      }
+      final cache = _resolvePresetCache();
+      final presetId = widget.identity.avatarPresetId?.trim();
+      if (cache != null &&
+          presetId != null &&
+          presetId.isNotEmpty &&
+          !widget.config.isDemo &&
+          !_presetFetchTriggered &&
+          _findPreset(cache) == null) {
+        _presetFetchTriggered = true;
+        unawaited(
+          cache
+              .getPresetAvatars(
+                widget.config,
+                loader: () =>
+                    const GatewayApi().fetchTaskBotPresetAvatars(widget.config),
+              )
+              .then((_) {
+                if (mounted) setState(() {});
+              })
+              .catchError((_) {}),
+        );
+      }
+      return;
+    }
+
     if (widget.identity.avatarMode != LeaderboardAvatarMode.custom ||
         widget.identity.validatedAvatarProxyPath == null) {
       if (_bytes != null || _loadedHash != null) {
@@ -108,11 +171,32 @@ class _LeaderboardDeveloperAvatarState
     final initial = _initialLetter(widget.identity.displayName);
 
     Widget inner;
-    final bytes = _bytes;
-    if (bytes != null) {
+    if (widget.identity.avatarMode == LeaderboardAvatarMode.preset) {
+      final cache = _resolvePresetCache();
+      final matched = _findPreset(cache);
+      if (matched != null && cache != null) {
+        inner = ClipOval(
+          child: TaskBotAvatar(
+            key: ValueKey('leaderboard-preset-avatar-${matched.id}'),
+            avatar: TaskBotAvatarConfig(
+              mascot: matched.mascot,
+              accessory: matched.accessory,
+              palette: matched.palette,
+              mediaUrl: matched.mediaUrl,
+              mediaKind: 'image',
+            ),
+            size: widget.size,
+            authConfig: widget.config,
+            cacheService: cache,
+          ),
+        );
+      } else {
+        inner = _initialCircle(tokens, initial);
+      }
+    } else if (_bytes != null) {
       inner = ClipOval(
         child: Image.memory(
-          bytes,
+          _bytes!,
           width: widget.size,
           height: widget.size,
           fit: BoxFit.cover,

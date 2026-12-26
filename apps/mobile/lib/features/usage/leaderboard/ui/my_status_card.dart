@@ -246,7 +246,7 @@ class LeaderboardMyStatusCard extends StatelessWidget {
                                 color: tokens.textPrimary,
                               ),
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(4),
                               child: LinearProgressIndicator(
@@ -260,6 +260,40 @@ class LeaderboardMyStatusCard extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            const SizedBox(height: 5),
+                            Text(
+                              LeaderboardText.tierRollingSummary(
+                                rs.rolling7dTokens,
+                                rs.percentileTop,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: tokens.textSecondary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            if (rs.nextTierGapTokens != null &&
+                                rs.nextTierGapTokens! > 0) ...[
+                              const SizedBox(height: 1),
+                              Text(
+                                LeaderboardText.nextTierGapLabel(
+                                  rs.nextTierGapTokens!,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: tokens.textMuted,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -295,24 +329,32 @@ class LeaderboardMyStatusCard extends StatelessWidget {
           if (warning != null && warning.active) ...[
             const SizedBox(height: 10),
             Container(
+              key: const ValueKey('leaderboard-rank-warning-bar'),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: Color.alphaBlend(tokens.warningSoft, tokens.surface),
+                color: Color.alphaBlend(
+                  freeze.active ? tokens.infoSoft : tokens.warningSoft,
+                  tokens.surface,
+                ),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
                 children: <Widget>[
                   Icon(
-                    Icons.warning_amber_rounded,
+                    freeze.active
+                        ? Icons.pause_circle_outline_rounded
+                        : Icons.warning_amber_rounded,
                     size: 16,
-                    color: tokens.warning,
+                    color: freeze.active ? tokens.info : tokens.warning,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '${context.tr('保级预警')} · ${LeaderboardText.remainingHoursMinutes(warning.remainingMs)}',
+                      freeze.active
+                          ? '${context.tr('保级预警')} · ${context.tr('倒计时已暂停')}${warning.gapTokens > 0 ? ' · ${LeaderboardText.warningGapTokensLabel(warning.gapTokens)}' : ''}'
+                          : '${context.tr('保级预警')} · ${LeaderboardText.remainingHoursMinutes(warning.remainingMs)}${warning.gapTokens > 0 ? ' · ${LeaderboardText.warningGapTokensLabel(warning.gapTokens)}' : ''}',
                       style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: tokens.warning,
+                        color: freeze.active ? tokens.info : tokens.warning,
                         fontWeight: FontWeight.w600,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -323,9 +365,15 @@ class LeaderboardMyStatusCard extends StatelessWidget {
             ),
           ],
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          Divider(
+            height: 0.5,
+            thickness: 0.5,
+            color: tokens.border.withValues(alpha: 0.55),
+          ),
+          const SizedBox(height: 12),
 
-          // 中段（排名主行，与上方休假冻结共享右对齐轴）
+          // 中段（排名主行，与上方休假冻结共享右对齐轴，垂直居中对齐）
           KeyedSubtree(
             key: rankRowAnchorKey,
             child: LayoutBuilder(
@@ -335,8 +383,7 @@ class LeaderboardMyStatusCard extends StatelessWidget {
                     MediaQuery.textScalerOf(context).scale(1) >= 1.35;
                 final rankCluster = Row(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
                     Text(
                       me.rank != null ? '#${me.rank}' : '--',

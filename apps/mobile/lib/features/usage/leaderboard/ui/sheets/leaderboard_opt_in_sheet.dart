@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:rcodex_protocol/models/leaderboard_settings.dart';
 
 import '../../../../../l10n/app_text.dart';
+import '../../../../../l10n/domains/leaderboard_translations.dart';
 import '../../../../../theme/app_theme_tokens.dart';
 import '../../../../../widgets/app_modal_bottom_sheet.dart';
 import '../../state/public_profile_controller.dart';
@@ -11,6 +12,8 @@ Future<bool?> showLeaderboardOptInSheet(
   BuildContext context, {
   required LeaderboardPublicProfileController controller,
   required String accountDisplayName,
+  int? simulatedRank,
+  double? beatPercent,
 }) {
   return showAppModalBottomSheet<bool>(
     context: context,
@@ -20,6 +23,8 @@ Future<bool?> showLeaderboardOptInSheet(
     builder: (sheetCtx) => _LeaderboardOptInSheetBody(
       controller: controller,
       accountDisplayName: accountDisplayName,
+      simulatedRank: simulatedRank,
+      beatPercent: beatPercent,
     ),
   );
 }
@@ -28,10 +33,14 @@ class _LeaderboardOptInSheetBody extends StatefulWidget {
   const _LeaderboardOptInSheetBody({
     required this.controller,
     required this.accountDisplayName,
+    this.simulatedRank,
+    this.beatPercent,
   });
 
   final LeaderboardPublicProfileController controller;
   final String accountDisplayName;
+  final int? simulatedRank;
+  final double? beatPercent;
 
   @override
   State<_LeaderboardOptInSheetBody> createState() =>
@@ -161,6 +170,56 @@ class _LeaderboardOptInSheetBodyState
                 color: tokens.textSecondary,
               ),
             ),
+            if (!widget.controller.publicOptIn &&
+                (widget.simulatedRank ??
+                        widget.controller.latestBoardProbe?.me?.simulatedRank) !=
+                    null) ...[
+              const SizedBox(height: 12),
+              Builder(
+                builder: (context) {
+                  final simRank =
+                      widget.simulatedRank ??
+                      widget.controller.latestBoardProbe!.me!.simulatedRank!;
+                  final beat =
+                      widget.beatPercent ??
+                      widget.controller.latestBoardProbe?.me?.beatPercent;
+                  return Container(
+                    key: const ValueKey('opt-in-simulated-rank-banner'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceSoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.emoji_events_outlined,
+                          size: 16,
+                          color: tokens.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${context.tr('模拟排名')} #$simRank${beat != null ? ' · ${LeaderboardText.beatPercentLabel(beat)}' : ''}',
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  color: tokens.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
             if (_inlineError != null) ...[
               const SizedBox(height: 12),
               Container(
@@ -257,7 +316,7 @@ class _LeaderboardOptInSheetBodyState
               ),
               const SizedBox(height: 4),
               Text(
-                context.tr('修改昵称将同步更新账号昵称；头像将同步裁剪后的缩略图。'),
+                context.tr('修改昵称将同步更新账号昵称与公开榜单展示。'),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: tokens.textMuted,
                 ),

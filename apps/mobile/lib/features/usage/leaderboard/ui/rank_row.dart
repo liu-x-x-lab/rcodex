@@ -144,14 +144,18 @@ class LeaderboardRankRow extends StatelessWidget {
                                     if (row.isMe) ...[
                                       const SizedBox(width: 5),
                                       Container(
+                                        key: const ValueKey(
+                                          'leaderboard-me-badge',
+                                        ),
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 5,
+                                          horizontal: 6,
                                           vertical: 1.5,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: brandDot.withValues(
-                                            alpha: 0.14,
-                                          ),
+                                          // 实底 + 高对比度前景字，满足亮/暗双主题 WCAG AA >= 4.5:1
+                                          color: isDark
+                                              ? brandDot
+                                              : const Color(0xFFC24120),
                                           borderRadius: BorderRadius.circular(
                                             5,
                                           ),
@@ -161,7 +165,9 @@ class LeaderboardRankRow extends StatelessWidget {
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w700,
-                                            color: brandDot,
+                                            color: isDark
+                                                ? tokens.onDarkAction
+                                                : Colors.white,
                                           ),
                                         ),
                                       ),
@@ -199,16 +205,31 @@ class LeaderboardRankRow extends StatelessWidget {
                               runSpacing: 4,
                               children: <Widget>[
                                 _buildHonorGroup(context, isNarrow),
-                                Text(
-                                  LeaderboardText.cacheAndStreak(
-                                    cachePercent: cachePercent,
-                                    streak: row.streakDays,
+                                Text.rich(
+                                  TextSpan(
+                                    children: <InlineSpan>[
+                                      TextSpan(
+                                        text: LeaderboardText.cacheHitLabel(
+                                          cachePercent,
+                                        ),
+                                        style: TextStyle(
+                                          color: efficiencyColor,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text:
+                                            ' · ${LeaderboardText.streakShortLabel(row.streakDays)}',
+                                        style: TextStyle(
+                                          color: tokens.textMuted,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  style: TextStyle(
+                                  style: const TextStyle(
                                     fontSize: 11.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: efficiencyColor,
-                                    fontFeatures: const [
+                                    fontFeatures: <FontFeature>[
                                       FontFeature.tabularFigures(),
                                     ],
                                   ),
