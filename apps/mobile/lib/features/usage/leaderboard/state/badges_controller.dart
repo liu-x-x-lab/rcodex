@@ -42,6 +42,21 @@ class LeaderboardBadgesController extends ChangeNotifier {
   String? errorMessage;
   bool telemetryDisabled = false;
   bool updatingPins = false;
+  bool dirty = false;
+  bool _active = false;
+  bool _loadedOnce = false;
+
+  /// 标记成就馆 Tab 当前是否处于前台可见态；切入时若已失效则自动强刷。
+  void setActive(bool active) {
+    if (_disposed) return;
+    _active = active;
+    if (active && (!_loadedOnce || dirty)) {
+      _loadedOnce = true;
+      final force = dirty;
+      dirty = false;
+      unawaited(load(forceRefresh: force));
+    }
+  }
 
   int _loadSeq = 0;
   int _pinVersion = 0;
@@ -78,6 +93,8 @@ class LeaderboardBadgesController extends ChangeNotifier {
 
   Future<void> load({bool forceRefresh = false}) async {
     if (_disposed) return;
+    _loadedOnce = true;
+    dirty = false;
     final seq = ++_loadSeq;
     if (showcase == null) {
       status = LeaderboardLoadStatus.loading;
@@ -243,7 +260,13 @@ class LeaderboardBadgesController extends ChangeNotifier {
       case LeaderboardInvalidationKind.profileChanged:
       case LeaderboardInvalidationKind.telemetryEnabled:
       case LeaderboardInvalidationKind.synced:
-        break;
+        dirty = true;
+        if (_active) {
+          dirty = false;
+          unawaited(load(forceRefresh: true));
+        } else {
+          _notify();
+        }
     }
   }
 

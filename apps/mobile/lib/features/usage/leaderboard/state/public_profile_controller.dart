@@ -17,6 +17,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
     required this.config,
     required this.repository,
     this.onAccountProfileMayHaveChanged,
+    this.onJoinedPublicLeaderboard,
     this.onUnauthorized,
   }) {
     _invalidationSub = repository.invalidations.listen(_handleInvalidation);
@@ -28,6 +29,7 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
   final AuthConfig config;
   final LeaderboardRepository repository;
   final Future<void> Function()? onAccountProfileMayHaveChanged;
+  final Future<void> Function()? onJoinedPublicLeaderboard;
   final VoidCallback? onUnauthorized;
 
   StreamSubscription<LeaderboardInvalidationEvent>? _invalidationSub;
@@ -205,6 +207,9 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       if (_disposed) return (ok: true, errorMessage: null);
       if (patch.displayName != null) {
         await onAccountProfileMayHaveChanged?.call().catchError((_) {});
+      }
+      if (onJoinedPublicLeaderboard != null) {
+        unawaited(onJoinedPublicLeaderboard!.call().catchError((_) {}));
       }
       await loadSettings(forceRefresh: true);
       return (ok: true, errorMessage: null);
@@ -400,15 +405,17 @@ class LeaderboardPublicProfileController extends ChangeNotifier {
       if (_disposed) return;
       reportSettings = report;
       if (report.enabled) {
-        latestBoardProbe = await repository
-            .fetchBoard(
-              idKey: identityKey,
-              config: config,
-              period: LeaderboardPeriod.today,
-              page: 1,
-              forceRefresh: true,
-            )
-            .catchError((_) => latestBoardProbe!);
+        try {
+          latestBoardProbe = await repository.fetchBoard(
+            idKey: identityKey,
+            config: config,
+            period: LeaderboardPeriod.today,
+            page: 1,
+            forceRefresh: true,
+          );
+        } catch (_) {
+          // 即使回读榜单失败且 latestBoardProbe 为空，仍需向用户提示部分成功状态。
+        }
         if (latestBoardProbe?.me?.publicOptIn != true) {
           partialNotice = '匿名统计已开启，但公开加入未完成；可保留昵称直接重试。';
         }

@@ -529,6 +529,134 @@ void main() {
     );
     expect(second.uploaded, isFalse);
     expect(uploadCalls, 1);
+    // P1-3c: 默认装配磁盘缓存目录提供器
+    expect(service2.cacheDirectoryProvider, isNotNull);
+  });
+
+  test('P1-1 失效事件驱动榜单与成就馆按可见态立即刷新或切入强刷', () async {
+    var boardLoads = 0;
+    var badgesLoads = 0;
+    final client = MockClient((req) async {
+      if (req.url.path == '/console-api/leaderboard') {
+        boardLoads += 1;
+        return _jsonRes(_boardJson());
+      }
+      if (req.url.path == '/console-api/leaderboard/badges') {
+        badgesLoads += 1;
+        return _jsonRes(_showcaseJson());
+      }
+      if (req.url.path == '/console-api/leaderboard/profile') {
+        return _jsonRes(<String, dynamic>{
+          'ok': true,
+          'publicOptIn': true,
+          'displayName': 'AliceRenamed',
+        });
+      }
+      return _jsonRes(<String, dynamic>{
+        'enabled': true,
+        'lockedByEnv': false,
+        'tokenReportIntervalMinutes': 60,
+      });
+    });
+
+    final repo = LeaderboardRepository(
+      gatewayApi: GatewayApi(environment: _TestEnv(client)),
+    );
+    final idKey = LeaderboardRepository.identityKey(
+      namespaceId: 'ns-invalidation',
+      config: _cfg,
+    );
+    final boardCtrl = LeaderboardBoardController(
+      identityKey: idKey,
+      config: _cfg,
+      repository: repo,
+    );
+    final badgesCtrl = LeaderboardBadgesController(
+      identityKey: idKey,
+      config: _cfg,
+      repository: repo,
+    );
+
+    // 榜单前台可见，成就馆后台不可见
+    boardCtrl.setActive(true);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(boardLoads, 1);
+    expect(badgesLoads, 0);
+
+    // 触发资料更新失效：前台榜单立刻刷新，后台成就馆置 dirty
+    await repo.patchProfile(
+      idKey: idKey,
+      config: _cfg,
+      input: const LeaderboardProfilePatchInput(displayName: 'AliceRenamed'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(boardLoads, 2);
+    expect(badgesCtrl.dirty, isTrue);
+    expect(badgesLoads, 0);
+
+    // 切入成就馆 -> 按 dirty 自动强刷
+    badgesCtrl.setActive(true);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(badgesLoads, 1);
+    expect(badgesCtrl.dirty, isFalse);
+
+    boardCtrl.dispose();
+    badgesCtrl.dispose();
+    repo.dispose();
+  });
+
+  test('P1-2 首次加入部分失败且回读榜单再失败时，仍正确写入 partialNotice 不抛空断言', () async {
+    var reportCalls = 0;
+    final client = MockClient((req) async {
+      if (req.url.path == '/console-api/usage-report') {
+        reportCalls += 1;
+        // 首次为关闭，部分失败后回读变为已开启
+        return _jsonRes(<String, dynamic>{
+          'enabled': reportCalls > 1,
+          'lockedByEnv': false,
+          'tokenReportIntervalMinutes': 60,
+        });
+      }
+      if (req.url.path == '/console-api/leaderboard/profile') {
+        return _jsonRes(<String, dynamic>{'error': 'upstream_fail'}, 502);
+      }
+      if (req.url.path == '/console-api/leaderboard') {
+        return _jsonRes(<String, dynamic>{'error': 'board_down'}, 503);
+      }
+      return _jsonRes(<String, dynamic>{}, 404);
+    });
+
+    final repo = LeaderboardRepository(
+      gatewayApi: GatewayApi(environment: _TestEnv(client)),
+    );
+    final idKey = LeaderboardRepository.identityKey(
+      namespaceId: 'ns-partial',
+      config: _cfg,
+    );
+    final ctrl = LeaderboardPublicProfileController(
+      namespaceId: 'ns-partial',
+      identityKey: idKey,
+      config: _cfg,
+      repository: repo,
+    );
+
+    await ctrl.loadSettings();
+    expect(ctrl.telemetryEnabled, isFalse);
+    expect(ctrl.latestBoardProbe, isNull);
+
+    final res = await ctrl.joinLeaderboard(
+      displayName: 'NewHandle',
+      originalAccountName: '管理员',
+      enableTelemetryIfNeeded: true,
+    );
+    expect(res.ok, isFalse);
+    expect(ctrl.telemetryEnabled, isTrue);
+    expect(ctrl.latestBoardProbe, isNull);
+    expect(ctrl.partialNotice, isNotNull);
+    expect(ctrl.partialNotice, contains('匿名统计已开启'));
+
+    ctrl.dispose();
+    repo.dispose();
   });
 }
 

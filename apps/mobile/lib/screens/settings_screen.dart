@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_text.dart';
+import '../models/account_profile.dart';
 import '../models/gateway_namespace.dart';
 import '../theme/app_theme_tokens.dart';
 import '../widgets/account_avatar.dart';
@@ -148,6 +149,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
       identityKey: idKey,
       config: _c.config,
       repository: _c.deps.leaderboardRepository,
+      onAccountProfileMayHaveChanged: () async {
+        await _c.accountProfileStore.ensureLoaded(
+          _c.config,
+          forceRefresh: true,
+        );
+      },
+      onJoinedPublicLeaderboard: () async {
+        if (_c.config.isDemo) return;
+        final profile = _c.accountProfileStore.profileFor(_c.config);
+        if (profile.avatarMode != AccountAvatarMode.custom) return;
+        final mediaPath = profile.resolvedAvatarMediaPath;
+        if (mediaPath == null || mediaPath.isEmpty) return;
+        final bytes = await _c.deps.botAvatarCache.loadCachedMediaBytes(
+          mediaPath,
+        );
+        if (!mounted || bytes == null || bytes.isEmpty) return;
+        final initialWriteGen = _c.deps.leaderboardRepository
+            .currentWriteGeneration(idKey);
+        final res = await _c.deps.leaderboardAvatarService
+            .syncAccountAvatarThumbnail(
+              identityKey: idKey,
+              config: _c.config,
+              profile: profile,
+              sourceBytes: bytes,
+              telemetryEnabled: true,
+              lockedByEnv: false,
+              isPublicOptIn: true,
+              isStillCurrent: () =>
+                  mounted &&
+                  _c.deps.leaderboardRepository.currentWriteGeneration(idKey) ==
+                      initialWriteGen &&
+                  _c.accountProfileStore.profileFor(_c.config).avatarVersion ==
+                      profile.avatarVersion,
+            );
+        if (res.uploaded && mounted) {
+          _c.deps.leaderboardRepository.notifyAvatarSynced(idKey);
+        }
+      },
     );
     try {
       await showLeaderboardSettingsSheet(

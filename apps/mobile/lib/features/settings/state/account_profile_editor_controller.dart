@@ -225,35 +225,34 @@ class AccountProfileEditorController extends ViewController {
       return;
     }
 
-    bool isStillCurrent() {
-      final latest = store.profileFor(config);
-      return latest.username == uploadedProfile.username &&
-          latest.avatarVersion == uploadedProfile.avatarVersion &&
-          latest.avatarMode == AccountAvatarMode.custom;
-    }
-
-    if (!isStillCurrent()) return;
-
     final idKey = LeaderboardRepository.identityKey(
       namespaceId: namespaceId ?? '',
       config: config,
     );
+    final initialWriteGen = repo.currentWriteGeneration(idKey);
+
+    bool isStillCurrent() {
+      final latest = store.profileFor(config);
+      return latest.username == uploadedProfile.username &&
+          latest.avatarVersion == uploadedProfile.avatarVersion &&
+          latest.avatarMode == AccountAvatarMode.custom &&
+          repo.currentWriteGeneration(idKey) == initialWriteGen;
+    }
+
+    if (!isStillCurrent()) return;
+
     try {
       final report = await repo.fetchUsageReport(idKey: idKey, config: config);
       if (!isStillCurrent() || !report.enabled || report.lockedByEnv) return;
 
-      final board =
-          repo.peekBoard(
-            idKey: idKey,
-            period: LeaderboardPeriod.today,
-            page: 1,
-          ) ??
-          await repo.fetchBoard(
-            idKey: idKey,
-            config: config,
-            period: LeaderboardPeriod.today,
-            page: 1,
-          );
+      // 直接走带 30s TTL 与 single-flight 的 fetchBoard，禁止读取可能过期的 peekBoard。
+      final board = await repo.fetchBoard(
+        idKey: idKey,
+        config: config,
+        period: LeaderboardPeriod.today,
+        page: 1,
+        forceRefresh: false,
+      );
       if (!isStillCurrent() || board.me?.publicOptIn != true) return;
 
       final result = await avatarService.syncAccountAvatarThumbnail(

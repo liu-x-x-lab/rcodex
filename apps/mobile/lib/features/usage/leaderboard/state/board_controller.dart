@@ -62,6 +62,21 @@ class LeaderboardBoardController extends ChangeNotifier {
   bool syncing = false;
   bool freezing = false;
   bool locatingMe = false;
+  bool dirty = false;
+  bool _active = false;
+  bool _loadedOnce = false;
+
+  /// 标记排行榜 Tab 当前是否处于前台可见态；切入时若已失效则自动强刷。
+  void setActive(bool active) {
+    if (_disposed) return;
+    _active = active;
+    if (active && (!_loadedOnce || dirty)) {
+      _loadedOnce = true;
+      final force = dirty;
+      dirty = false;
+      unawaited(load(forceRefresh: force));
+    }
+  }
 
   /// 使用绝对截止时间计算冷却倒计时，应用恢复时重新计算，严禁每秒发请求。
   DateTime? _cooldownUntil;
@@ -92,6 +107,8 @@ class LeaderboardBoardController extends ChangeNotifier {
 
   Future<void> load({bool forceRefresh = false}) async {
     if (_disposed) return;
+    _loadedOnce = true;
+    dirty = false;
     final seq = ++_loadSeq;
     final currentPeriod = period;
     final currentPage = page;
@@ -397,7 +414,13 @@ class LeaderboardBoardController extends ChangeNotifier {
       case LeaderboardInvalidationKind.profileChanged:
       case LeaderboardInvalidationKind.telemetryEnabled:
       case LeaderboardInvalidationKind.synced:
-        break;
+        dirty = true;
+        if (_active) {
+          dirty = false;
+          unawaited(load(forceRefresh: true));
+        } else {
+          _notify();
+        }
     }
   }
 

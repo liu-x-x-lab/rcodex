@@ -2,6 +2,7 @@ import 'inline_image_loader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../di/service_registry.dart';
+import '../features/usage/leaderboard/data/leaderboard_avatar_service.dart';
 import '../models/app_cache_usage.dart';
 import 'attachment_file_cache_service.dart';
 import 'bot_avatar_cache_service.dart';
@@ -26,6 +27,7 @@ class AppCacheManagementService implements AppCacheManagement {
     AttachmentFileCacheService? attachmentCache,
     BotAvatarCacheService? avatarCache,
     ExternalFaviconCacheService? faviconCache,
+    LeaderboardAvatarService? leaderboardAvatarCache,
     Future<SharedPreferences> Function()? preferencesProvider,
     DateTime Function()? clock,
   }) : _imageCache = imageCache ?? ServiceRegistry.generatedImageCache,
@@ -33,6 +35,8 @@ class AppCacheManagementService implements AppCacheManagement {
            attachmentCache ?? ServiceRegistry.attachmentFileCache,
        _avatarCache = avatarCache ?? ServiceRegistry.botAvatarCache,
        _faviconCache = faviconCache ?? ServiceRegistry.externalFaviconCache,
+       _leaderboardAvatarCache =
+           leaderboardAvatarCache ?? ServiceRegistry.leaderboardAvatarService,
        _preferencesProvider =
            preferencesProvider ?? SharedPreferences.getInstance,
        _clock = clock ?? DateTime.now;
@@ -43,6 +47,7 @@ class AppCacheManagementService implements AppCacheManagement {
   final GeneratedImageCacheService _imageCache;
   final BotAvatarCacheService _avatarCache;
   final ExternalFaviconCacheService _faviconCache;
+  final LeaderboardAvatarService _leaderboardAvatarCache;
   final Future<SharedPreferences> Function() _preferencesProvider;
   final DateTime Function() _clock;
 
@@ -104,6 +109,7 @@ class AppCacheManagementService implements AppCacheManagement {
         _attachmentCache.clearAll(),
         _avatarCache.clearAll(),
         _faviconCache.clearAll(),
+        _leaderboardAvatarCache.clearAll(),
       ]);
     });
   }

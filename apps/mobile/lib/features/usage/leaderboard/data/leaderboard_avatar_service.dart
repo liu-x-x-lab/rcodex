@@ -24,7 +24,7 @@ typedef LeaderboardAvatarFetcher =
 class LeaderboardAvatarService {
   LeaderboardAvatarService({
     GatewayApi? gatewayApi,
-    this.cacheDirectoryProvider,
+    Future<Directory> Function()? cacheDirectoryProvider,
     LeaderboardThumbnailEncoder? thumbnailEncoder,
     this.avatarFetcher,
     this.maxMemoryEntries = 64,
@@ -32,7 +32,13 @@ class LeaderboardAvatarService {
     this.maxDiskBytes = 4 * 1024 * 1024,
     this.maxConcurrentDownloads = 4,
   }) : _gatewayApi = gatewayApi ?? const GatewayApi(),
+       cacheDirectoryProvider =
+           cacheDirectoryProvider ?? _defaultCacheDirectoryProvider,
        _thumbnailEncoder = thumbnailEncoder ?? defaultEncode96PngThumbnail;
+
+  static Future<Directory> _defaultCacheDirectoryProvider() async {
+    return Directory.systemTemp;
+  }
 
   static const int maxSourceImageBytes = 2 * 1024 * 1024;
   static const int maxThumbnailBytes = 32768;
@@ -339,26 +345,26 @@ class LeaderboardAvatarService {
     return isPng || isJpeg || isWebp;
   }
 
-  /// 使用 dart:ui 居中正方形裁切并重绘为 96×96 无 EXIF PNG（超出 32 KiB 降级 64×64，仍超限返回 null）。
+  /// 使用 dart:ui 先读元数据拦截超分辨率图，再居中正方形裁切重绘为 96×96 无 EXIF PNG（超 32 KiB 降级 64×64）。
   static Future<({Uint8List bytes, String contentType})?>
   defaultEncode96PngThumbnail(Uint8List sourceBytes) async {
     if (!isSupportedRasterSource(sourceBytes)) return null;
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
     ui.Image? decoded;
     try {
-      codec = await ui.instantiateImageCodec(
-        sourceBytes,
-        targetWidth: null,
-        targetHeight: null,
-      );
-      final frame = await codec.getNextFrame();
-      decoded = frame.image;
-      if (decoded.width <= 0 ||
-          decoded.height <= 0 ||
-          decoded.width > maxDecodeEdgePx ||
-          decoded.height > maxDecodeEdgePx) {
+      buffer = await ui.ImmutableBuffer.fromUint8List(sourceBytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      if (descriptor.width <= 0 ||
+          descriptor.height <= 0 ||
+          descriptor.width > maxDecodeEdgePx ||
+          descriptor.height > maxDecodeEdgePx) {
         return null;
       }
+      codec = await descriptor.instantiateCodec();
+      final frame = await codec.getNextFrame();
+      decoded = frame.image;
 
       final srcEdge = math.min(decoded.width, decoded.height).toDouble();
       final srcLeft = (decoded.width - srcEdge) / 2;
@@ -394,6 +400,8 @@ class LeaderboardAvatarService {
     } finally {
       decoded?.dispose();
       codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
     }
   }
 }

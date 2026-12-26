@@ -338,60 +338,130 @@ class LeaderboardBadgeCatalog {
   }
 }
 
-/// 有界解析图 LRU 缓存（上限 48 项，淘汰即 dispose 显式持有的 Picture）。
+/// 带引用计数的缓存 Picture 句柄，避免 LRU 淘汰时误销毁仍在屏组件持有的 ui.Picture。
+class LeaderboardPictureHandle {
+  LeaderboardPictureHandle._(this.key, this.info);
+
+  final String key;
+  final PictureInfo info;
+  int _refCount = 0;
+  bool _evicted = false;
+  bool _disposed = false;
+
+  int get refCount => _refCount;
+  bool get isEvicted => _evicted;
+  bool get isDisposed => _disposed;
+
+  void _retain() {
+    assert(!_disposed, 'Cannot retain a disposed LeaderboardPictureHandle');
+    _refCount += 1;
+  }
+
+  /// 释放一份持有引用；若句柄已从缓存淘汰且无剩余持有者则立即销毁底层 Picture。
+  void release() {
+    if (_refCount > 0) _refCount -= 1;
+    if (_refCount == 0 && _evicted && !_disposed) {
+      _disposeNow();
+    }
+  }
+
+  void _markEvicted() {
+    _evicted = true;
+    if (_refCount == 0 && !_disposed) {
+      _disposeNow();
+    }
+  }
+
+  void _disposeNow() {
+    if (_disposed) return;
+    _disposed = true;
+    info.picture.dispose();
+  }
+}
+
+/// 有界解析图 LRU 缓存（上限 48 项；采用引用计数延迟释放，杜绝渲染期 Use-After-Free）。
 class LeaderboardPictureCache {
   LeaderboardPictureCache({this.maxEntries = 48});
 
   final int maxEntries;
-  final LinkedHashMap<String, PictureInfo> _entries =
-      LinkedHashMap<String, PictureInfo>();
-  final Map<String, Future<PictureInfo>> _inFlight =
-      <String, Future<PictureInfo>>{};
+  final LinkedHashMap<String, LeaderboardPictureHandle> _entries =
+      LinkedHashMap<String, LeaderboardPictureHandle>();
+  final Map<String, Future<LeaderboardPictureHandle>> _inFlight =
+      <String, Future<LeaderboardPictureHandle>>{};
 
   int get length => _entries.length;
+
+  /// 同步命中并增加 1 次引用计数；调用方必须在换 key 或 dispose 时调用 handle.release()。
+  LeaderboardPictureHandle? acquireSync(String key) {
+    final hit = _entries.remove(key);
+    if (hit != null) {
+      _entries[key] = hit;
+      hit._retain();
+    }
+    return hit;
+  }
+
+  /// 异步获取或加载并增加 1 次引用计数；调用方必须在不再使用时调用 handle.release()。
+  Future<LeaderboardPictureHandle> acquireOrLoad(
+    String key,
+    String svgSource,
+  ) async {
+    final hit = acquireSync(key);
+    if (hit != null) return hit;
+
+    var future = _inFlight[key];
+    if (future == null) {
+      future = vg.loadPicture(SvgStringLoader(svgSource), null).then((info) {
+        final handle = LeaderboardPictureHandle._(key, info);
+        _inFlight.remove(key);
+        _put(key, handle);
+        return handle;
+      }, onError: (Object error, StackTrace stack) {
+        _inFlight.remove(key);
+        Error.throwWithStackTrace(error, stack);
+      });
+      _inFlight[key] = future;
+    }
+
+    final handle = await future;
+    if (handle.isDisposed) {
+      return acquireOrLoad(key, svgSource);
+    }
+    handle._retain();
+    return handle;
+  }
 
   PictureInfo? getSync(String key) {
     final hit = _entries.remove(key);
     if (hit != null) {
       _entries[key] = hit;
     }
-    return hit;
+    return hit?.info;
   }
 
-  Future<PictureInfo> getOrLoad(String key, String svgSource) {
-    final hit = getSync(key);
-    if (hit != null) return Future<PictureInfo>.value(hit);
-    final existing = _inFlight[key];
-    if (existing != null) return existing;
-
-    final future = vg.loadPicture(SvgStringLoader(svgSource), null).then((info) {
-      _inFlight.remove(key);
-      _put(key, info);
-      return info;
-    }, onError: (Object error, StackTrace stack) {
-      _inFlight.remove(key);
-      Error.throwWithStackTrace(error, stack);
-    });
-    _inFlight[key] = future;
-    return future;
+  Future<PictureInfo> getOrLoad(String key, String svgSource) async {
+    final handle = await acquireOrLoad(key, svgSource);
+    final info = handle.info;
+    handle.release();
+    return info;
   }
 
-  void _put(String key, PictureInfo info) {
+  void _put(String key, LeaderboardPictureHandle handle) {
     final previous = _entries.remove(key);
-    if (previous != null && !identical(previous, info)) {
-      previous.picture.dispose();
+    if (previous != null && !identical(previous, handle)) {
+      previous._markEvicted();
     }
-    _entries[key] = info;
+    _entries[key] = handle;
     while (_entries.length > maxEntries) {
       final oldestKey = _entries.keys.first;
       final evicted = _entries.remove(oldestKey);
-      evicted?.picture.dispose();
+      evicted?._markEvicted();
     }
   }
 
   void clear() {
-    for (final info in _entries.values) {
-      info.picture.dispose();
+    for (final handle in _entries.values) {
+      handle._markEvicted();
     }
     _entries.clear();
   }
@@ -439,11 +509,21 @@ class LeaderboardBadgeSculpture extends StatefulWidget {
 
 class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
   LeaderboardBadgeCatalog? _catalog;
-  PictureInfo? _pictureInfo;
+  LeaderboardPictureHandle? _handle;
   String? _loadedKey;
+  int _resolveSeq = 0;
 
   LeaderboardPictureCache get _cache =>
       widget.pictureCache ?? defaultLeaderboardPictureCache;
+
+  void _replaceHandle(LeaderboardPictureHandle? next, String? key) {
+    final prev = _handle;
+    _handle = next;
+    _loadedKey = key;
+    if (!identical(prev, next)) {
+      prev?.release();
+    }
+  }
 
   @override
   void initState() {
@@ -462,16 +542,25 @@ class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
         widget.stage != oldWidget.stage ||
         widget.warning != oldWidget.warning ||
         (widget.size <= 24) != (oldWidget.size <= 24) ||
-        widget.catalog != oldWidget.catalog) {
+        widget.catalog != oldWidget.catalog ||
+        widget.pictureCache != oldWidget.pictureCache) {
       _resolvePicture();
     }
   }
 
+  @override
+  void dispose() {
+    _resolveSeq += 1;
+    _replaceHandle(null, null);
+    super.dispose();
+  }
+
   void _resolvePicture() {
+    final seq = ++_resolveSeq;
     final catalog = _catalog;
     if (catalog == null) {
       LeaderboardBadgeCatalog.loadShared().then((loaded) {
-        if (!mounted) return;
+        if (!mounted || seq != _resolveSeq) return;
         setState(() => _catalog = loaded);
         _resolvePicture();
       }).catchError((_) {});
@@ -479,11 +568,8 @@ class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
     }
 
     if (!catalog.shapes.containsKey(widget.id)) {
-      if (_pictureInfo != null || _loadedKey != null) {
-        setState(() {
-          _pictureInfo = null;
-          _loadedKey = null;
-        });
+      if (_handle != null || _loadedKey != null) {
+        setState(() => _replaceHandle(null, null));
       }
       return;
     }
@@ -498,14 +584,11 @@ class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
       frameIndex: frameIndex,
       smallMode: widget.size <= 24,
     );
-    if (key == _loadedKey && _pictureInfo != null) return;
+    if (key == _loadedKey && _handle != null && !_handle!.isDisposed) return;
 
-    final syncHit = _cache.getSync(key);
+    final syncHit = _cache.acquireSync(key);
     if (syncHit != null) {
-      setState(() {
-        _loadedKey = key;
-        _pictureInfo = syncHit;
-      });
+      setState(() => _replaceHandle(syncHit, key));
       return;
     }
 
@@ -517,10 +600,16 @@ class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
     );
     if (svg == null) return;
 
-    _cache.getOrLoad(key, svg).then((info) {
-      if (!mounted) return;
+    _cache.acquireOrLoad(key, svg).then((handle) {
+      if (!mounted || seq != _resolveSeq) {
+        handle.release();
+        return;
+      }
       final currentCatalog = _catalog;
-      if (currentCatalog == null) return;
+      if (currentCatalog == null) {
+        handle.release();
+        return;
+      }
       final latestKey = currentCatalog.cacheKey(
         id: widget.id,
         frameIndex: currentCatalog.resolveFrameIndex(
@@ -530,11 +619,11 @@ class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
         ),
         smallMode: widget.size <= 24,
       );
-      if (latestKey != key) return;
-      setState(() {
-        _loadedKey = key;
-        _pictureInfo = info;
-      });
+      if (latestKey != key) {
+        handle.release();
+        return;
+      }
+      setState(() => _replaceHandle(handle, key));
     }).catchError((_) {});
   }
 
@@ -548,11 +637,11 @@ class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
     final isMuted = widget.locked || widget.stage == 0;
 
     Widget visual;
-    final picture = _pictureInfo;
-    if (picture != null) {
+    final handle = _handle;
+    if (handle != null && !handle.isDisposed) {
       visual = CustomPaint(
         size: Size.square(widget.size),
-        painter: _SvgPicturePainter(picture),
+        painter: _SvgPicturePainter(handle),
       );
     } else {
       visual = Container(
@@ -604,23 +693,24 @@ class _LeaderboardBadgeSculptureState extends State<LeaderboardBadgeSculpture> {
 }
 
 class _SvgPicturePainter extends CustomPainter {
-  const _SvgPicturePainter(this.info);
+  const _SvgPicturePainter(this.handle);
 
-  final PictureInfo info;
+  final LeaderboardPictureHandle handle;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final src = info.size;
+    if (handle.isDisposed) return;
+    final src = handle.info.size;
     if (src.width <= 0 || src.height <= 0) return;
     canvas.save();
     canvas.scale(size.width / src.width, size.height / src.height);
-    canvas.drawPicture(info.picture);
+    canvas.drawPicture(handle.info.picture);
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _SvgPicturePainter oldDelegate) =>
-      !identical(oldDelegate.info, info);
+      !identical(oldDelegate.handle, handle);
 }
 
 String _escapeXmlAttr(String value) {

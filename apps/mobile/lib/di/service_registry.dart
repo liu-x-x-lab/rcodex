@@ -84,6 +84,7 @@ abstract final class ServiceRegistry {
     attachmentCache: attachmentFileCache,
     avatarCache: botAvatarCache,
     faviconCache: externalFaviconCache,
+    leaderboardAvatarCache: leaderboardAvatarService,
   );
   static final appUpdate = AppUpdateService(
     isAppResumed: PlatformBinding.isAppResumed,

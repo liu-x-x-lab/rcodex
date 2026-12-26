@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:rcodex_protocol/models/account_profile.dart';
 import 'package:rcodex_protocol/models/leaderboard_board.dart';
 import 'package:rcodex_protocol/models/leaderboard_honors.dart';
 
@@ -23,6 +24,7 @@ import '../l10n/domains/usage_text.dart';
 import '../models/auth_config.dart';
 import '../models/token_usage_dashboard.dart';
 import '../services/account_profile_store.dart';
+import '../services/bot_avatar_cache_service.dart';
 import '../theme/app_floating_style.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_theme_tokens.dart';
@@ -99,8 +101,6 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
 
   bool _allowMotion = true;
   late TokenUsageDashboardTab _activeTab = widget.initialTab;
-  bool _boardLoadedOnce = false;
-  bool _badgesLoadedOnce = false;
 
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _rankRowAnchorKey = GlobalKey();
@@ -120,6 +120,7 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
   late LeaderboardRepository _leaderboardRepo;
   late LeaderboardAvatarService _avatarService;
   late AccountProfileStore _accountProfileStore;
+  late BotAvatarCacheService _botAvatarCache;
   late LeaderboardBoardController _boardCtrl;
   late LeaderboardBadgesController _badgesCtrl;
   late LeaderboardPublicProfileController _profileCtrl;
@@ -154,6 +155,7 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
     _avatarService =
         widget.leaderboardAvatarService ?? deps.leaderboardAvatarService;
     _accountProfileStore = widget.accountProfileStore ?? deps.accountProfile;
+    _botAvatarCache = deps.botAvatarCache;
 
     _c = TokenUsageDashboardController(
       config: widget.config,
@@ -184,25 +186,52 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
       identityKey: idKey,
       config: widget.config,
       repository: _leaderboardRepo,
+      onAccountProfileMayHaveChanged: () async {
+        await _accountProfileStore.ensureLoaded(
+          widget.config,
+          forceRefresh: true,
+        );
+      },
+      onJoinedPublicLeaderboard: _backfillCustomAvatarOnJoin,
     );
-
-    _boardLoadedOnce = false;
-    _badgesLoadedOnce = false;
 
     // 个人页首屏渲染完成后独立异步探测引导条状态，绝不阻塞本地统计首屏。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_profileCtrl.probeForPersonalBanner());
-      if (_activeTab == TokenUsageDashboardTab.leaderboard &&
-          !_boardLoadedOnce) {
-        _boardLoadedOnce = true;
-        unawaited(_boardCtrl.load());
-      } else if (_activeTab == TokenUsageDashboardTab.badges &&
-          !_badgesLoadedOnce) {
-        _badgesLoadedOnce = true;
-        unawaited(_badgesCtrl.load());
-      }
+      _boardCtrl.setActive(_activeTab == TokenUsageDashboardTab.leaderboard);
+      _badgesCtrl.setActive(_activeTab == TokenUsageDashboardTab.badges);
     });
+  }
+
+  /// 已有自定义账号头像的用户重新加入公开榜时，静默从本地缓存补传 96×96 缩略图。
+  Future<void> _backfillCustomAvatarOnJoin() async {
+    if (widget.config.isDemo) return;
+    final profile = _accountProfileStore.profileFor(widget.config);
+    if (profile.avatarMode != AccountAvatarMode.custom) return;
+    final mediaPath = profile.resolvedAvatarMediaPath;
+    if (mediaPath == null || mediaPath.isEmpty) return;
+    final cachedBytes = await _botAvatarCache.loadCachedMediaBytes(mediaPath);
+    if (!mounted || cachedBytes == null || cachedBytes.isEmpty) return;
+    final idKey = _identityKey;
+    final initialWriteGen = _leaderboardRepo.currentWriteGeneration(idKey);
+    final res = await _avatarService.syncAccountAvatarThumbnail(
+      identityKey: idKey,
+      config: widget.config,
+      profile: profile,
+      sourceBytes: cachedBytes,
+      telemetryEnabled: true,
+      lockedByEnv: false,
+      isPublicOptIn: true,
+      isStillCurrent: () =>
+          mounted &&
+          _leaderboardRepo.currentWriteGeneration(idKey) == initialWriteGen &&
+          _accountProfileStore.profileFor(widget.config).avatarVersion ==
+              profile.avatarVersion,
+    );
+    if (res.uploaded && mounted) {
+      _leaderboardRepo.notifyAvatarSynced(idKey);
+    }
   }
 
   void _disposeControllers() {
@@ -288,13 +317,8 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
         _showFloatingLocateCapsule = false;
       }
     });
-    if (next == TokenUsageDashboardTab.leaderboard && !_boardLoadedOnce) {
-      _boardLoadedOnce = true;
-      unawaited(_boardCtrl.load());
-    } else if (next == TokenUsageDashboardTab.badges && !_badgesLoadedOnce) {
-      _badgesLoadedOnce = true;
-      unawaited(_badgesCtrl.load());
-    }
+    _boardCtrl.setActive(next == TokenUsageDashboardTab.leaderboard);
+    _badgesCtrl.setActive(next == TokenUsageDashboardTab.badges);
     _sync();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _recomputeFloatingLocateVisibility();
@@ -508,8 +532,9 @@ class _TokenUsageDashboardScreenState extends State<TokenUsageDashboardScreen>
   }
 
   Future<void> _jumpToBadgeDetail(String badgeId) async {
+    final needForceReload = _badgesCtrl.showcase == null || _badgesCtrl.dirty;
     _selectTab(TokenUsageDashboardTab.badges);
-    if (_badgesCtrl.showcase == null) {
+    if (needForceReload) {
       await _badgesCtrl.load(forceRefresh: true);
     }
     if (!mounted) return;

@@ -162,4 +162,86 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets('P0-1 引用计数 LRU 淘汰：在屏组件安全重绘不 UAF，卸载归零后立即释放', (
+    tester,
+  ) async {
+    final cache = LeaderboardPictureCache(maxEntries: 2);
+    final keyA = catalog.cacheKey(
+      id: 'tier_origin',
+      frameIndex: 0,
+      smallMode: false,
+    );
+    final svgA = catalog.buildSvg(id: 'tier_origin', size: 36)!;
+    final keyB = catalog.cacheKey(
+      id: 'crown_daily_sovereign',
+      frameIndex: 0,
+      smallMode: false,
+    );
+    final svgB = catalog.buildSvg(id: 'crown_daily_sovereign', size: 36)!;
+    final keyC = catalog.cacheKey(
+      id: 'mastery_forge',
+      frameIndex: 4,
+      smallMode: false,
+    );
+    final svgC = catalog.buildSvg(id: 'mastery_forge', stage: 5, size: 36)!;
+
+    // 预加载并持有 1 份测试句柄以观察 keyA 生命周期
+    final observerA = await cache.acquireOrLoad(keyA, svgA);
+    expect(observerA.refCount, 1);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: WarmPaperTheme.apply(ThemeData.light()),
+        home: Scaffold(
+          body: LeaderboardBadgeSculpture(
+            id: 'tier_origin',
+            size: 36,
+            catalog: catalog,
+            pictureCache: cache,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 此时 observerA + 挂载组件共持有 2 份引用
+    expect(observerA.refCount, 2);
+
+    // 加载 B 与 C 触发 LRU 淘汰 A（maxEntries == 2）
+    final hB = await cache.acquireOrLoad(keyB, svgB);
+    final hC = await cache.acquireOrLoad(keyC, svgC);
+    hB.release();
+    hC.release();
+    expect(cache.length, 2);
+    expect(observerA.isEvicted, isTrue);
+    expect(observerA.isDisposed, isFalse);
+
+    // 释放观察者句柄，仅剩在屏组件持有 1 份引用，强制重绘绝不抛 Picture disposed 崩溃
+    observerA.release();
+    expect(observerA.refCount, 1);
+    expect(observerA.isDisposed, isFalse);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: WarmCharcoalTheme.apply(ThemeData.dark()),
+        home: Scaffold(
+          body: LeaderboardBadgeSculpture(
+            id: 'tier_origin',
+            size: 36,
+            catalog: catalog,
+            pictureCache: cache,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(observerA.isDisposed, isFalse);
+
+    // 卸载在屏组件 -> 引用归零 -> 已淘汰 Picture 立即 dispose
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    await tester.pumpAndSettle();
+    expect(observerA.refCount, 0);
+    expect(observerA.isDisposed, isTrue);
+  });
 }
