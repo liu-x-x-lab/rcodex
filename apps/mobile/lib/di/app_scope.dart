@@ -1,3 +1,5 @@
+import '../features/usage/leaderboard/data/leaderboard_avatar_service.dart';
+import '../features/usage/leaderboard/data/leaderboard_repository.dart';
 import '../services/attachment_file_cache_service.dart';
 import '../services/attachment_write_through_service.dart';
 import 'platform_binding.dart';
@@ -66,6 +68,8 @@ class AppDependencies {
     this._connectionQuality,
     this._appCacheManagement,
     this._demoGateway,
+    this._leaderboardRepository,
+    this._leaderboardAvatarService,
   });
   final GatewayConnectionQuality? _connectionQuality;
   GatewayConnectionQuality get connectionQuality =>
@@ -158,6 +162,12 @@ class AppDependencies {
   AppUsageReportService get usageReport =>
       _usageReport ?? ServiceRegistry.appUsageReport;
   AppUsageReportService get appUsageReport => usageReport;
+  final LeaderboardRepository? _leaderboardRepository;
+  LeaderboardRepository get leaderboardRepository =>
+      _leaderboardRepository ?? ServiceRegistry.leaderboardRepository;
+  final LeaderboardAvatarService? _leaderboardAvatarService;
+  LeaderboardAvatarService get leaderboardAvatarService =>
+      _leaderboardAvatarService ?? ServiceRegistry.leaderboardAvatarService;
   final AppUpdateService? _appUpdate;
   AppUpdateService get appUpdate => _appUpdate ?? ServiceRegistry.appUpdate;
   final DemoGatewayEngine? _demoGateway;
