@@ -669,7 +669,10 @@ export class BotGroupService {
 
   private async restoreLedger(id: string) {
     const ledger = this.ledger(id);
-    const { pendingCallbacks, interrupted } = await ledger.recoverWithSummary();
+    // 先读取消息索引触发待拍板自愈，再以权威活跃 pendingAsks 对账清理台账悬空 pendingAskSeqs。
+    const index = await this.store.getMessageIndex(id);
+    const activePendingAskSeqs = new Set((index.pendingAsks ?? []).map((item) => item.seq));
+    const { pendingCallbacks, interrupted } = await ledger.recoverWithSummary(activePendingAskSeqs);
     if (!interrupted.length) return pendingCallbacks;
     // 消息和台账分开落盘。若消息刚写完即退出，按任务版本核对最近通知。
     const {tasks} = await ledger.read();
@@ -3040,6 +3043,28 @@ export class BotGroupService {
               { status: "dismissed" },
             );
             latestPendingAsks = healed.pendingAsks;
+            if (healed.ask) {
+              this.taskBoardStore.scheduleGroupSync(group.id);
+              this.broadcastAskUpdated(
+                group.id,
+                [
+                  {
+                    messageId: healed.ask.id,
+                    seq: healed.ask.seq,
+                    askUserStatus: healed.currentStatus ?? inspected.status,
+                    ...(healed.resolvedBySeq !== undefined ? { askResolvedBySeq: healed.resolvedBySeq } : {}),
+                    ...(typeof healed.ask.meta?.askResolvedReply === "string"
+                      ? { askResolvedReply: healed.ask.meta.askResolvedReply }
+                      : {}),
+                    ...(typeof healed.ask.meta?.askResolvedAt === "string"
+                      ? { askResolvedAt: healed.ask.meta.askResolvedAt }
+                      : {}),
+                  },
+                ],
+                healed.pendingAsks,
+                healed.ask.seq,
+              );
+            }
           }
           const lastQuestion = latestPendingAsks.at(-1)?.question;
           return {
@@ -3310,46 +3335,9 @@ export class BotGroupService {
         meta: userMeta,
       });
 
-      let scope: DeliveryScope | undefined;
-      if (ledger && queueTargetBotIds.length) {
-        try {
-        const lead=availableMembers.find(m=>m.role==="lead")?.botId ?? availableMembers[0]?.botId;
-        if (forceInterrupt) await ledger.write(f=>{for(const t of Object.values(f.tasks)) if(cancelRecord(t)) t.revision++});
-        if (parent) {
-          // 写入用户消息期间，其他分支可能完成并推进版本。锁内复核目标，避免误拒无关更新。
-          scope=await ledger.update(parent.identity.taskId,undefined,t=>{
-            if (!canReply(t.status) || !t.pendingAskSeqs.includes(resolvedTargetSeq!)) {
-              throw new BotGroupValidationError("拍板状态已变化","botgroup_busy",409);
-            }
-            t.pendingAskSeqs=t.pendingAskSeqs.filter(seq=>seq!==resolvedTargetSeq);
-            t.status="running";
-            return {...deliveryScope(t,addWave(t,queueTargetBotIds,userMessage.id,"queue",1,lead,userMessage.seq)),replyToAskSeq:resolvedTargetSeq};
-          },true);
-        } else if (continued) {
-          scope = await ledger.update(continued.identity.taskId, continued.revision, t => {
-            // 旧汇总已失去执行者，保留结果证据，由人工追加波次接管收口。
-            if (t.status === "interrupted_by_restart") {
-              for (const w of Object.values(t.waves)) w.synthesisState = "settled";
-              delete t.recoveryNotifiedAt;
-            }
-            t.status = "running";
-            return deliveryScope(t, addWave(t, queueTargetBotIds, userMessage.id, "queue", 1, lead, userMessage.seq));
-          }, true);
-        } else {
-          const src=input.sourceMeta;
-          const task=await ledger.createTask({groupId:group.id,rootSeq:userMessage.seq,taskId:`${group.id}:${userMessage.seq}`,
-            origin:src?"dispatch":"human",dispatchId:src?.dispatchId},queueTargetBotIds,userMessage.id,lead,src && {
-              dispatchId:src.dispatchId,sourceBotId:src.sourceBotId,sourceThreadId:src.sourceThreadId,sourceMessageId:src.sourceMessageId,
-              autoCallback:src.autoCallback===true,wakeSourceBot:src.wakeSourceBot!==false,status:"tracking",attempts:0});
-          scope=deliveryScope(task);
-        }
-        } catch(error) {
-          await this.appendAndBroadcastMessage(group.id,{senderType:"system",senderName:"群聊调度",kind:"stage_event",
-            content:"本次任务登记中断，未启动执行，请核对原消息。",meta:{sourceMessageSeqs:[userMessage.seq]}});
-          throw error;
-        }
-      }
-      let latestPendingAsks = (await this.store.getMessageIndex(group.id)).pendingAsks ?? [];
+      // userMessage 已携带 resolvedAskSeqs 落盘并广播，必须先原子核销待拍板卡片与消息索引，
+      // 防止后续台账登记抛出 409/异常时跳过 settlePendingAsk 留下僵尸待拍板。
+      let latestPendingAsks: BotGroupPendingAskItem[] | undefined;
       if (resolvedTargetSeq !== undefined) {
         const settled = await this.store.settlePendingAsk(
           group.id,
@@ -3384,6 +3372,63 @@ export class BotGroupService {
             settled.ask.seq,
           );
         }
+      }
+
+      let scope: DeliveryScope | undefined;
+      if (ledger && queueTargetBotIds.length) {
+        try {
+        const lead=availableMembers.find(m=>m.role==="lead")?.botId ?? availableMembers[0]?.botId;
+        if (forceInterrupt) await ledger.write(f=>{for(const t of Object.values(f.tasks)) if(cancelRecord(t)) t.revision++});
+        if (parent) {
+          // 写入用户消息期间，其他分支可能完成并推进版本。锁内复核目标，避免误拒无关更新。
+          scope=await ledger.update(parent.identity.taskId,undefined,t=>{
+            if (!canReply(t.status) || !t.pendingAskSeqs.includes(resolvedTargetSeq!)) {
+              throw new BotGroupValidationError("拍板状态已变化","botgroup_busy",409);
+            }
+            t.pendingAskSeqs=t.pendingAskSeqs.filter(seq=>seq!==resolvedTargetSeq);
+            t.status="running";
+            return {...deliveryScope(t,addWave(t,queueTargetBotIds,userMessage.id,"queue",1,lead,userMessage.seq)),replyToAskSeq:resolvedTargetSeq};
+          },true);
+        } else if (continued) {
+          scope = await ledger.update(continued.identity.taskId, continued.revision, t => {
+            // 旧汇总已失去执行者，保留结果证据，由人工追加波次接管收口。
+            if (t.status === "interrupted_by_restart") {
+              for (const w of Object.values(t.waves)) w.synthesisState = "settled";
+              delete t.recoveryNotifiedAt;
+            }
+            t.status = "running";
+            return deliveryScope(t, addWave(t, queueTargetBotIds, userMessage.id, "queue", 1, lead, userMessage.seq));
+          }, true);
+        } else {
+          const src=input.sourceMeta;
+          const task=await ledger.createTask({groupId:group.id,rootSeq:userMessage.seq,taskId:`${group.id}:${userMessage.seq}`,
+            origin:src?"dispatch":"human",dispatchId:src?.dispatchId},queueTargetBotIds,userMessage.id,lead,src && {
+              dispatchId:src.dispatchId,sourceBotId:src.sourceBotId,sourceThreadId:src.sourceThreadId,sourceMessageId:src.sourceMessageId,
+              autoCallback:src.autoCallback===true,wakeSourceBot:src.wakeSourceBot!==false,status:"tracking",attempts:0});
+          scope=deliveryScope(task);
+        }
+        } catch(error) {
+          // 若主事务（含 addWave）失败，尽力同步清理原任务中已核销的悬空 pendingAskSeqs，不掩盖原始异常。
+          if (parent && resolvedTargetSeq !== undefined) {
+            await ledger.write((f) => {
+              const t = f.tasks[parent.identity.taskId];
+              if (!t || !t.pendingAskSeqs.includes(resolvedTargetSeq!)) return;
+              t.pendingAskSeqs = t.pendingAskSeqs.filter((seq) => seq !== resolvedTargetSeq);
+              if (t.status === "waiting_user" && t.pendingAskSeqs.length === 0 && !t.intents.some(inFlight)) {
+                t.status = "needs_attention";
+                t.attentionReason = "拍板登记中断，未启动后续执行";
+              }
+              t.revision++;
+              t.updatedAt = this.nowIso();
+            }).catch(() => undefined);
+          }
+          await this.appendAndBroadcastMessage(group.id,{senderType:"system",senderName:"群聊调度",kind:"stage_event",
+            content:"本次任务登记中断，未启动执行，请核对原消息。",meta:{sourceMessageSeqs:[userMessage.seq]}});
+          throw error;
+        }
+      }
+      if (latestPendingAsks === undefined) {
+        latestPendingAsks = (await this.store.getMessageIndex(group.id)).pendingAsks ?? [];
       }
 
       if (

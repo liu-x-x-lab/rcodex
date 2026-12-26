@@ -60,6 +60,8 @@ const MEMBER_SESSIONS_FILE = "member-sessions.json";
 const MEMBER_SESSION_HISTORY_FILE = "member-session-history.json";
 const MANUAL_RESET_FILE = "manual-reset.json";
 const GLOBAL_SETTINGS_FILE = "settings.json";
+/** 冷启动待拍板对账最多扫描的段数（含活跃段），防止超长历史群一次性解压过多归档段。 */
+const MAX_PENDING_ASK_RECONCILE_SEGMENTS = 32;
 
 const REBUILD_REASON_SET = new Set<string>(BOTGROUP_SESSION_REBUILD_REASONS);
 
@@ -253,6 +255,30 @@ function syncIndexPendingAskFields(
   return normalized;
 }
 
+interface ExplicitAskResolution {
+  resolvedBySeq: number;
+  resolvedAt?: string;
+  resolvedReply?: string;
+}
+
+function findExplicitAskResolutionFromSubsequent(
+  askSeq: number,
+  subsequentMessages: readonly BotGroupMessage[],
+): ExplicitAskResolution | undefined {
+  for (const msg of subsequentMessages) {
+    if (msg.seq <= askSeq || msg.senderType !== "user") continue;
+    const resolvedSeqs = Array.isArray(msg.meta?.resolvedAskSeqs) ? msg.meta.resolvedAskSeqs : undefined;
+    if (resolvedSeqs && resolvedSeqs.includes(askSeq)) {
+      return {
+        resolvedBySeq: msg.seq,
+        resolvedAt: msg.createdAt,
+        resolvedReply: msg.content,
+      };
+    }
+  }
+  return undefined;
+}
+
 function resolveLegacyAskStatusFromSubsequent(
   askSeq: number,
   subsequentMessages: readonly BotGroupMessage[],
@@ -275,15 +301,15 @@ function resolveLegacyAskStatusFromSubsequent(
 }
 
 /**
- * 从近期消息列表提取未决 askUser 列表（严格遵循历史老卡防复活规则）：
- * - 显式携带 askUserStatus 时只认显式值；
+ * 从近期消息列表提取未决 askUser 列表（严格遵循历史老卡防复活与显式核销对账规则）：
+ * - 显式携带 askUserStatus 时，普通用户消息不会误清 pending；但若后续已有管理员消息显式携带 resolvedAskSeqs 核销该卡片，视为已解决；
  * - 未携带 askUserStatus 的历史老卡若被 resolvedAskSeqs 命中或 seq < lastUserMessageSeq，视为已解决，绝不复活。
  */
 export function resolvePendingAsksFromTail(
   messages: readonly BotGroupMessage[],
 ): BotGroupPendingAskItem[] {
   let lastUserMessageSeq = 0;
-  const resolvedAskSeqSet = new Set<number>();
+  const resolvedAskMaxUserSeq = new Map<number, number>();
   for (const msg of messages) {
     if (msg.senderType !== "user") continue;
     if (msg.seq > lastUserMessageSeq) {
@@ -292,7 +318,10 @@ export function resolvePendingAsksFromTail(
     if (Array.isArray(msg.meta?.resolvedAskSeqs)) {
       for (const seqVal of msg.meta.resolvedAskSeqs) {
         if (typeof seqVal === "number" && Number.isFinite(seqVal)) {
-          resolvedAskSeqSet.add(seqVal);
+          const prev = resolvedAskMaxUserSeq.get(seqVal);
+          if (prev === undefined || msg.seq > prev) {
+            resolvedAskMaxUserSeq.set(seqVal, msg.seq);
+          }
         }
       }
     }
@@ -304,14 +333,15 @@ export function resolvePendingAsksFromTail(
       continue;
     }
     const explicitStatus = parseBotGroupAskUserStatus(msg.meta.askUserStatus);
+    const explicitResolvedBySeq = resolvedAskMaxUserSeq.get(msg.seq);
     if (explicitStatus !== undefined) {
-      if (explicitStatus === "pending") {
+      if (explicitStatus === "pending" && !(explicitResolvedBySeq !== undefined && explicitResolvedBySeq > msg.seq)) {
         pending.push(toPendingAskItem(msg));
       }
       continue;
     }
     // 历史老卡兜底：已被 resolvedAskSeqs 核销或早于最后一条用户消息，均视为已解决
-    if (resolvedAskSeqSet.has(msg.seq)) continue;
+    if (explicitResolvedBySeq !== undefined && explicitResolvedBySeq > msg.seq) continue;
     if (lastUserMessageSeq > 0 && msg.seq < lastUserMessageSeq) continue;
     pending.push(toPendingAskItem(msg));
   }
@@ -966,7 +996,94 @@ export class BotGroupStore {
         }
       }
       if (settled.size) syncIndexPendingAskFields(index, (index.pendingAsks ?? []).filter(ask => !settled.has(ask.messageId)));
-      if (settled.size || index.latestSeq !== before) await this.persistIndex(dir, index);
+      // 若曾写入带 resolvedAskSeqs 的管理员回复但因台账异常/中断漏写 overlay，仅扫描最早未决卡片至活跃段完成一次性自愈。
+      let reconciledByUserReply = false;
+      const remainingAsks = index.pendingAsks ?? [];
+      if (remainingAsks.length > 0) {
+        const minPendingSeq = Math.min(...remainingAsks.map((ask) => ask.seq));
+        const pendingSeqSet = new Set(remainingAsks.map((ask) => ask.seq));
+        const candidateArchiveFiles: string[] = [];
+        for (const seg of index.segments) {
+          if (seg.maxSeq >= minPendingSeq) candidateArchiveFiles.push(seg.fileName);
+        }
+        // 限制冷启对账最多扫描含活跃段在内的最近 32 段，防止超长历史群冷启一次性解压过多归档段。
+        const maxArchiveFiles = Math.max(0, MAX_PENDING_ASK_RECONCILE_SEGMENTS - 1);
+        const scanFiles = [
+          ...candidateArchiveFiles.slice(-maxArchiveFiles),
+          ACTIVE_MESSAGES_FILE,
+        ];
+
+        const askEntriesBySeq = new Map<number, { fileName: string; msg: BotGroupMessage }>();
+        const alreadySettledSeqs = new Set<number>();
+        const resolutionsByAskSeq = new Map<number, ExplicitAskResolution>();
+
+        for (const fileName of scanFiles) {
+          const raw = await readTextOrUndefined(path.join(dir, fileName));
+          if (!raw) continue;
+          const entries = parseNdjsonMessages(raw);
+          for (const msg of entries) {
+            if (msg.seq < minPendingSeq) continue;
+            if (pendingSeqSet.has(msg.seq) && msg.senderType === "bot" && msg.meta?.askUser === true) {
+              const status = parseBotGroupAskUserStatus(msg.meta?.askUserStatus);
+              if (status === "resolved" || status === "dismissed") {
+                alreadySettledSeqs.add(msg.seq);
+              } else {
+                askEntriesBySeq.set(msg.seq, { fileName, msg });
+              }
+            }
+            if (msg.senderType === "user" && Array.isArray(msg.meta?.resolvedAskSeqs)) {
+              for (const seqVal of msg.meta.resolvedAskSeqs) {
+                if (
+                  typeof seqVal === "number"
+                  && Number.isFinite(seqVal)
+                  && pendingSeqSet.has(seqVal)
+                  && msg.seq > seqVal
+                  && !resolutionsByAskSeq.has(seqVal)
+                ) {
+                  resolutionsByAskSeq.set(seqVal, {
+                    resolvedBySeq: msg.seq,
+                    resolvedAt: msg.createdAt,
+                    resolvedReply: msg.content,
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        if (resolutionsByAskSeq.size > 0 || alreadySettledSeqs.size > 0) {
+          const overlaysByFile = new Map<string, BotGroupMessage[]>();
+          for (const [askSeq, resolution] of resolutionsByAskSeq) {
+            if (alreadySettledSeqs.has(askSeq)) continue;
+            const locatedAsk = askEntriesBySeq.get(askSeq);
+            if (!locatedAsk) continue;
+            const nextMeta: Record<string, unknown> = {
+              ...(locatedAsk.msg.meta ?? {}),
+              askUserStatus: "resolved" as BotGroupAskUserStatus,
+              askResolvedBySeq: resolution.resolvedBySeq,
+              askResolvedAt: resolution.resolvedAt || new Date().toISOString(),
+            };
+            const replySummary = summarizeAskResolvedReply(resolution.resolvedReply);
+            if (replySummary) nextMeta.askResolvedReply = replySummary;
+            delete nextMeta.askDismissReason;
+            const bucket = overlaysByFile.get(locatedAsk.fileName) ?? [];
+            bucket.push({ ...locatedAsk.msg, meta: nextMeta });
+            overlaysByFile.set(locatedAsk.fileName, bucket);
+          }
+          for (const [fileName, changes] of overlaysByFile) {
+            await appendOverlay(path.join(dir, fileName), changes);
+          }
+          syncIndexPendingAskFields(
+            index,
+            remainingAsks.filter((ask) => !resolutionsByAskSeq.has(ask.seq) && !alreadySettledSeqs.has(ask.seq)),
+          );
+          reconciledByUserReply = true;
+        }
+      }
+      if (settled.size || reconciledByUserReply || index.latestSeq !== before) {
+        this.backfilledIndexByGroup.delete(groupId);
+        await this.persistIndex(dir, index);
+      }
       if (this.checked.size < BOTGROUP_MAX_GROUPS) this.checked.add(groupId);
     }
     if (index.totalCount === 0) {
@@ -1289,6 +1406,7 @@ export class BotGroupStore {
     ask?: BotGroupMessage;
     status?: BotGroupAskUserStatus;
     resolvedBySeq?: number;
+    explicitResolution?: ExplicitAskResolution;
   }> {
     const hasSeq = typeof target.seq === "number" && Number.isInteger(target.seq) && target.seq > 0;
     const targetMsgId = target.messageId?.trim() || undefined;
@@ -1337,18 +1455,50 @@ export class BotGroupStore {
 
       const explicitStatus = parseBotGroupAskUserStatus(ask.meta?.askUserStatus);
       if (explicitStatus !== undefined) {
-        const resolvedBySeq = typeof ask.meta?.askResolvedBySeq === "number"
-          && Number.isFinite(ask.meta.askResolvedBySeq)
-          ? ask.meta.askResolvedBySeq
-          : undefined;
+        if (explicitStatus !== "pending") {
+          const resolvedBySeq = typeof ask.meta?.askResolvedBySeq === "number"
+            && Number.isFinite(ask.meta.askResolvedBySeq)
+            ? ask.meta.askResolvedBySeq
+            : undefined;
+          return {
+            found: true,
+            fileName: fileInfo.fileName,
+            entries,
+            targetIndex,
+            ask,
+            status: explicitStatus,
+            ...(resolvedBySeq !== undefined ? { resolvedBySeq } : {}),
+          };
+        }
+        // 卡片显式为 pending 时，核查后续是否存在显式携带 resolvedAskSeqs 的管理员回复（普通聊天不触发核销）。
+        let explicitResolution = findExplicitAskResolutionFromSubsequent(ask.seq, entries.slice(targetIndex + 1));
+        if (!explicitResolution) {
+          for (const name of newerFiles) {
+            const text = await readTextOrUndefined(path.join(dir, name));
+            if (!text) continue;
+            explicitResolution = findExplicitAskResolutionFromSubsequent(ask.seq, parseNdjsonMessages(text));
+            if (explicitResolution) break;
+          }
+        }
+        if (explicitResolution) {
+          return {
+            found: true,
+            fileName: fileInfo.fileName,
+            entries,
+            targetIndex,
+            ask,
+            status: "resolved",
+            resolvedBySeq: explicitResolution.resolvedBySeq,
+            explicitResolution,
+          };
+        }
         return {
           found: true,
           fileName: fileInfo.fileName,
           entries,
           targetIndex,
           ask,
-          status: explicitStatus,
-          ...(resolvedBySeq !== undefined ? { resolvedBySeq } : {}),
+          status: "pending",
         };
       }
 
@@ -1422,8 +1572,37 @@ export class BotGroupStore {
         };
       }
 
-      if (located.status !== "pending") {
+      // 若底层卡片持久化状态仍为 pending，且后续显式核销命中的正是本次 settlePendingAsk 调用自身
+      // （例如 sendHumanMessage 先落盘带 resolvedAskSeqs 的 userMessage 再核销卡片），须走下方正常核销路径，
+      // 保留调用方传入的 resolvedReply（如纯附件 routingContent）并返回 settled: true 以触发 SSE 与看板同步。
+      const isSameReplySelfSettlement =
+        located.status === "resolved"
+        && parseBotGroupAskUserStatus(located.ask.meta?.askUserStatus) === "pending"
+        && settlement.status === "resolved"
+        && located.explicitResolution !== undefined
+        && located.explicitResolution.resolvedBySeq === settlement.resolvedBySeq;
+
+      if (located.status !== "pending" && !isSameReplySelfSettlement) {
         let nextPending = currentPendingAsks;
+        let healedAsk = located.ask;
+        if (
+          located.status === "resolved"
+          && parseBotGroupAskUserStatus(located.ask.meta?.askUserStatus) === "pending"
+          && located.explicitResolution
+        ) {
+          // 底层卡片因历史异常仍停留在 pending 时，补写 resolved 覆盖日志与索引一起完成闭环自愈。
+          const healedMeta: Record<string, unknown> = {
+            ...(located.ask.meta ?? {}),
+            askUserStatus: "resolved" as BotGroupAskUserStatus,
+            askResolvedBySeq: located.explicitResolution.resolvedBySeq,
+            askResolvedAt: located.explicitResolution.resolvedAt || new Date().toISOString(),
+          };
+          const replySummary = summarizeAskResolvedReply(located.explicitResolution.resolvedReply);
+          if (replySummary) healedMeta.askResolvedReply = replySummary;
+          delete healedMeta.askDismissReason;
+          healedAsk = { ...located.ask, meta: healedMeta };
+          await appendOverlay(path.join(dir, located.fileName), [healedAsk]);
+        }
         if (currentPendingAsks.some((item) => item.seq === located.ask!.seq)) {
           nextPending = syncIndexPendingAskFields(
             index,
@@ -1439,7 +1618,7 @@ export class BotGroupStore {
           alreadySettled: true,
           currentStatus: located.status,
           ...(located.resolvedBySeq !== undefined ? { resolvedBySeq: located.resolvedBySeq } : {}),
-          ask: located.ask,
+          ask: healedAsk,
           pendingAsks: nextPending,
         };
       }

@@ -694,7 +694,7 @@ export function extractPendingAskUsersFromMessages(
 ): PendingAskUserContext[] {
   const memberById = new Map(availableMembers.map((m) => [m.botId.toLowerCase(), m]));
   let lastUserMessageSeq = 0;
-  const resolvedAskSeqSet = new Set<number>();
+  const resolvedAskMaxUserSeq = new Map<number, number>();
   for (const msg of messages) {
     if (msg.senderType !== "user") continue;
     if (msg.seq > lastUserMessageSeq) {
@@ -703,7 +703,10 @@ export function extractPendingAskUsersFromMessages(
     if (Array.isArray(msg.meta?.resolvedAskSeqs)) {
       for (const seqVal of msg.meta.resolvedAskSeqs) {
         if (typeof seqVal === "number" && Number.isFinite(seqVal)) {
-          resolvedAskSeqSet.add(seqVal);
+          const prev = resolvedAskMaxUserSeq.get(seqVal);
+          if (prev === undefined || msg.seq > prev) {
+            resolvedAskMaxUserSeq.set(seqVal, msg.seq);
+          }
         }
       }
     }
@@ -715,10 +718,12 @@ export function extractPendingAskUsersFromMessages(
       continue;
     }
     const explicitStatus = parseBotGroupAskUserStatus(msg.meta.askUserStatus);
+    const explicitResolvedBySeq = resolvedAskMaxUserSeq.get(msg.seq);
     if (explicitStatus !== undefined) {
       if (explicitStatus !== "pending") continue;
+      if (explicitResolvedBySeq !== undefined && explicitResolvedBySeq > msg.seq) continue;
     } else {
-      if (resolvedAskSeqSet.has(msg.seq)) continue;
+      if (explicitResolvedBySeq !== undefined && explicitResolvedBySeq > msg.seq) continue;
       if (lastUserMessageSeq > 0 && msg.seq < lastUserMessageSeq) continue;
     }
     const botId = msg.senderBotId ?? "";

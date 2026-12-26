@@ -14,6 +14,35 @@ import { handleTaskBotAdminRoute } from "./taskbot-route.js";
 import { TaskBotService, type TaskBotSessionManager } from "./taskbot-service.js";
 import { TaskBotStore } from "./taskbot-store.js";
 
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 3000,
+  intervalMs = 10,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  assert.ok(await predicate(), `waitFor timed out after ${timeoutMs}ms`);
+}
+
+async function cleanupTaskBotTest(
+  service: TaskBotService,
+  tempDir: string,
+  botIds: string[],
+  extraCleanup?: () => void | Promise<void>,
+): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline && botIds.some((id) => service.isBotBusy(id))) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await service.waitForIdle().catch(() => undefined);
+  await extraCleanup?.();
+  service.close();
+  await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+}
+
 class ControllableSessionManager implements TaskBotSessionManager {
   private seq = 0;
   private readonly sessions = new Map<string, RemoteSession>();
@@ -214,8 +243,7 @@ test("TaskBot 原生 steer 引擎运行中插话走实时热注入，且透出 c
     assert.equal(first?.status, 202);
     assert.equal((first?.body as { deliveredMode?: string }).deliveredMode, "started");
 
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(sessions.started.length, 1);
+    await waitFor(() => sessions.started.length === 1);
     const activeSid = sessions.started[0]!.sessionId;
 
     // 2. 运行中实时插话 -> 直接走 steerSession，返回 steered
@@ -241,7 +269,7 @@ test("TaskBot 原生 steer 引擎运行中插话走实时热注入，且透出 c
 
     // 结束当前 turn 并验证消息持久化
     sessions.completeSession(activeSid, "已合并排查报错行并给出结果。");
-    await new Promise((r) => setTimeout(r, 30));
+    await waitFor(async () => (await service.getPrimaryChatView(bot.id)).thread.status === "idle");
 
     const chatFinal = await service.getPrimaryChatView(bot.id);
     assert.equal(chatFinal.thread.status, "idle");
@@ -250,8 +278,7 @@ test("TaskBot 原生 steer 引擎运行中插话走实时热注入，且透出 c
     assert.equal(chatFinal.thread.messages[1]?.deliveryMode, "steered");
     assert.match(chatFinal.thread.messages[2]?.content ?? "", /已合并排查报错行/);
   } finally {
-    service.close();
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await cleanupTaskBotTest(service, tempDir, ["codex-steer-bot"]);
   }
 });
 
@@ -273,7 +300,7 @@ test("TaskBot 非 steer 引擎与审批等待期自动进入有界队列（上�
     assert.equal((await service.getBotPublicViewWithRuntime(nonSteerBot.id))?.canSteer, false);
 
     await service.sendChatMessage(nonSteerBot.id, { content: "第1轮任务" });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => sessions.started.length === 1);
     const nonSteerSid1 = sessions.started[0]!.sessionId;
 
     // 连续插入 3 条 -> 全部进入队列
@@ -300,20 +327,16 @@ test("TaskBot 非 steer 引擎与审批等待期自动进入有界队列（上�
 
     // 首轮完成后自动按顺序续跑后续排队项
     sessions.completeSession(nonSteerSid1, "第1轮答复");
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(sessions.continued.length, 1);
+    await waitFor(() => sessions.continued.length === 1);
     assert.equal(sessions.continued[0]?.prompt, "补充第1条");
     sessions.completeSession(nonSteerSid1, "补充1答复");
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(sessions.continued.length, 2);
+    await waitFor(() => sessions.continued.length === 2);
     assert.equal(sessions.continued[1]?.prompt, "补充第2条");
     sessions.completeSession(nonSteerSid1, "补充2答复");
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(sessions.continued.length, 3);
+    await waitFor(() => sessions.continued.length === 3);
     assert.equal(sessions.continued[2]?.prompt, "补充第3条");
     sessions.completeSession(nonSteerSid1, "补充3答复");
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal((await service.getPrimaryChatView(nonSteerBot.id)).thread.status, "idle");
+    await waitFor(async () => (await service.getPrimaryChatView(nonSteerBot.id)).thread.status === "idle");
 
     // 2. 支持原生 steer 的 Codex 在 waiting_approval 期间发消息也必须排队、绝不热注入绕过审批
     const { bot: codexBot } = await store.createBot({
@@ -323,12 +346,11 @@ test("TaskBot 非 steer 引擎与审批等待期自动进入有界队列（上�
       model: "gpt-5.4",
     });
     await service.sendChatMessage(codexBot.id, { content: "执行敏感改动" });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => sessions.started.length === 2);
     const codexSid = sessions.started[1]!.sessionId;
 
     sessions.triggerApproval(codexSid, "appr-1");
-    await new Promise((r) => setTimeout(r, 15));
-    assert.equal((await service.getPrimaryChatView(codexBot.id)).thread.status, "waiting_approval");
+    await waitFor(async () => (await service.getPrimaryChatView(codexBot.id)).thread.status === "waiting_approval");
 
     const duringApproval = await service.sendChatMessage(codexBot.id, { content: "审批后顺便跑测试" });
     assert.equal(duringApproval.deliveredMode, "queued");
@@ -340,19 +362,14 @@ test("TaskBot 非 steer 引擎与审批等待期自动进入有界队列（上�
     await new Promise((r) => setTimeout(r, 15));
     assert.equal(sessions.continued.length, 3, "审批刚放行但当前轮未结束前，排队项仍须等待");
     sessions.completeSession(codexSid, "已执行完毕");
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(sessions.continued.length, 4);
+    await waitFor(() => sessions.continued.length === 4);
     assert.equal(sessions.continued[3]?.prompt, "审批后顺便跑测试");
     sessions.completeSession(codexSid, "测试已全部跑通");
-    // 等待会话状态落盘，再排空工作日志，避免删除目录时仍在写入。
-    for (let i = 0; i < 100 && service.isBotBusy(codexBot.id); i++) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    await waitFor(() => !service.isBotBusy(codexBot.id));
     await service.waitForIdle();
     assert.equal((await service.getPrimaryChatView(codexBot.id)).thread.status, "idle");
   } finally {
-    service.close();
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await cleanupTaskBotTest(service, tempDir, ["dsh-queue-bot", "codex-approval-bot"]);
   }
 });
 
@@ -416,7 +433,7 @@ test("TaskBot 停止接口一并中止在途会话、自主任务、当次定时
 
     // 1. 同时存在：在途主对话 + 2 条待发排队项（deliveryMode=queue） + 自主任务 + 在途定时任务 + 在途主动巡检
     await service.sendChatMessage(bot.id, { content: "主对话任务" });
-    await new Promise((r) => setTimeout(r, 15));
+    await waitFor(() => sessions.started.length >= 1);
     await service.sendChatMessage(bot.id, { content: "排队消息A", deliveryMode: "queue" });
     await service.sendChatMessage(bot.id, { content: "排队消息B", deliveryMode: "queue" });
 
@@ -439,7 +456,7 @@ test("TaskBot 停止接口一并中止在途会话、自主任务、当次定时
       timeoutMs: 60_000,
     });
     const hbPromise = scheduler.runNow(bot.id);
-    await new Promise((r) => setTimeout(r, 30));
+    await waitFor(() => sessions.started.length === 4);
 
     // 验证 4 类会话均已启动
     assert.equal(sessions.started.length, 4);
@@ -494,9 +511,7 @@ test("TaskBot 停止接口一并中止在途会话、自主任务、当次定时
     const hbState = await store.readHeartbeatState(bot.id);
     assert.equal(hbState.consecutiveFailures, 0);
   } finally {
-    scheduler.stop();
-    service.close();
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await cleanupTaskBotTest(service, tempDir, ["stop-all-bot"], () => scheduler.stop());
   }
 });
 
@@ -511,16 +526,24 @@ test("TaskBot 对话运行态 stats.runningChatCount 去重统计、pendingAppro
     runningChatCount: number;
     pendingApprovalCount: number;
   }> = [];
+  const pendingReads = new Set<Promise<void>>();
   const unsubscribe = service.onBotUpdate((notice) => {
     if (notice.botId !== "runtime-chat-bot") return;
-    void service.getBotPublicViewWithRuntime(notice.botId).then((view) => {
-      if (!view) return;
-      observedSnapshots.push({
-        reason: notice.reason,
-        runningChatCount: view.stats.runningChatCount,
-        pendingApprovalCount: view.stats.pendingApprovalCount,
+    const p = service
+      .getBotPublicViewWithRuntime(notice.botId)
+      .then((view) => {
+        if (!view) return;
+        observedSnapshots.push({
+          reason: notice.reason,
+          runningChatCount: view.stats.runningChatCount,
+          pendingApprovalCount: view.stats.pendingApprovalCount,
+        });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        pendingReads.delete(p);
       });
-    });
+    pendingReads.add(p);
   });
 
   try {
@@ -537,7 +560,11 @@ test("TaskBot 对话运行态 stats.runningChatCount 去重统计、pendingAppro
 
     // 1. 发起对话：runningChatTurns + activeChatBySessionId + primarySummary.status=running 必须去重为 1 且立即推送
     await service.sendChatMessage("runtime-chat-bot", { content: "帮我检查接口延迟" });
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(
+      () =>
+        sessions.started.length === 1 &&
+        observedSnapshots.some((snap) => snap.runningChatCount === 1 && snap.pendingApprovalCount === 0),
+    );
     const sessionId = sessions.started[0]?.sessionId;
     assert.ok(sessionId);
 
@@ -553,14 +580,25 @@ test("TaskBot 对话运行态 stats.runningChatCount 去重统计、pendingAppro
 
     // 2. 对话中请求权限审批：pendingApprovalCount=1
     sessions.triggerApproval(sessionId, "appr-chat-1");
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(
+      async () => (await service.getBotPublicViewWithRuntime("runtime-chat-bot"))?.stats.pendingApprovalCount === 1,
+    );
     const approvalView = await service.getBotPublicViewWithRuntime("runtime-chat-bot");
     assert.equal(approvalView?.stats.pendingApprovalCount, 1);
 
     // 3. 审批通过并完成对话：退出时 emitBotUpdate 后，runningChatCount 与 pendingApprovalCount 必须归 0
     await service.resolveChatApproval("runtime-chat-bot", undefined, "appr-chat-1", "allow");
     sessions.completeSession(sessionId, "已完成排查。");
-    await new Promise((r) => setTimeout(r, 35));
+    await waitFor(async () => {
+      const v = await service.getBotPublicViewWithRuntime("runtime-chat-bot");
+      const last = observedSnapshots.at(-1);
+      return (
+        v?.stats.runningChatCount === 0 &&
+        v?.stats.pendingApprovalCount === 0 &&
+        last?.runningChatCount === 0 &&
+        last?.pendingApprovalCount === 0
+      );
+    });
 
     const finishedView = await service.getBotPublicViewWithRuntime("runtime-chat-bot");
     assert.equal(finishedView?.stats.runningChatCount, 0);
@@ -572,9 +610,14 @@ test("TaskBot 对话运行态 stats.runningChatCount 去重统计、pendingAppro
     // 4. 运行中手动停止：interruptChatThread 立即清理内存运行态并推送归 0
     observedSnapshots.length = 0;
     await service.sendChatMessage("runtime-chat-bot", { content: "开始第二轮长耗时分析" });
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(
+      async () => (await service.getBotPublicViewWithRuntime("runtime-chat-bot"))?.stats.runningChatCount === 1,
+    );
     await service.interruptChatThread("runtime-chat-bot");
-    await new Promise((r) => setTimeout(r, 25));
+    await waitFor(async () => {
+      const v = await service.getBotPublicViewWithRuntime("runtime-chat-bot");
+      return v?.stats.runningChatCount === 0 && observedSnapshots.at(-1)?.runningChatCount === 0;
+    });
 
     const stoppedView = await service.getBotPublicViewWithRuntime("runtime-chat-bot");
     assert.equal(stoppedView?.stats.runningChatCount, 0);
@@ -582,14 +625,13 @@ test("TaskBot 对话运行态 stats.runningChatCount 去重统计、pendingAppro
     assert.equal(observedSnapshots.at(-1)?.runningChatCount, 0);
   } finally {
     unsubscribe();
-    service.close();
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await Promise.allSettled([...pendingReads]);
+    await cleanupTaskBotTest(service, tempDir, ["runtime-chat-bot"]);
   }
 });
 
 test("手机保存巡检周期后回读与下次调度一致，兼容 Console 字段", async t => {
   const root = await fs.mkdtemp(path.join(process.cwd(), ".heartbeat-test-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
   const store = new TaskBotStore(root);
   await store.ensureRoot();
   const sessions = new ControllableSessionManager();
@@ -598,6 +640,7 @@ test("手机保存巡检周期后回读与下次调度一致，兼容 Console �
     store, sessions, now: () => new Date("2026-12-22T11:00:00Z"),
     isBotBusy: () => false, onAlertMessage: async () => undefined,
   });
+  t.after(() => cleanupTaskBotTest(service, root, [], () => scheduler.stop()));
   service.attachScheduleContext({ store: new ScheduleStore(), refreshEngine: () => undefined, heartbeatScheduler: scheduler });
   const { bot } = await store.createBot({ name: "Ops", heartbeat: { enabled: true, intervalMinutes: 60 } });
   const request = (method: string, suffix: string, heartbeat?: unknown) =>
