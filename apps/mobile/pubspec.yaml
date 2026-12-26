@@ -80,6 +80,7 @@ flutter:
   assets:
     - assets/branding/
     - assets/icons/providers/
+    - assets/leaderboard/catalog.json
     - assets/wallpapers/
 
   # An image asset can refer to one or more resolution-specific "variants", see
