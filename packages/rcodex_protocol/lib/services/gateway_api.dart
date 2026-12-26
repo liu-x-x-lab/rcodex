@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:http/http.dart' as http;
 
 import '../models/network_proxy_settings.dart';
@@ -68,6 +69,9 @@ import '../models/template_library.dart'
     as templates
     show OrgBlueprintDetailResponse;
 import '../models/token_usage_dashboard.dart';
+import '../models/leaderboard_board.dart';
+import '../models/leaderboard_honors.dart';
+import '../models/leaderboard_settings.dart';
 import '../models/user_plugin.dart';
 import '../models/workspace_file_reference.dart';
 import '../models/workspace_roots.dart';
@@ -97,6 +101,7 @@ part 'gateway_api_runtimes.dart';
 part 'gateway_api_taskbots.dart';
 part 'gateway_api_dispatch.dart';
 part 'gateway_api_usage_report.dart';
+part 'gateway_api_leaderboard.dart';
 part 'gateway_api_base.dart';
 part 'gateway_api_sessions.dart';
 part 'gateway_api_session_events.dart';
