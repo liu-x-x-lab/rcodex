@@ -277,8 +277,8 @@ export function compactSettledHistory(
 }
 
 export function addWave(t: PersistedTaskRecord, targets: string[], source: string,
-  delivery: PersistedDispatchIntent["delivery"], hop: number, synthesizerBotId?: string, seq?: number) {
-  compactSettledHistory(t, targets.length);
+  delivery: PersistedDispatchIntent["delivery"], hop: number, synthesizerBotId?: string, seq?: number, preserveWaveKey?: string) {
+  compactSettledHistory(t, targets.length, preserveWaveKey);
   const waveKey = t.identity.taskId + ":w:" + t.nextWaveOrdinal++;
   const stamp = now();
   check(new Set(targets).size === targets.length);
@@ -494,7 +494,7 @@ export class BotGroupTaskLedger {
         throw new BotGroupValidationError("派单回合已失效，波次状态已变更", "botgroup_dispatch_stale_wave", 409);
       }
       check(!t.intents.some((i) => i.sourceTurnId === source && targets.includes(i.targetBotId)));
-      const intents = addWave(t, targets, source, "queue", hop, lead);
+      const intents = addWave(t, targets, source, "queue", hop, lead, undefined, expectedWave.waveKey);
       return { intents, scope: deliveryScope(t, intents) };
     }, true);
   }

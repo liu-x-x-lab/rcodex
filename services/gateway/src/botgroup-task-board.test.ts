@@ -1312,15 +1312,15 @@ test("看板错误节点摘要保留可读中文原因与下划线错误码，�
   );
 
   const projected = projectGroupTaskBoardIncremental({
-    group: { id: "copy", name: "金蝶copy群" },
+    group: { id: "grp-demo", name: "研发协作群" },
     memberByBotId: new Map([
-      ["buffalo", { botId: "buffalo", name: "水牛", roleLabel: "专家" }],
+      ["reviewer", { botId: "reviewer", name: "架构评审", roleLabel: "专家" }],
     ]),
     messages: [
       {
         seq: 1,
         id: "m1",
-        groupId: "copy",
+        groupId: "grp-demo",
         senderType: "user",
         senderName: "管理员",
         kind: "chat",
@@ -1331,7 +1331,7 @@ test("看板错误节点摘要保留可读中文原因与下划线错误码，�
       {
         seq: 2,
         id: "m2",
-        groupId: "copy",
+        groupId: "grp-demo",
         senderType: "system",
         senderName: "群聊调度",
         kind: "stage_event",
@@ -1339,7 +1339,7 @@ test("看板错误节点摘要保留可读中文原因与下划线错误码，�
         content: "2 位专家已完成任务，汇总暂未完成，执行结果已保留。",
         createdAt: "2026-12-25T13:19:09.553Z",
         meta: {
-          botId: "buffalo",
+          botId: "reviewer",
           handoffTerminal: "failed",
           sourceMessageSeqs: [1],
           failureReason: "synthesis_failed",

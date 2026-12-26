@@ -1,6 +1,19 @@
 import { prepareSynthesis, synthesisProgress } from "./botgroup-synthesis.js";
 import { BotGroupTodoService } from "./botgroup-todo-service.js";
-import { BotGroupTaskLedger, canContinue, summarizeTask, addWave, beginDelivery, cancelRecord, deliveryScope, settle, inFlight, type PersistedTaskRecord } from "./botgroup-task-ledger.js";
+import {
+  BotGroupTaskLedger,
+  BOTGROUP_LEDGER_MAX_RESULT_SEQS,
+  canContinue,
+  compactSettledHistory,
+  summarizeTask,
+  addWave,
+  beginDelivery,
+  cancelRecord,
+  deliveryScope,
+  settle,
+  inFlight,
+  type PersistedTaskRecord,
+} from "./botgroup-task-ledger.js";
 import {
   BotGroupActionArbiter,
   computeAllowedDelegateTargetBotIds,
@@ -5458,7 +5471,12 @@ export class BotGroupService {
               }
               t.status = "needs_attention";
               t.attentionReason = "capability_denied";
-              if (!t.resultMessageSeqs.includes(botMessage.seq)) t.resultMessageSeqs.push(botMessage.seq);
+              if (!t.resultMessageSeqs.includes(botMessage.seq)) {
+                compactSettledHistory(t, 0, scope.waveKey);
+                if (t.resultMessageSeqs.length < BOTGROUP_LEDGER_MAX_RESULT_SEQS) {
+                  t.resultMessageSeqs.push(botMessage.seq);
+                }
+              }
             }
             if (synthesisDelegateUnapproved) {
               // 同步结案本轮汇总意图，杜绝永久停留在 dispatched（inFlight）孤儿态。
@@ -5472,10 +5490,47 @@ export class BotGroupService {
               w.synthesisState = "attention";
               t.status = "needs_attention";
               t.attentionReason = downgradedReason ?? "delegate_dropped";
-              if (!t.resultMessageSeqs.includes(botMessage.seq)) t.resultMessageSeqs.push(botMessage.seq);
+              if (!t.resultMessageSeqs.includes(botMessage.seq)) {
+                compactSettledHistory(t, 0, scope.waveKey);
+                if (t.resultMessageSeqs.length < BOTGROUP_LEDGER_MAX_RESULT_SEQS) {
+                  t.resultMessageSeqs.push(botMessage.seq);
+                }
+              }
+            }
+            if (ledgerFullDispatchPaused && !turn.resourceScopeDenied && !synthesisDelegateUnapproved) {
+              // 公屏正文已广播，但下一跳自动派单因台账容量已满暂停：
+              // 显式结案当前意图为 completed、汇总波次为 settled（保留正文结果不重跑汇总），
+              // 并置任务 needs_attention（attentionReason="botgroup_ledger_full"），
+              // 防止无其他在途意图时被 settle(t) 误标为 completed 或误发 autoCallback 成功回传。
+              const pausedIntent = t.intents.find((i) => i.intentId === delivery.intentId);
+              if (pausedIntent && inFlight(pausedIntent)) {
+                pausedIntent.status = "completed";
+                pausedIntent.resultMessageSeq = botMessage.seq;
+                pausedIntent.updatedAt = new Date().toISOString();
+                if (pausedIntent.delivery === "synthesis") {
+                  w.synthesisResultSeq = botMessage.seq;
+                  w.synthesisState = "settled";
+                } else {
+                  w.branchResults[ctx.targetBotId] = {
+                    botId: ctx.targetBotId,
+                    intentId: delivery.intentId,
+                    status: "completed",
+                    resultSeq: botMessage.seq,
+                  };
+                  w.revision++;
+                }
+              }
+              t.status = "needs_attention";
+              t.attentionReason = "botgroup_ledger_full";
+              if (!t.resultMessageSeqs.includes(botMessage.seq)) {
+                compactSettledHistory(t, 0, scope.waveKey);
+                if (t.resultMessageSeqs.length < BOTGROUP_LEDGER_MAX_RESULT_SEQS) {
+                  t.resultMessageSeqs.push(botMessage.seq);
+                }
+              }
             }
           });
-          if (!synthesisDelegateUnapproved && !turn.resourceScopeDenied) {
+          if (!synthesisDelegateUnapproved && !turn.resourceScopeDenied && !ledgerFullDispatchPaused) {
             await outcome(
               turnInterrupted ? "failed" : "completed",
               botMessage.seq,
@@ -5484,7 +5539,17 @@ export class BotGroupService {
           }
         } catch (error) {
           if (handoffReservation) this.deliveryCoordinator.rollbackPreparedHandoffs(handoffReservation);
-          throw error;
+          if (
+            ledgerFullDispatchPaused
+            && error instanceof BotGroupValidationError
+            && error.code === "botgroup_ledger_full"
+          ) {
+            // 公屏正文已成功广播；若 post-append 落账本身因台账逼近字节上限再遇 botgroup_ledger_full，
+            // 仅告警并安全收口，严禁落入外层 catch 追加矛盾的幽灵 synthesis_failed 卡片。
+            console.warn("[botgroup-ledger] 正文已发出，台账满容量结案写入跳过:", error.message);
+          } else {
+            throw error;
+          }
         }
       }
       if (handoffReservation) {
