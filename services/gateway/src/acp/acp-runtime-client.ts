@@ -45,6 +45,7 @@ import {
   openAcpSession,
   type AcpSessionSlot,
 } from "./acp-session-config.js";
+import { cancelAcpTurnBounded, drainAcpTurns } from "./acp-turn-cancellation.js";
 import { handleAcpSessionNotification, runAcpTurn } from "./acp-turn-executor.js";
 
 const MODEL_OPTIONS_TTL_MS = 30 * 60_000;
@@ -71,6 +72,8 @@ export interface AcpRuntimeClientOptions {
   autoReplenishWarmStandby?: boolean;
   approvalMs?: number;
   interruptMs?: number;
+  hardKillGraceMs?: number;
+  shutdownGraceMs?: number;
   /** 动态解析拉起 ACP 子进程时注入的白名单环境变量覆写（如切换激活账号目录）。 */
   resolveEnvOverrides?: () => NodeJS.ProcessEnv | undefined;
 }
@@ -94,6 +97,7 @@ export interface AcpStartTurnInput {
   permissionMode?: SessionPermissionMode;
   mcpServers?: McpServer[];
   onBind?(turn: AcpTurnRef): Promise<void>;
+  onSessionUpdate?(): void;
   onReady(turn: AcpTurnRef): void;
 }
 
@@ -111,6 +115,7 @@ export interface AcpSteerTurnInput {
   mcpServers?: McpServer[];
   /** 旧轮次已发出取消后通知调用方，便于后续失败时收敛会话终态。 */
   onCancelled?(): void;
+  onSessionUpdate?(): void;
   onReady(turn: AcpTurnRef): void;
 }
 
@@ -403,6 +408,7 @@ export class AcpRuntimeClient {
     if (this.profile.permissionStrategy.mode === "gateway-proxy") slot.permissionMode = requestedPermissionMode;
     clearTimeout(slot.idleTimer);
     const active = this.createActiveTurn();
+    active.onSessionUpdate = input.onSessionUpdate;
     slot.active = active;
     try {
       await this.prepareSlot(
@@ -417,11 +423,13 @@ export class AcpRuntimeClient {
       const turn = this.turnRef(slot, active.id);
       if (input.onBind) await input.onBind(turn);
       if (active.cancelled) throw createAcpError(this.profile, "cancelled");
+      const content = await buildAcpPromptContent(this.profile, input.prompt, input.attachments ?? [], slot.promptCapabilities);
+      if (active.cancelled || slot.interruptRequested) throw createAcpError(this.profile, "cancelled");
       this.assertTurnProcessAlive(slot);
       input.onReady(turn);
+      if (active.cancelled || slot.interruptRequested) throw createAcpError(this.profile, "cancelled");
       active.ready = turn;
       active.output = new AcpOutputProjector(this.profile, turn.turnId, (output) => this.emit({ ...turn, type: "output", output }));
-      const content = await buildAcpPromptContent(this.profile, input.prompt, input.attachments ?? [], slot.promptCapabilities);
       this.launchRun(slot, active, content);
     } catch (error) {
       this.retire(slot);
@@ -465,7 +473,6 @@ export class AcpRuntimeClient {
     clearTimeout(existingSlot.idleTimer);
     current.cancelled = true;
     current.steered = true;
-    expireAcpTurnInteractions(current);
     input.onCancelled?.();
     await this.cancelRunningTurn(existingSlot, current);
     if (this.stopped) {
@@ -490,6 +497,7 @@ export class AcpRuntimeClient {
       slot.permissionMode = input.permissionMode ?? slot.permissionMode ?? "ask";
     }
     const nextActive = this.createActiveTurn();
+    nextActive.onSessionUpdate = input.onSessionUpdate;
     slot.active = nextActive;
     try {
       await this.prepareSlot(
@@ -507,6 +515,7 @@ export class AcpRuntimeClient {
       this.assertTurnProcessAlive(slot);
       const turn = this.turnRef(slot, nextActive.id);
       input.onReady(turn);
+      if (nextActive.cancelled || slot.interruptRequested) throw createAcpError(this.profile, "cancelled");
       nextActive.ready = turn;
       nextActive.output = new AcpOutputProjector(this.profile, turn.turnId, (output) => this.emit({ ...turn, type: "output", output }));
       slot.steering = false;
@@ -528,15 +537,7 @@ export class AcpRuntimeClient {
     const active = slot?.active;
     if (!slot) return;
     slot.interruptRequested = true;
-    if (!active) return;
-    if (!active.cancelled) {
-      active.cancelled = true;
-      expireAcpTurnInteractions(active);
-      if (active.ready && slot.process) await this.cancelRunningTurn(slot, active);
-      else this.retire(slot);
-    } else {
-      await active.done;
-    }
+    if (active) await this.cancelRunningTurn(slot, active);
   }
 
   deleteSession(sessionId: string): void {
@@ -549,10 +550,9 @@ export class AcpRuntimeClient {
     this.clearWarmStandby();
     for (const probe of this.probes) probe.close();
     const slots = [...this.slots.values()];
-    const pending = slots.map((slot) => slot.active?.done);
     const restart = createAcpError(this.profile, "gateway_restart");
     for (const slot of slots) this.retire(slot, restart);
-    await Promise.all(pending);
+    await drainAcpTurns(slots, restart, event => this.emit(event), this.options.shutdownGraceMs);
   }
 
   private get command(): string { return this.profile.resolveCommand(this.options.command); }
@@ -568,19 +568,11 @@ export class AcpRuntimeClient {
     return { id: randomUUID(), cancelled: false, setupUpdates: 0, permissionCount: 0, elicitationCount: 0, done, settle, approvals: new Map(), elicitations: new Map() };
   }
 
-  private async cancelRunningTurn(slot: AcpSessionSlot, active: AcpActiveTurnState): Promise<void> {
-    const proc = slot.process;
-    const nativeId = active.ready?.providerSessionId;
-    if (proc?.alive && nativeId) {
-      const timeout = this.options.interruptMs ?? 3000;
-      const deadline = setTimeout(() => proc.close(createAcpError(this.profile, "cancelled")), timeout);
-      try { await proc.call((agent) => agent.notify("session/cancel", { sessionId: nativeId }), timeout); }
-      catch { proc.close(createAcpError(this.profile, "cancelled")); }
-      finally { void active.done.then(() => clearTimeout(deadline)); }
-    } else {
-      this.retire(slot);
-    }
-    await active.done;
+  private cancelRunningTurn(slot: AcpSessionSlot, active: AcpActiveTurnState): Promise<void> {
+    return cancelAcpTurnBounded({
+      profile: this.profile, options: this.options,
+      retire: (s, error) => this.retire(s, error), emit: event => this.emit(event),
+    }, slot, active);
   }
 
   private async prepareSlot(
@@ -648,7 +640,9 @@ export class AcpRuntimeClient {
         s.idleTimer.unref();
         this.trimIdleSlots();
       },
-    }, slot, active, content);
+    }, slot, active, content).catch(() => {
+      console.warn("[acp] 轮次结算回调失败", { sessionId: slot.sessionId, turnId: active.id });
+    });
   }
 
   private trimIdleSlots(): void {
@@ -781,7 +775,7 @@ export class AcpRuntimeClient {
   }
 
   private assertTurnProcessAlive(slot: AcpSessionSlot): void {
-    if (!slot.process?.alive) {
+    if (this.stopped || !slot.process?.alive) {
       throw createAcpError(this.profile, this.stopped ? "gateway_restart" : "closed");
     }
   }
@@ -790,8 +784,11 @@ export class AcpRuntimeClient {
     if (this.slots.get(slot.sessionId) !== slot) return;
     this.slots.delete(slot.sessionId);
     clearTimeout(slot.idleTimer);
-    if (slot.active) expireAcpTurnInteractions(slot.active);
-    slot.process?.close(error);
+    try {
+      if (slot.active) expireAcpTurnInteractions(slot.active);
+    } finally {
+      slot.process?.close(error);
+    }
   }
 
   private emit(event: AcpRuntimeEvent): void {

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import os from "node:os";
+// Git for Windows 识别 /dev/null，但以配置路径读取 Node 的 Windows 设备路径会直接退出。
+export const GIT_NULL_DEVICE = "/dev/null";
 
 export type WorkspaceGitErrorCode = "invalid_workspace_path" | "workspace_not_allowed"
   | "workspace_git_busy" | "workspace_git_timeout" | "workspace_git_unavailable"
@@ -29,7 +30,7 @@ export function workspaceGitEnvironment(source: NodeJS.ProcessEnv = process.env)
   // 不能继承调用进程的 Git 路径、对象库或配置覆盖；这些变量能绕过工作区范围。
   const env = Object.fromEntries(Object.entries(source).filter(([key]) => !/^GIT_/i.test(key)));
   return { ...env, LC_ALL: "C", LANG: "C", GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: os.devNull, GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_GLOBAL: GIT_NULL_DEVICE, GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
     GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" };
 }
 

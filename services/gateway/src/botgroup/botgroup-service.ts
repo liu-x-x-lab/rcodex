@@ -1,3 +1,4 @@
+import { BotGroupInterruptCoordinator, type InterruptOptions } from "./botgroup-interrupt-coordinator.js";
 import {buildMemoryQueryHint, needsDecisionContextForMemoryQuery} from "./botgroup-memory-query.js";
 export {buildMemoryQueryHint, needsDecisionContextForMemoryQuery};
 import {canStartApprovedWork, projectReviewMessages, restoreReviewQueue, policyStamp, submitReview, verifyTarget, type Click} from "./botgroup-review-decision.js";
@@ -425,6 +426,8 @@ export interface BotGroupServiceOptions {
   resolveDefaultSenderName?: () => string | undefined;
   accountFailover?: BotTurnFailoverBridge;
   botGroupActionToolPolicy?: BotGroupActionToolPolicy;
+  interruptSessionTimeoutMs?: number;
+  actionSilenceMs?: number;
   botGroupActionToolsEnabled?: boolean;
   botGroupActionRepairEnabled?: boolean;
   actionSampler?: ActionSampler;
@@ -618,6 +621,7 @@ export class BotGroupService {
   private readonly concurrencyGate: BotGroupConcurrencyGate;
   private readonly maxTurnWallClockMs?: number;
   private readonly deliveryCoordinator: BotGroupDeliveryCoordinator;
+  private readonly interrupts: BotGroupInterruptCoordinator;
   private readonly aiCommitCoordinator: BotGroupAiCommitCoordinator;
   readonly taskCallbacks: BotGroupTaskCallbacks;
   private readonly transferIdempotencyCache = new Map<string, { at: number; response: BotGroupTransferResponse }>();
@@ -1020,6 +1024,13 @@ export class BotGroupService {
         onAutoForwardWave: (event) => this.handleAutoForwardWave(event),
       },
     );
+    this.interrupts = new BotGroupInterruptCoordinator({
+      bindings: this.activeBindingsBySessionId, controllers: this.memberAbortControllers,
+      live: this.liveActivitiesByGroup, delivery: this.deliveryCoordinator,
+      interruptSession: id => this.sessions.interruptSession(id),
+      flush: id => this.flushLiveBroadcast(id), nowIso: () => this.nowIso(),
+      timeoutMs: options.interruptSessionTimeoutMs, silenceMs: options.actionSilenceMs,
+    });
 
     this.unsubscribeSessionEvents = this.sessions.onSessionEvent((msg) => {
       this.handleSessionEvent(msg);
@@ -1299,6 +1310,7 @@ export class BotGroupService {
    * 避免 SIGTERM 停机顺序竞态让计划内重启误落 failed 或误弹重启中断红字。
    */
   beginShutdown(): void {
+    this.interrupts.dispose();
     for (const controller of this.memberAbortControllers.values()) {
       controller.abort("service_destroy");
     }
@@ -1652,31 +1664,28 @@ export class BotGroupService {
 
   private scheduleLiveBroadcast(groupId: string): void {
     if (this.liveThrottleTimers.has(groupId)) return;
-    const timer = setTimeout(() => {
-      this.liveThrottleTimers.delete(groupId);
-      const activities = this.getEffectiveLiveActivities(groupId);
-      // 拍板未解决前不能用成员退场的空快照结束锁屏卡片。
-      if (!this.pendingPushAsks.has(groupId)) {
-        const waiting = activities.some(a => a.status === "waiting_approval");
-        if (activities.length || !this.deliveryCoordinator.isGroupBusy(groupId)) {
-          this.onPushStatus?.(groupId, waiting ? "waiting_approval" : activities.length ? "running" : "completed",
-            this.pushGroupDetail(activities));
-        }
-      }
-      this.broadcast(groupId, {
-        type: "live",
-        groupId,
-        payload: { liveActivities: activities },
-        at: this.nowIso(),
-      });
-    }, LIVE_THROTTLE_MS);
+    const timer = setTimeout(() => this.flushLiveBroadcast(groupId), LIVE_THROTTLE_MS);
     timer.unref?.();
     this.liveThrottleTimers.set(groupId, timer);
+  }
+
+  private flushLiveBroadcast(groupId: string): void {
+    clearTimeout(this.liveThrottleTimers.get(groupId));
+    this.liveThrottleTimers.delete(groupId);
+    const activities = this.getEffectiveLiveActivities(groupId);
+    // 拍板未解决前不能用成员退场的空快照结束锁屏卡片。
+    if (!this.pendingPushAsks.has(groupId) && (activities.length || !this.deliveryCoordinator.isGroupBusy(groupId))) {
+      const waiting = activities.some(a => a.status === "waiting_approval");
+      this.onPushStatus?.(groupId, waiting ? "waiting_approval" : activities.length ? "running" : "completed",
+        this.pushGroupDetail(activities));
+    }
+    this.broadcast(groupId, { type: "live", groupId, payload: { liveActivities: activities }, at: this.nowIso() });
   }
 
   private setLiveActivity(groupId: string, key: string, activity: BotGroupLiveMemberActivity | undefined, groupName?: string): void {
     let map = this.liveActivitiesByGroup.get(groupId);
     if (!activity) {
+      this.interrupts.stopWatching(key);
       map?.delete(key);
       if (map && map.size === 0) this.liveActivitiesByGroup.delete(groupId);
       this.scheduleLiveBroadcast(groupId);
@@ -1712,6 +1721,10 @@ export class BotGroupService {
 
     const binding = this.activeBindingsBySessionId.get(sessionId);
     if (!binding) return;
+    if (message.type === "session-output" || message.type === "session-plan-updated" || message.type === "session-timeline"
+      || message.type === "session-status") {
+      this.interrupts.updated(binding.activityKey);
+    } else if (message.type === "session-finished") this.interrupts.stopWatching(binding.activityKey);
 
     const stagePendingProgress = (rawText: string, itemId?: string): void => {
       if (binding.isCancelled?.() || this.interruptedChatGroups.has(binding.groupId)) return;
@@ -4540,7 +4553,7 @@ export class BotGroupService {
 
       if (forceInterrupt) {
         // 管理员显式要求强制打断：中止当前在途会话、清理续聊绑定以开启全新会话，再启动新一轮协作链。
-        const interruptedBots = await this.abortActiveGroupSessionsWithBots(group.id, "forced_interrupt");
+        const { bots: interruptedBots } = await this.interrupts.interrupt(group.id, { reason: "forced_interrupt" });
         const botsToReset = new Set<string>([...interruptedBots, ...decision.targetBotIds]);
         await Promise.all(
           [...botsToReset].map((botId) => this.store.clearMemberSessions(group.id, botId).catch(() => undefined)),
@@ -7525,90 +7538,34 @@ export class BotGroupService {
     return next.signal;
   }
 
-  private async abortActiveBotSession(groupId: string, botId: string): Promise<number> {
-    const key = this.memberAbortKey(groupId, botId);
-    const controller = this.memberAbortControllers.get(key);
-    if (controller && !controller.signal.aborted) {
-      controller.abort();
-    }
-    this.memberAbortControllers.delete(key);
-    this.deliveryCoordinator.interruptBot(groupId, botId);
-    let interrupted = 0;
-    for (const [sessionId, binding] of this.activeBindingsBySessionId.entries()) {
-      if (binding.groupId === groupId && binding.botId === botId) {
-        await this.sessions.interruptSession(sessionId).catch(() => undefined);
-        interrupted += 1;
-      }
-    }
-    const liveMap = this.liveActivitiesByGroup.get(groupId);
-    if (liveMap) {
-      let removed = false;
-      for (const [activityKey, act] of liveMap.entries()) {
-        if (act.botId === botId) {
-          liveMap.delete(activityKey);
-          removed = true;
-        }
-      }
-      if (liveMap.size === 0) this.liveActivitiesByGroup.delete(groupId);
-      if (removed) this.scheduleLiveBroadcast(groupId);
-    }
-    return interrupted;
+  async interruptGroup(groupId: string, options?: InterruptOptions): Promise<number> {
+    return (await this.interruptGroupWithStats(groupId, options)).interruptedCount;
   }
 
-  private async abortActiveGroupSessionsWithBots(
-    groupId: string,
-    reason: "interrupt" | "reset_context" | "delete_group" | "forced_interrupt" | "service_destroy" = "interrupt",
-  ): Promise<Set<string>> {
-    const prefix = `${groupId}:`;
-    const interruptedBots = new Set<string>();
-    for (const [key, controller] of this.memberAbortControllers.entries()) {
-      if (key.startsWith(prefix)) {
-        if (!controller.signal.aborted) controller.abort(reason);
-        this.memberAbortControllers.delete(key);
-        interruptedBots.add(key.slice(prefix.length));
-      }
-    }
-    for (const botId of this.deliveryCoordinator.getActiveBotIds(groupId)) {
-      interruptedBots.add(botId);
-    }
-    this.deliveryCoordinator.interruptGroup(groupId);
-    // 中止等待后，回合可能在第一个中断请求返回前清理绑定，先取快照避免漏掉其他会话。
-    for (const [sessionId, binding] of [...this.activeBindingsBySessionId]) {
-      if (binding.groupId === groupId) {
-        interruptedBots.add(binding.botId);
-        await this.sessions.interruptSession(sessionId).catch(() => undefined);
-      }
-    }
-    if (this.liveActivitiesByGroup.delete(groupId)) {
-      this.scheduleLiveBroadcast(groupId);
-    }
-    return interruptedBots;
-  }
-
-  private async abortActiveGroupSessions(
-    groupId: string,
-    reason: "interrupt" | "reset_context" | "delete_group" | "forced_interrupt" | "service_destroy" = "interrupt",
-  ): Promise<number> {
-    const bots = await this.abortActiveGroupSessionsWithBots(groupId, reason);
-    return bots.size;
-  }
-
-  /**
-   * 强制打断群协作：
-   * - 传入 `options.botId` 时仅精确打断该成员（默认清理其续聊绑定以便下次开启新会话），不影响群内其他正在执行的队友；
-   * - 不传 `botId` 时打断整群全部在途协作（`resetSession` 为 true 时一并清理被中止成员的续聊绑定）。
-   */
-  async interruptGroup(
-    groupId: string,
-    options?: {
-      botId?: string;
-      resetSession?: boolean;
-      reason?: "interrupt" | "reset_context" | "delete_group" | "forced_interrupt" | "service_destroy";
-    },
-  ): Promise<number> {
+  async interruptGroupWithStats(groupId: string, options?: InterruptOptions) {
     const id = assertValidGroupId(groupId);
     const targetBotId = options?.botId?.trim();
-    if (this.initialized.has(id) && options?.reason !== "service_destroy") {
+    if (!targetBotId) {
+      this.interruptedChatGroups.add(id);
+      this.pauseExtensionCountByGroup.delete(id);
+    }
+    const [{ bots, interruptedCount, timedOutCount }] = await Promise.all([
+      this.interrupts.interrupt(id, { ...options, botId: targetBotId }),
+      this.cancelInterruptTasks(id, targetBotId, options?.reason),
+      targetBotId ? undefined : this.clearGroupPauseState(id),
+    ]);
+    // 单成员默认新开，整群仅显式要求 resetSession 时清空所有续聊绑定。
+    if (targetBotId && options?.resetSession !== false) {
+      await this.store.clearMemberSessions(id, targetBotId);
+    } else if (!targetBotId && options?.resetSession) {
+      for (const bot of Object.keys(await this.store.getMemberSessions(id))) bots.add(bot);
+      await Promise.all([...bots].map(bot => this.store.clearMemberSessions(id, bot)));
+    }
+    return { interruptedCount, timedOutCount };
+  }
+
+  private async cancelInterruptTasks(id: string, targetBotId?: string, reason?: InterruptOptions["reason"]) {
+    if (this.initialized.has(id) && reason !== "service_destroy") {
       await this.ledger(id).write(f=>{
         for(const t of Object.values(f.tasks)) {
           if (!targetBotId) { if(cancelRecord(t)) t.revision++; }
@@ -7622,29 +7579,6 @@ export class BotGroupService {
         }
       });
     }
-    if (targetBotId) {
-      const count = await this.abortActiveBotSession(id, targetBotId);
-      if (options?.resetSession !== false) {
-        await this.store.clearMemberSessions(id, targetBotId).catch(() => undefined);
-      }
-      return count;
-    }
-    this.interruptedChatGroups.add(id);
-    this.pauseExtensionCountByGroup.delete(id);
-    await this.clearGroupPauseState(id).catch(() => undefined);
-    const interruptedBots = await this.abortActiveGroupSessionsWithBots(id, options?.reason ?? "interrupt");
-    if (options?.resetSession) {
-      // 即使成员当前处于空闲可续聊态，resetSession=true 也一并解绑全部成员会话，确保新模型立即生效。
-      const boundMemberSessions = await this.store.getMemberSessions(id).catch(() => ({}));
-      const allToReset = new Set<string>([
-        ...interruptedBots,
-        ...Object.keys(boundMemberSessions),
-      ]);
-      await Promise.all(
-        [...allToReset].map((botId) => this.store.clearMemberSessions(id, botId).catch(() => undefined)),
-      );
-    }
-    return interruptedBots.size;
   }
 
   /** 同一个群的消息路由与发车按到达顺序串行化，防止并发发消息导致旧路由覆盖新代次。 */
@@ -7688,7 +7622,7 @@ export class BotGroupService {
         for(const t of Object.values(f.tasks)) if(cancelRecord(t)) { t.revision++; t.pendingAskSeqs=[]; }
       });
     }
-    await this.abortActiveGroupSessions(id, "reset_context");
+    await this.interrupts.interrupt(id, { reason: "reset_context" });
     await this.store.clearMemberSessions(id);
     this.pauseExtensionCountByGroup.delete(id);
     await this.clearGroupPauseState(id).catch(() => undefined);
@@ -7884,7 +7818,10 @@ export class BotGroupService {
             };
             // 并行回合仍允许创建可复用的 MCP 进程，本轮权限由策略校验。
             const turn = actionContext && input.actionToolsEnabled && this.botGroupActionToolPolicy
-              ? await this.botGroupActionToolPolicy.run(actionContext, input.reuseSessionId, execute, input.abortSignal)
+              ? await this.botGroupActionToolPolicy.run({
+                  ...actionContext, onAccepted: () => this.interrupts.watchAccepted(group.id, activityKey),
+                  onSessionUpdate: () => this.interrupts.updated(activityKey),
+                }, input.reuseSessionId, execute, input.abortSignal)
               : await execute();
             let gitChanges: BotGroupGitChangesMeta | undefined;
             let resourceScopeDenied: {
@@ -8048,7 +7985,8 @@ export class BotGroupService {
   }
 
   private async executeBotTurn(input: RunBotTurnInput, activityKey: string) {
-    const isCancelled = () => Boolean(input.isCancelled?.() || input.abortSignal?.aborted);
+    let startSignal: AbortSignal | undefined;
+    const isCancelled = () => Boolean(startSignal?.aborted || input.isCancelled?.() || input.abortSignal?.aborted);
     if (isCancelled()) {
       return { sessionId: "", text: "", cancelled: true };
     }
@@ -8159,12 +8097,12 @@ export class BotGroupService {
               reusedSession = true;
             } else {
               continueFailDetail = "原底层会话续聊返回空（可能已过期），回落重建";
-              this.activeBindingsBySessionId.delete(input.reuseSessionId);
+              this.interrupts.unbind(input.reuseSessionId, activityKey);
               priorTailEntry = undefined;
               priorEventCount = 0;
             }
           } catch (err) {
-            this.activeBindingsBySessionId.delete(input.reuseSessionId);
+            this.interrupts.unbind(input.reuseSessionId, activityKey);
             const failoverDecision = await evaluateBotTurnRateLimitFailover({
               bridge: this.accountFailover,
               provider: resolved.bot.provider,
@@ -8208,6 +8146,8 @@ export class BotGroupService {
           if (isCancelled()) {
             return { sessionId: "", text: "", cancelled: true };
           }
+          const start = this.interrupts.beginStart(group.id, resolved.bot.id);
+          startSignal = start.signal;
           try {
             session = await this.sessions.startSession({
               sessionType: "development",
@@ -8237,6 +8177,7 @@ export class BotGroupService {
               hiddenInstructions: input.hiddenInstructions,
             });
           } catch (startErr) {
+            if (isCancelled()) return { sessionId: "", text: "", cancelled: true };
             const failoverDecision = await evaluateBotTurnRateLimitFailover({
               bridge: this.accountFailover,
               provider: resolved.bot.provider,
@@ -8256,11 +8197,13 @@ export class BotGroupService {
               continue;
             }
             throw startErr;
+          } finally {
+            start.end();
           }
         }
         sessionId = session.id;
         if (isCancelled()) {
-          await this.sessions.interruptSession(session.id).catch(() => undefined);
+          await this.interrupts.interruptSession(session.id, baseBinding);
           return { sessionId: session.id, text: "", cancelled: true };
         }
         // 若为 continueSession 且已在异步建连期间捕获到早期事件，合并保留已捕获状态，防止覆盖丢失。
@@ -8365,7 +8308,9 @@ export class BotGroupService {
           : await waitForSessionUntilSettled(this.sessions, session.id, {
               abortSignal: input.abortSignal,
             });
-        const bindingSnapshot = sessionId ? this.activeBindingsBySessionId.get(sessionId) : undefined;
+        this.interrupts.stopWatching(activityKey);
+        const snapshot = this.activeBindingsBySessionId.get(session.id);
+        const bindingSnapshot = snapshot?.activityKey === activityKey ? snapshot : undefined;
         if (bindingSnapshot) {
           // 回合结束时丢弃未被工具调用触发的尾部暂存正文，并等待已触发过程消息落盘完成，防止与最终回复乱序。
           bindingSnapshot.pendingProgressText = undefined;
@@ -8375,7 +8320,7 @@ export class BotGroupService {
         if (isCancelled()) {
           // 仅对定时任务外层超时（cancelTask 未提前调 interruptSession）补发中断，避免与管理员停止重复中断。
           if (input.abortSignal?.aborted && input.abortSignal.reason === "schedule_timeout") {
-            await this.sessions.interruptSession(session.id).catch(() => undefined);
+            await this.interrupts.interruptSession(session.id, baseBinding);
           }
           return { sessionId: session.id, text: "", cancelled: true };
         }
@@ -8439,7 +8384,7 @@ export class BotGroupService {
             });
             if (failoverDecision.action === "abort") throw new GroupFailoverAbort(failoverDecision);
             checkpoint = failoverDecision.checkpoint ?? checkpoint;
-            this.activeBindingsBySessionId.delete(session.id);
+            this.interrupts.unbind(session.id, activityKey);
             sessionId = undefined;
             forceFreshSession = true;
             continueFailDetail = "账号额度受限，已自动切号新建会话";
@@ -8558,12 +8503,12 @@ export class BotGroupService {
     } finally {
       if (sessionId) {
         const finalBinding = this.activeBindingsBySessionId.get(sessionId);
-        if (finalBinding) {
+        if (finalBinding?.activityKey === activityKey) {
           finalBinding.pendingProgressText = undefined;
           finalBinding.pendingProgressItemId = undefined;
           await finalBinding.progressPublishQueue?.catch(() => undefined);
         }
-        this.activeBindingsBySessionId.delete(sessionId);
+        this.interrupts.unbind(sessionId, activityKey);
       }
       this.concurrencyGate.release(resolved.bot.id);
     }

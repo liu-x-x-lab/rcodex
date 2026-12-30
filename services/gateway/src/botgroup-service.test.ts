@@ -167,7 +167,7 @@ async function setupEnv(
     cleanup: async () => {
       service.dispose();
       await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
-      await fs.rm(repoDir, { recursive: true, force: true });
+      await fs.rm(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },
   };
 }
@@ -1125,18 +1125,13 @@ test("BotGroupService 放开同 Bot 跨群并行并同时受单 Bot 3 与全局 
   let maxConcurrentSessions = 0;
   const startedWorkspaces = new Set<string>();
   const releaseCallbacks: Array<() => void> = [];
-  let twoReachedResolve!: () => void;
-  const twoReached = new Promise<void>((resolve) => {
-    twoReachedResolve = resolve;
-  });
+  const atLimit = Promise.withResolvers<void>();
 
   const sessions = new MockGroupSessionManager(async (input) => {
     activeSessions += 1;
     maxConcurrentSessions = Math.max(maxConcurrentSessions, activeSessions);
     startedWorkspaces.add(input.workspacePath);
-    if (activeSessions >= 2) {
-      twoReachedResolve();
-    }
+    if (activeSessions >= 3) atLimit.resolve();
     await new Promise<void>((resolve) => {
       releaseCallbacks.push(resolve);
     });
@@ -1199,9 +1194,13 @@ test("BotGroupService 放开同 Bot 跨群并行并同时受单 Bot 3 与全局 
       ),
     );
 
-    await twoReached;
-    // 放轮询微任务让并发稳态达到单 Bot 默认上限 3（全局默认上限为 8）。
-    await new Promise((r) => setTimeout(r, 30));
+    // 等实际进入第三个会话，避免在慢磁盘上按固定 30ms 采样。
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([atLimit.promise, new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("未达到 3 个并发会话")), 5000);
+      })]);
+    } finally { clearTimeout(timeout); }
     assert.ok(maxConcurrentSessions >= 2, "同一 Bot 在不同隔离群应可真正并行");
     assert.equal(maxConcurrentSessions, 3, "同一 Bot 跨群并发应严格受默认 3 上限控制");
 

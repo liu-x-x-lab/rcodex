@@ -20,14 +20,17 @@ function git(cwd: string, args: string[]): string {
   });
 }
 
+// Windows 文件名不允许 LF，使用 Unicode 行分隔符，原始 LF 另由 porcelain 解析用例覆盖。
+const spacedFile = process.platform === "win32" ? "space name\u2028file.txt" : "space name\nfile.txt";
+
 async function fixture(t: test.TestContext, committed = true): Promise<string> {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "rcodex-git-insights-"));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  t.after(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   git(directory, ["init", "-b", "main"]);
   git(directory, ["config", "user.email", "test@example.invalid"]);
   git(directory, ["config", "user.name", "测试"]);
   if (committed) {
-    for (const name of ["tracked.txt", "rename old.txt", "space name\nfile.txt"]) {
+    for (const name of ["tracked.txt", "rename old.txt", spacedFile]) {
       await fs.writeFile(path.join(directory, name), "initial\n");
     }
     git(directory, ["add", "."]);
@@ -39,7 +42,7 @@ async function fixture(t: test.TestContext, committed = true): Promise<string> {
 test("真实仓库保留空格/换行/重命名并分别统计暂存、未暂存和未跟踪", async (t) => {
   const directory = await fixture(t);
   await fs.writeFile(path.join(directory, "tracked.txt"), "changed\n");
-  await fs.writeFile(path.join(directory, "space name\nfile.txt"), "changed\n");
+  await fs.writeFile(path.join(directory, spacedFile), "changed\n");
   await fs.writeFile(path.join(directory, "staged.txt"), "staged\n");
   await fs.writeFile(path.join(directory, "untracked.txt"), "untracked\n");
   git(directory, ["add", "staged.txt"]);
@@ -54,7 +57,7 @@ test("真实仓库保留空格/换行/重命名并分别统计暂存、未暂存
   assert.equal(page.limit, 50);
   assert.deepEqual(page.counts, { staged: 2, unstaged: 2, untracked: 1 });
   assert.equal(page.entries.find((item) => item.path === "rename new.txt")?.originalPath, "rename old.txt");
-  assert.ok(page.entries.some((item) => item.path === "space name\nfile.txt"));
+  assert.ok(page.entries.some((item) => item.path === spacedFile));
   assert.deepEqual(await fs.readFile(path.join(directory, ".git/index")), beforeIndex);
 });
 
@@ -150,7 +153,7 @@ test("过滤 GIT 环境覆盖，禁用仓库 fsmonitor/clean filter，拒绝越�
   const outside = await fixture(t, false);
   const externalConfig = path.join(outside, "external.cfg");
   await fs.writeFile(externalConfig, "[core]\nfsmonitor = unsafe\n");
-  git(directory, ["config", "include.path", externalConfig]);
+  git(directory, ["config", "include.path", externalConfig.split(path.sep).join("/")]);
   await assert.rejects(() => new WorkspaceGitStatusService([directory]).load({ workspacePath: directory }),
     /workspace_not_allowed/);
 });

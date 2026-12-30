@@ -1,4 +1,4 @@
-import { actionMcpServers } from "../botgroup/botgroup-action-tool-policy.js";
+import { actionMcpServers, actionSessionUpdateListener } from "../botgroup/botgroup-action-tool-policy.js";
 import {
   applyOfficePlanModePrompt,
   isOfficePlanTurnActive,
@@ -48,6 +48,7 @@ import {
   type AcpAgentProfile,
   type AcpOutputEvent,
 } from "./acp-profile.js";
+import { isActiveAcpSession, sameActiveAcpTurn } from "./acp-turn-cancellation.js";
 import type { AcpRuntimeClient } from "./acp-runtime-client.js";
 
 export interface AcpSessionEvents {
@@ -206,6 +207,7 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
         reasoningEffort: session.reasoningEffort,
         permissionMode: isOfficePlanTurnActive(session.id) ? "ask" : session.permissionMode,
         ...(mcpServers ? { mcpServers } : {}),
+        onSessionUpdate: actionSessionUpdateListener(),
         onBind: async (turn) => {
           checkBinding();
           // 先持久化原生 ID，再交给 CLI 执行第一条指令。
@@ -225,14 +227,14 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
       });
       return this.sessions.getSessionById(session.id)!;
     } catch (error) {
-      this.finishStartingFailure(session.id, error);
+      this.finishStartingFailure(session, error);
       throw error;
     }
   }
 
-  private finishStartingFailure(sessionId: string, error: unknown): void {
-    const saved = this.sessions.getSessionById(sessionId);
-    if (saved?.status === "starting") {
+  private finishStartingFailure(target: RemoteSession, error: unknown): void {
+    const saved = this.sessions.getSessionById(target.id);
+    if (saved?.status === "starting" && sameActiveAcpTurn(target, saved)) {
       if (error instanceof AcpError && error.code === "gateway_restart") {
         this.finish(saved, "failed", error.message, error.code);
       } else {
@@ -267,9 +269,10 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
       isPlanMode,
     );
     checkBinding();
-    this.assertStarting(session.id);
+    const target = this.assertStarting(session.id);
     const memoryToolsEnabled = session.memoryToolsEnabled === true && input.memoryToolsEnabled !== false;
     const mcpServers = await this.resolveTurnMcpServers(session, memoryToolsEnabled);
+    if (!sameActiveAcpTurn(target, this.sessions.getSessionById(session.id))) throw createAcpError(this.profile, "cancelled");
     try {
       await this.runtime.startTurn({
         sessionId: session.id,
@@ -288,13 +291,14 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
           ? "ask"
           : (input.runtimeConfig?.permissionMode ?? session.permissionMode),
         ...(mcpServers ? { mcpServers } : {}),
+        onSessionUpdate: actionSessionUpdateListener(),
         onReady: (turn) => {
           checkBinding();
           this.beginTurn(input, turn);
         },
       });
     } catch (error) {
-      this.finishStartingFailure(session.id, error);
+      this.finishStartingFailure(target, error);
       throw error;
     }
     return this.sessions.getSessionById(session.id);
@@ -331,14 +335,13 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
         reasoningEffort: session.reasoningEffort,
         permissionMode: session.permissionMode,
         ...(mcpServers ? { mcpServers } : {}),
-        onCancelled: () => {
-          oldTurnCancelled = true;
-        },
+        onSessionUpdate: actionSessionUpdateListener(),
+        onCancelled: () => { oldTurnCancelled = true; },
         onReady: (turn) => {
           checkBinding();
           nextTurnId = turn.turnId;
           const current = this.sessions.getSessionById(session.id);
-          if (!current) return;
+          if (!sameActiveAcpTurn(session, current)) throw createAcpError(this.profile, "cancelled");
           const previousTurnId = current.activeTurnId;
           if (previousTurnId) {
             this.turnEvent(current.id, previousTurnId, "turn/completed", "cancelled");
@@ -347,14 +350,7 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
           const at = new Date().toISOString();
           const running = this.sessions.saveSession({
             ...current,
-            status: "running",
-            activeTurnId: turn.turnId,
-            ...this.turnFields(turn),
-            finishedAt: undefined,
-            lastTurnStartedAt: at,
-            lastTurnFinishedAt: undefined,
-            lastUpdatedAt: at,
-            exitCode: undefined,
+            ...this.runningFields(turn, at),
             latestPrompt: input.prompt.trim().slice(0, 500) || current.latestPrompt,
           });
           this.events.input({
@@ -374,16 +370,12 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
       // 旧轮次已被静默取消，若接续轮次未能启动，必须显式收敛会话，避免永久停留在 running。
       if (oldTurnCancelled && !nextTurnId) {
         const latest = this.sessions.getSessionById(session.id);
-        if (latest && (latest.status === "running" || latest.status === "waiting-approval")) {
+        if (sameActiveAcpTurn(session, latest)) {
           const cancelled = error instanceof AcpError && error.code === "cancelled";
           this.finish(
             latest,
             cancelled ? "cancelled" : "failed",
-            cancelled
-              ? undefined
-              : error instanceof Error
-                ? error.message
-                : this.profile.steerStartFailedMessage,
+            cancelled ? undefined : error instanceof Error ? error.message : this.profile.steerStartFailedMessage,
             error instanceof AcpError && error.code === "gateway_restart" ? error.code : undefined,
           );
         }
@@ -395,9 +387,13 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
   }
 
   async interrupt(sessionId: string): Promise<RemoteSession | undefined> {
-    await this.runtime.interruptSession(sessionId);
-    const session = this.sessions.getSessionById(sessionId);
-    if (session?.status === "starting") this.finish(session, "cancelled");
+    const target = this.sessions.getSessionById(sessionId);
+    try {
+      await this.runtime.interruptSession(sessionId);
+    } finally {
+      const latest = this.sessions.getSessionById(sessionId);
+      if (sameActiveAcpTurn(target, latest)) this.finish(latest, "cancelled");
+    }
     return this.sessions.getSessionById(sessionId);
   }
 
@@ -406,19 +402,18 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
     this.archive.clear(sessionId);
   }
 
-  restore(session: RemoteSession): void {
-    for (const approval of this.approvals.listApprovalsBySession(session.id)) {
-      if (approval.status === "pending") {
-        this.expire(session.id, approval, this.profile.permissionExpiredMessage);
-      }
+  private expirePendingApprovals(sessionId: string): void {
+    for (const approval of this.approvals.listApprovalsBySession(sessionId)) {
+      if (approval.status === "pending") this.expire(sessionId, approval, this.profile.permissionExpiredMessage);
     }
-    this.events.closeInputs?.(session.id, true);
-    if (
-      session.status === "starting"
-      || session.status === "running"
-      || session.status === "waiting-approval"
-    ) {
+  }
+
+  restore(session: RemoteSession): void {
+    if (isActiveAcpSession(session)) {
       this.finish(session, "failed", this.profile.interruptedByRestartMessage, "gateway_restart");
+    } else {
+      this.expirePendingApprovals(session.id);
+      this.events.closeInputs?.(session.id, true);
     }
   }
 
@@ -505,20 +500,21 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
     };
   }
 
+  private runningFields(turn: AcpTurnRef, at: string) {
+    return {
+      status: "running" as const, activeTurnId: turn.turnId, interruptionReason: undefined,
+      finishedAt: undefined, lastTurnStartedAt: at, lastTurnFinishedAt: undefined,
+      lastUpdatedAt: at, exitCode: undefined, ...this.turnFields(turn),
+    };
+  }
+
   private beginTurn(input: ContinueSessionRequest, turn: AcpTurnRef, isNew = false): void {
     const { turnId } = turn;
     const session = this.assertStarting(input.sessionId);
     const at = new Date().toISOString();
     const running = this.sessions.saveSession({
       ...session,
-      status: "running",
-      activeTurnId: turnId,
-      interruptionReason: undefined,
-      finishedAt: undefined,
-      lastTurnStartedAt: at,
-      lastTurnFinishedAt: undefined,
-      lastUpdatedAt: at,
-      exitCode: undefined,
+      ...this.runningFields(turn, at),
       latestPrompt: input.prompt.trim().slice(0, 500) || undefined,
       ...(input.runtimeConfig?.reasoningEffort !== undefined
         ? { reasoningEffort: input.runtimeConfig.reasoningEffort || undefined }
@@ -526,7 +522,6 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
       ...(input.runtimeConfig?.permissionMode && !isOfficePlanTurnActive(input.sessionId)
         ? { permissionMode: input.runtimeConfig.permissionMode }
         : {}),
-      ...this.turnFields(turn),
     });
     if (isNew) this.events.started(running);
     this.events.input(input);
@@ -765,12 +760,11 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
     rawError?: string,
     interruptionReason?: RemoteSession["interruptionReason"],
   ): Promise<void> {
+    let target = session;
+    const current = () => sameActiveAcpTurn(target, this.sessions.getSessionById(session.id));
     try {
-      const decision = await this.failoverHooks!.handleTurnFailure({
-        session,
-        error,
-        rawError,
-      });
+      const decision = await this.failoverHooks!.handleTurnFailure({ session, error, rawError });
+      if (!current()) return;
       if (decision.outcome === "not_handled") {
         const msg = rawError && parseAntigravityQuotaWait({ errorText: rawError, model: session.modelOverride }).matched
           ? rawError
@@ -784,6 +778,7 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
       }
       // 等待当前 `runAcpTurn` 的 finally 将 slot.active 置空后再重建新账号池会话。
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (!current()) return;
       this.runtime.deleteSession(session.id);
       const oldProviderSessionId = session.providerSessionId;
       const starting = this.sessions.saveSession({
@@ -799,10 +794,14 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
         finishedAt: undefined,
         lastUpdatedAt: new Date().toISOString(),
       });
+      target = starting;
       this.events.status(starting);
-      const latest = this.sessions.getSessionById(session.id) ?? starting;
+      if (!current()) return;
+      const latest = this.assertStarting(session.id);
       const failoverCwd = await this.resolveSessionCwd(latest);
+      if (!current()) return;
       const mcpServers = await this.resolveTurnMcpServers(latest, latest.memoryToolsEnabled === true);
+      if (!current()) return;
       await this.runtime.startTurn({
         sessionId: latest.id,
         providerConfigId: latest.providerConfigId!,
@@ -814,10 +813,11 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
         reasoningEffort: latest.reasoningEffort,
         permissionMode: latest.permissionMode,
         ...(mcpServers ? { mcpServers } : {}),
+        onSessionUpdate: actionSessionUpdateListener(),
         onBind: async (turn) => {
-          const cur = this.sessions.getSessionById(latest.id) ?? latest;
-          this.sessions.saveSession({
-            ...cur,
+          if (!current()) throw createAcpError(this.profile, "cancelled");
+          target = this.sessions.saveSession({
+            ...this.assertStarting(latest.id),
             providerSessionId: turn.providerSessionId,
             ...this.turnFields(turn),
             canResume: true,
@@ -826,30 +826,19 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
           await this.flushBinding?.();
         },
         onReady: (turn) => {
+          if (!current()) throw createAcpError(this.profile, "cancelled");
           const cur = this.assertStarting(latest.id);
           const at = new Date().toISOString();
-          const running = this.sessions.saveSession({
-            ...cur,
-            status: "running",
-            activeTurnId: turn.turnId,
-            interruptionReason: undefined,
-            finishedAt: undefined,
-            lastTurnStartedAt: at,
-            lastTurnFinishedAt: undefined,
-            lastUpdatedAt: at,
-            exitCode: undefined,
-            ...this.turnFields(turn),
-          });
+          const running = this.sessions.saveSession({ ...cur, ...this.runningFields(turn, at) });
           this.turnEvent(running.id, turn.turnId, "turn/started", "inProgress");
           this.events.status(running);
         },
       });
     } catch (retryErr) {
-      const latest = this.sessions.getSessionById(session.id) ?? session;
+      const latest = this.sessions.getSessionById(session.id);
+      if (!sameActiveAcpTurn(target, latest)) return;
       const errMsg = retryErr instanceof Error ? retryErr.message : String(retryErr ?? "Antigravity 切号重试失败");
-      if (latest.status === "starting" || latest.status === "running") {
-        this.finish(latest, "failed", errMsg);
-      }
+      this.finish(latest, "failed", errMsg);
     }
   }
 
@@ -904,7 +893,8 @@ export class AcpSessionLifecycle implements AgentRuntimeAdapter {
       lastUpdatedAt: at,
       finishedAt: at,
     });
-    this.events.closeInputs?.(session.id, false);
+    this.expirePendingApprovals(session.id);
+    this.events.closeInputs?.(session.id, interruptionReason === "gateway_restart");
     if (error) {
       this.events.output({
         sessionId: session.id,

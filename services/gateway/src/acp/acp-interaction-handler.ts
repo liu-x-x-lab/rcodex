@@ -74,6 +74,9 @@ export interface PendingAcpElicitation {
 export interface AcpActiveTurnState {
   id: string;
   cancelled: boolean;
+  cancellation?: Promise<void>;
+  finishedEmitted?: boolean;
+  onSessionUpdate?: () => void;
   /** 被同会话插话取代的旧轮次不发 finished 事件，避免会话被提前置为 cancelled。 */
   steered?: boolean;
   setupUpdates: number;

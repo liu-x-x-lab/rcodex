@@ -3,7 +3,7 @@ import type {ReviewOption} from "./botgroup-work-review.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { BOTGROUP_MAX_DELEGATES_PER_TURN, type BotGroupMemberBinding, type BotGroupTaskOrigin } from "./botgroup-types.js";
+import { BOTGROUP_MAX_DELEGATES_PER_TURN, BotGroupValidationError, type BotGroupMemberBinding, type BotGroupTaskOrigin } from "./botgroup-types.js";
 import {
   computeAllowedDelegateTargetBotIds,
   getDelegateTargetBlockReason,
@@ -20,6 +20,8 @@ import {
 
 export const RCODEX_BOTGROUP_MCP_SERVER_NAME = "rcodex_botgroup";
 export interface BotGroupActionContext {
+  onAccepted?: () => void;
+  onSessionUpdate?: () => void;
   allowDirect?:boolean;
   reviewReminder?:string;
   reviewInput?:{workId:string;revision:number};
@@ -57,6 +59,8 @@ export type BotGroupActionToolRejection =
   | "ask_user_not_allowed"
   | "invalid_handoffs"
   | "invalid_ask_user"
+  | "invalid_review" | "invalid_options" | "invalid_next_action"
+  | "review_disabled" | "action_conflict"
   | "unknown_operation"
   | "parallel_branch_active"
   | "duplicate_wave_target"
@@ -65,7 +69,7 @@ export type BotGroupActionToolRejection =
 
 const REPAIRABLE_REJECTION_CODES = new Set<BotGroupActionToolRejection>([
   "invalid_handoffs",
-  "invalid_ask_user",
+  "invalid_ask_user", "invalid_review", "invalid_options", "invalid_next_action",
 ]);
 
 type Turn = BotGroupActionContext & {
@@ -83,6 +87,11 @@ type Turn = BotGroupActionContext & {
 
 // 只在本次群调用的异步链内挂载，普通会话和子任务不能凭请求字段自行开启。
 const scope = new AsyncLocalStorage<{ policy: BotGroupActionToolPolicy; turn: Turn }>();
+// 仅捕获本轮活动回调，复用 ACP 进程时不沿用旧轮次的异步上下文。
+export function actionSessionUpdateListener() {
+  return scope.getStore()?.turn.onSessionUpdate;
+}
+
 export function actionMcpServers(sessionId: string) {
   const current = scope.getStore();
   return current?.policy.servers(sessionId, current.turn) ?? {};
@@ -229,6 +238,17 @@ export class BotGroupActionToolPolicy {
     if (args.turnId !== turn.turnId) return { ok: false, error: "no_active_turn" };
     // 只记录本轮已鉴权调用，过期请求不得影响新轮次的权限。
     turn.attempted = true;
+    const reject = (error: BotGroupActionToolRejection, detail: string) => {
+      this.recordRejection(turn, error, { operation: String(operation) });
+      return { ok: false as const, error, detail };
+    };
+    const accept = (action: BotGroupAction) => {
+      delete turn.rejection;
+      delete turn.rejectedOperation;
+      delete turn.rejectedTargets;
+      turn.action = action;
+      turn.onAccepted?.();
+    };
     if ("groupId" in args || "botId" in args || "senderBotId" in args) {
       const op = typeof operation === "string" ? operation : undefined;
       this.recordRejection(turn, "invalid_scope", op ? {
@@ -380,17 +400,18 @@ export class BotGroupActionToolPolicy {
           allowedTargetBotIds: [...allowedTargetBotIds],
         };
       }
-      delete turn.rejection;
-      delete turn.rejectedOperation;
-      delete turn.rejectedTargets;
-      if (!turn.reserve && args.handoffs.some(h=>h?.review!==undefined)) return {ok:false,error:"review_disabled"};
+      if (!turn.reserve && args.handoffs.some(h => h?.review !== undefined)) {
+        return reject("review_disabled", "本轮未启用交付评审，请移除 handoffs 中的 review 后重新派单。");
+      }
       if (turn.reserve) {
         const key = JSON.stringify(args);
-        if (turn.reservation && turn.reservation.key!==key) return {ok:false,error:"action_conflict"};
+        if (turn.reservation && turn.reservation.key !== key) {
+          return reject("action_conflict", "本轮已有派单正在受理，请勿提交其他动作。");
+        }
         if (!turn.reservation) {
           const pending = turn.reserve(turn.turnId,[...seen],args).then(receiptId=>{
             if (turn.closed) throw new Error("turn_closed");
-            turn.action = {action:"delegate",handoffs,receiptId,onAllSettled:onAllSettledCheck.spec};
+            accept({ action: "delegate", handoffs, receiptId, onAllSettled: onAllSettledCheck.spec });
             return receiptId;
           });
           turn.reservation = {key,pending};
@@ -398,11 +419,11 @@ export class BotGroupActionToolPolicy {
         }
         return {ok:false, pending:turn.reservation.pending, resolved:handoffs.map(h=>h.to)};
       }
-      turn.action = {
+      accept({
         action: "delegate",
         handoffs,
         ...(onAllSettledCheck.spec ? { onAllSettled: onAllSettledCheck.spec } : {}),
-      };
+      });
       return {
         ok: true as const,
         status: "accepted" as const,
@@ -444,23 +465,27 @@ export class BotGroupActionToolPolicy {
       this.recordRejection(turn, "invalid_ask_user", { operation: "botgroup_ask_user" });
       return { ok: false as const, error: "invalid_ask_user" as const };
     }
-    delete turn.rejection;
-    delete turn.rejectedOperation;
-    delete turn.rejectedTargets;
-    if (turn.reservation) return {ok:false,error:"action_conflict"};
-    const ref=args.review as Record<string,unknown>|undefined;
-    if (ref!==undefined || turn.reviewInput) {
-      if (!ref || !turn.reviewInput || ref.workId!==turn.reviewInput.workId || ref.revision!==turn.reviewInput.revision ||
-        ref.purpose!=="final") return {ok:false,error:"invalid_review"};
+    if (turn.reservation) return reject("action_conflict", "本轮已提交派单，不能再发起拍板。");
+    const ref = args.review as Record<string, unknown> | undefined;
+    if (!turn.reviewInput && (ref !== undefined || args.nextActions !== undefined)) {
+      return reject("invalid_review", "当前为普通拍板轮次，不允许传入 review 或 nextActions。请移除这两个字段，仅传 turnId、question、options 重新调用。");
     }
-    if (args.nextActions!==undefined && !turn.reviewInput) return {ok:false,error:"invalid_review"};
-    let sealed:ReviewOption[]|undefined;
-    if(turn.reviewInput) {
-      if(JSON.stringify(args.options)!==JSON.stringify(options)) return {ok:false,error:"invalid_options"};
-      try { sealed=sealOptions(turn,options,args.nextActions); }
-      catch { return {ok:false,error:"invalid_next_action"}; }
+    let sealed: ReviewOption[] | undefined;
+    if (turn.reviewInput) {
+      if (!ref) return reject("invalid_review", "评审终裁轮次须传入 review，包含 workId、revision 和 purpose。");
+      if (ref.workId !== turn.reviewInput.workId) return reject("invalid_review", "review.workId 与当前评审任务不匹配，请使用本轮提供的 workId。");
+      if (ref.revision !== turn.reviewInput.revision) return reject("invalid_review", "review.revision 与当前评审版本不匹配，请使用本轮提供的 revision。");
+      if (ref.purpose !== "final") return reject("invalid_review", "评审终裁的 review.purpose 必须为 final。");
+      if (JSON.stringify(args.options) !== JSON.stringify(options)) {
+        return reject("invalid_options", "评审选项必须互不重复且无首尾空白，请核对 options 和选项序号。");
+      }
+      try { sealed = sealOptions(turn, options, args.nextActions); }
+      catch (error) {
+        if (!(error instanceof BotGroupValidationError)) throw error;
+        return reject("invalid_next_action", "请移除 nextActions，或在允许直派时仅绑定一个有效的 optionIndex、可派成员 to 和非空 task，kind 必须为 delegate。");
+      }
     }
-    turn.action = { action: "ask_user", ...(turn.reviewInput?{review:turn.reviewInput,sealed}:{}), question: args.question.trim(), options };
+    accept({ action: "ask_user", ...(turn.reviewInput ? { review: turn.reviewInput, sealed } : {}), question: args.question.trim(), options });
     return { ok: true as const, status: "accepted" as const };
   }
 }

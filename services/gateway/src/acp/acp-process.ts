@@ -53,6 +53,7 @@ export class AcpProcess {
   get pid() { return this.child.pid; }
   private readonly child: ChildProcess;
   private closed?: AcpError;
+  private readonly closeWaiters = new Set<(error: AcpError) => void>();
   private readonly spawned: Promise<void>;
   private stderrTail = "";
   private handlers: AcpProcessHandlers;
@@ -134,7 +135,7 @@ export class AcpProcess {
   }
 
   async initialize(): Promise<InitializeResponse> {
-    await this.spawned;
+    await this.call(() => this.spawned);
     const result = await this.call<InitializeResponse>((agent) =>
       agent.request("initialize", {
         protocolVersion: PROTOCOL_VERSION,
@@ -154,11 +155,17 @@ export class AcpProcess {
     const timer = Number.isFinite(timeout) && timeout > 0
       ? setTimeout(() => this.close(createAcpError(this.profile, "timeout")), timeout)
       : undefined;
+    // 每个在途请求只订阅一次关闭，正常返回时解绑，避免长驻进程累积 race 回调。
+    let rejectClosed!: (error: AcpError) => void;
+    const closedPromise = new Promise<never>((_, reject) => { rejectClosed = reject; });
+    this.closeWaiters.add(rejectClosed);
     try {
-      return await call(this.connection.agent);
+      const request = (async () => call(this.connection.agent))();
+      return await Promise.race([request, closedPromise]);
     } catch (error) {
       throw this.closed ?? error;
     } finally {
+      this.closeWaiters.delete(rejectClosed);
       if (timer) clearTimeout(timer);
     }
   }
@@ -166,28 +173,54 @@ export class AcpProcess {
   close(error = createAcpError(this.profile, "closed")): void {
     if (this.closed) return;
     this.closed = error;
-    this.connection.close(error);
-    const child = this.child;
-    if (child.pid && process.platform === "win32") {
-      const killer = spawnPlatformCommand("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        stdio: "ignore",
-      });
-      killer.on("error", () => child.kill());
-      killer.on("exit", (code) => {
-        if (code) child.kill();
-      });
-    } else if (child.pid) {
-      // 独立进程组会一起回收 CLI 拉起的子进程。
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        child.kill();
-      }
+    for (const reject of this.closeWaiters) reject(error);
+    this.closeWaiters.clear();
+    try {
+      this.connection.close(error);
+    } finally {
+      try { terminateAcpProcess(this.child); }
+      finally { this.handlers.close(); }
     }
-    child.stdin?.destroy();
-    child.stdout?.destroy();
-    child.stderr?.destroy();
-    this.handlers.close();
+  }
+}
+
+export function terminateAcpProcess(
+  child: ChildProcess,
+  platform = process.platform,
+  spawn: PlatformSpawn = spawnPlatformCommand,
+  timeoutMs = 2000,
+): void {
+  child.stdin?.destroy();
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  if (!child.pid) return;
+  if (platform !== "win32") {
+    try { process.kill(-child.pid, "SIGKILL"); }
+    catch { child.kill("SIGKILL"); }
+    return;
+  }
+  let finished = false;
+  let timer: NodeJS.Timeout | undefined;
+  const finish = (code: number | string | null) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (code === 0 || code === 128) return;
+    console.warn("[acp] taskkill 失败，回退 SIGKILL", { pid: child.pid, code });
+    child.kill("SIGKILL");
+  };
+  try {
+    const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    killer.once("error", () => finish("error"));
+    killer.once("exit", finish);
+    killer.unref();
+    timer = setTimeout(() => {
+      finish("timeout");
+      killer.kill("SIGKILL");
+    }, timeoutMs);
+    timer.unref();
+  } catch {
+    finish("spawn");
   }
 }
 

@@ -157,7 +157,11 @@ test("parseAntigravityElicitation 支持布尔/数值/纯文本并拦截非法�
 
 test("Antigravity 会话支持 ACP elicitation/create 选择提问、回传答案与取消", async (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "rcodex-agy-elic-")));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let runtime: AntigravityRuntimeClient | undefined;
+  t.after(async () => {
+    try { await runtime?.shutdown(); }
+    finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  });
   const workspace = path.join(dir, "workspace");
   mkdirSync(workspace, { recursive: true });
   const dataDir = path.join(dir, "data");
@@ -248,12 +252,11 @@ rl.on("line", (line) => {
     "utf8",
   );
 
-  const runtime = new AntigravityRuntimeClient({
+  runtime = new AntigravityRuntimeClient({
     cwd: dir,
     command: "agy",
     spawn: (_cmd, _args, options) => nodeSpawn(process.execPath, [scriptPath], options),
   });
-  t.after(() => runtime.shutdown());
 
   const config = {
     ...loadGatewayConfig({}),

@@ -293,7 +293,8 @@ test("C1: 跨群转单防自转、sourceSeq校验、交付物提取、60s幂等�
       );
     }
   } finally {
-    await fs.rm(dataDir, { recursive: true, force: true });
+    service.dispose();
+    await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -401,6 +402,7 @@ test("C2: GET /botgroups/pending-asks 跨群聚合排序与跨端幂等拍板/�
     );
     assert.equal(badSort?.status, 400);
   } finally {
-    await fs.rm(dataDir, { recursive: true, force: true });
+    service.dispose();
+    await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

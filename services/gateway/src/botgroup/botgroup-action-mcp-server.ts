@@ -17,7 +17,9 @@ const tools = [
           maxItems: BOTGROUP_MAX_DELEGATES_PER_TURN,
           items: {
             type: "object",
-            properties: { review:{type:"object",properties:{
+            properties: { review:{type:"object",
+              description:"仅用于明确要求交付评审的派单。首次用 mode=new 和 title，补充用 mode=amend、workId 和 baseRevision，普通派单请省略。",
+              properties:{
               mode:{enum:["new","amend"]},title:{type:"string",maxLength:120},
               workId:{type:"string"},baseRevision:{type:"integer",minimum:1}
             },required:["mode"],additionalProperties:false}, to: { type: "string" }, task: { type: "string", maxLength: 4000 } },
@@ -48,9 +50,13 @@ const tools = [
       type: "object",
       properties: {
         turnId: { type: "string", description: "本轮动作编号" },
-        review:{type:"object",properties:{workId:{type:"string"},revision:{type:"integer",minimum:1},
+        review:{type:"object",
+          description:"仅限提供 workId 和 revision 的评审终裁轮次，须原样传入并指定 purpose=final。普通拍板请省略。",
+          properties:{workId:{type:"string"},revision:{type:"integer",minimum:1},
           purpose:{const:"final"}},required:["workId","revision","purpose"],additionalProperties:false},
-        nextActions:{type:"array",minItems:1,maxItems:1,items:{type:"object",properties:{
+        nextActions:{type:"array",
+          description:"仅限允许直派的评审终裁轮次，与 review 一起传入，最多绑定一个选项的 delegate 动作。普通拍板请省略。",
+          minItems:1,maxItems:1,items:{type:"object",properties:{
           optionIndex:{type:"integer",minimum:0,maximum:5},kind:{const:"delegate"},
           to:{type:"string"},task:{type:"string",maxLength:2000}
         },required:["optionIndex","kind","to","task"],additionalProperties:false}},

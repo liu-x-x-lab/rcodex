@@ -50,16 +50,21 @@ const MOCK_ACP_PROFILE: AcpAgentProfile = {
   steerStartFailedMessage: "Mock ACP 插话启动失败",
 };
 
-async function createTempDir(t: TestContext): Promise<string> {
-  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "generic-acp-")));
-  t.after(async () => rm(dir, { recursive: true, force: true }));
-  return dir;
+async function createTempDir(t: TestContext, createRuntime?: (cwd: string) => AcpRuntimeClient) {
+  const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), "generic-acp-")));
+  let runtime: AcpRuntimeClient | undefined;
+  t.after(async () => {
+    try { await runtime?.shutdown(); }
+    finally { await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  });
+  runtime = createRuntime?.(cwd);
+  return { cwd, runtime };
 }
 
 test("通用 ACP 引擎支持全新声明式 Profile 跑通完整会话流与 sourceProtocol 标记", { timeout: 8000 }, async (t) => {
-  const cwd = await createTempDir(t);
-  const runtime = new AcpRuntimeClient(MOCK_ACP_PROFILE, { cwd, spawn: fakeSpawn("models-plain") });
-  t.after(() => runtime.shutdown());
+  const { cwd, runtime } = await createTempDir(t, cwd =>
+    new AcpRuntimeClient(MOCK_ACP_PROFILE, { cwd, spawn: fakeSpawn("models-plain") }));
+  assert.ok(runtime);
 
   const testResult = await runtime.testConfig();
   assert.equal(testResult.ok, true);
@@ -184,9 +189,9 @@ test("ACP 旧协议可从 models.currentModelId 与 availableModels 识别生效
 });
 
 test("通用 ACP 引擎支持 gateway-proxy 权限审批与运行中切换模式", { timeout: 8000 }, async (t) => {
-  const cwd = await createTempDir(t);
-  const runtime = new AcpRuntimeClient(MOCK_ACP_PROFILE, { spawn: fakeSpawn("resume") });
-  t.after(() => runtime.shutdown());
+  const { cwd, runtime } = await createTempDir(t, () =>
+    new AcpRuntimeClient(MOCK_ACP_PROFILE, { spawn: fakeSpawn("resume") }));
+  assert.ok(runtime);
 
   const sessions = new SessionStore([]);
   const approvals = new ApprovalStore([]);
@@ -312,7 +317,7 @@ test("Console 与事件过滤通过 sourceProtocol: acp 自动识别未枚举的
 });
 
 test("ACP 生命周期按 memoryToolsEnabled 与 Provider 能力在 session/new 与 session/load 注入 rcodex_memory MCP", async (t) => {
-  const cwd = await createTempDir(t);
+  const { cwd } = await createTempDir(t);
   const policy = new MemoryToolPolicy({
     internalUrl: "http://127.0.0.1:8787/internal/memory-tools",
     tokenRegistry: new MemoryToolTokenRegistry(),

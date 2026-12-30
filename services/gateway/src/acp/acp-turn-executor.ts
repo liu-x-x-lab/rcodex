@@ -1,6 +1,5 @@
 import type { PromptResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
 import {
-  expireAcpTurnInteractions,
   type AcpActiveTurnState,
   type AcpRuntimeEvent,
 } from "./acp-interaction-handler.js";
@@ -11,6 +10,7 @@ import {
   type AcpSessionModelsInfo,
 } from "./acp-model-catalog.js";
 import { createAcpError, toAcpError, type AcpAgentProfile } from "./acp-profile.js";
+import { finishAcpTurnOnce } from "./acp-turn-cancellation.js";
 import type { AcpSessionSlot } from "./acp-session-config.js";
 
 export interface RunAcpTurnDeps {
@@ -74,6 +74,7 @@ export async function runAcpTurn(
         }),
       0,
     );
+    if (active.cancelled || active.finishedEmitted) return;
     if (result?.usage) {
       const tokenUsage = normalizeAcpTurnTokenUsage(
         result.usage,
@@ -142,25 +143,15 @@ export async function runAcpTurn(
       });
     }
   } finally {
-    expireAcpTurnInteractions(active);
-    try {
-      active.output!.finish(status);
-      if (!active.steered) {
-        emit({
-          ...turn,
-          type: "finished",
-          status,
-          error,
+    const finished = finishAcpTurnOnce(slot, active, emit, active.cancelled
+      ? { status: "cancelled" }
+      : {
+          status, error,
           ...(rawError ? { rawError } : {}),
           ...(interruptionReason ? { interruptionReason } : {}),
         });
-      }
-    } finally {
-      if (slot.active === active) slot.active = undefined;
-      active.settle();
-      if (!active.steered && deps.isCurrentSlot(slot)) {
-        deps.onTurnSettled(slot, deps.idleMs);
-      }
+    if (finished && !active.steered && deps.isCurrentSlot(slot)) {
+      deps.onTurnSettled(slot, deps.idleMs);
     }
   }
 }
@@ -185,6 +176,11 @@ export function handleAcpSessionNotification(
   notification: SessionNotification,
 ): void {
   const { profile } = deps;
+  if (slot.active?.ready && !slot.active.cancelled && !slot.active.finishedEmitted
+    && notification.sessionId === slot.providerSessionId && deps.isCurrentSlot(slot)) {
+    // 配置或用量通知未必投影为可见消息，同样视为 CLI 仍在活动。
+    slot.active.onSessionUpdate?.();
+  }
   if (
     notification.sessionId === slot.providerSessionId
     && notification.update.sessionUpdate === "config_option_update"

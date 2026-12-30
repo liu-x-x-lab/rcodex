@@ -603,11 +603,11 @@ export async function handleBotGroupRoute(
       } catch {
         // 兼容无请求体的旧客户端 POST /interrupt 调用
       }
-      const interruptedCount = await service.interruptGroup(groupId, {
+      const { interruptedCount, timedOutCount } = await service.interruptGroupWithStats(groupId, {
         botId: typeof body.botId === "string" && body.botId.trim() ? body.botId.trim() : undefined,
         resetSession: typeof body.resetSession === "boolean" ? body.resetSession : undefined,
       });
-      return { status: 200, body: { ok: true, interruptedCount } };
+      return { status: 200, body: { ok: true, interruptedCount, ...(timedOutCount ? { timedOutCount } : {}) } };
     }
 
     const resetContextMatch = normalized.match(/^\/botgroups\/([^/]+)\/reset-context$/);

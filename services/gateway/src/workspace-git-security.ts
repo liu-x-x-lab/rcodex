@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { WorkspaceGitError } from "./workspace-git-command.js";
+import { GIT_NULL_DEVICE, WorkspaceGitError } from "./workspace-git-command.js";
 
 export interface WorkspaceGitContext {
   workspace: string;
@@ -180,9 +180,9 @@ export async function workspaceGitSafeConfigArgs(context: WorkspaceGitContext): 
     }
   }
   const pairs = [
-    "core.fsmonitor=false", "core.untrackedCache=false", "core.hooksPath=" + os.devNull,
-    "core.attributesFile=" + os.devNull, "diff.external=", "log.showSignature=false",
-    "core.excludesFile=" + os.devNull, "color.ui=false",
+    "core.fsmonitor=false", "core.untrackedCache=false", "core.hooksPath=" + GIT_NULL_DEVICE,
+    "core.attributesFile=" + GIT_NULL_DEVICE, "diff.external=", "log.showSignature=false",
+    "core.excludesFile=" + GIT_NULL_DEVICE, "color.ui=false",
     "gc.auto=0", "maintenance.auto=false", "status.submoduleSummary=false", "extensions.partialClone=",
   ];
   // 过滤器被禁用后，原本可被规范化的内容可能被误报为修改；此时明确不可读，

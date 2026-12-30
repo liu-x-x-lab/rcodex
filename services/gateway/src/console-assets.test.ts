@@ -4407,7 +4407,7 @@ test("Console 会话图片可点击查看大图，Esc 只关闭预览", () => {
   const preview = read("console-image-preview.js");
   const markdown = read("console-markdown.js");
   const context = read("console-session-message-context.js");
-  const generated = read("console-session-generated-images.js");
+  const generated = read("console-session-generated-images.js").replace(/\r\n/g, "\n");
   const css = readConsoleBaseCss();
 
   assert.match(source, /createConsoleImagePreview\(\{ document, onFeedback: \(options\) => (?:ctx\.)?imageFeedback\.open\(options\) \}\)/);
@@ -5879,7 +5879,7 @@ test("Console 模型选择弹层沿用 App 的滑轨与胶囊列表样式", () =
     new URL("./console-assets/index.html", import.meta.url),
     "utf8",
   );
-  const css = readConsoleBaseCss();
+  const css = readConsoleBaseCss().replace(/\r\n/g, "\n");
   // 按完整选择器取规则体，避免匹配到带后缀的同名选择器。
   const rule = (selector: string) => {
     const head = `\n${selector} {\n`;

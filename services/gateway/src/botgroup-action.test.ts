@@ -20,6 +20,40 @@ const context = {
 };
 const internalUrl = "http://127.0.0.1/internal/botgroup-action-tools";
 const ask = { question: "确认吗", options: ["是", "否"] };
+test("评审参数错误给出中文纠偏，拒绝原因回传到本轮，未受理时不启动静默告警", async () => {
+  const reviewInput = { workId: "w", revision: 2 };
+  const review = { ...reviewInput, purpose: "final" };
+  const cases: Array<[boolean, Record<string, unknown>, string, RegExp]> = [
+    [false, { review }, "invalid_review", /普通拍板.*移除.*turnId/],
+    [false, { nextActions: [] }, "invalid_review", /普通拍板.*nextActions/],
+    [true, {}, "invalid_review", /须传入 review/],
+    [true, { review: { ...review, workId: "x" } }, "invalid_review", /workId.*不匹配/],
+    [true, { review: { ...review, revision: 1 } }, "invalid_review", /revision.*不匹配/],
+    [true, { review: { ...review, purpose: "new" } }, "invalid_review", /purpose.*final/],
+    [true, { review, options: [" 是", "否"] }, "invalid_options", /选项/],
+    [true, { review, nextActions: [] }, "invalid_next_action", /optionIndex/],
+    [false, { handoffs: [{ to: "bot-b", task: "核对", review: { mode: "new" } }] }, "review_disabled", /移除.*review/],
+  ];
+  for (const [isReview, args, code, pattern] of cases) {
+    const policy = new BotGroupActionToolPolicy({ internalUrl });
+    const operation = args.handoffs ? "botgroup_delegate" : "botgroup_ask_user";
+    const result = await policy.run({
+      ...context, reviewInput: isReview ? reviewInput : undefined, onAccepted: () => assert.fail("unexpected action"),
+    }, "s", async turnId => {
+      const token = actionMcpServers("s").rcodex_botgroup!.env.RCODEX_BOTGROUP_ACTION_INTERNAL_TOKEN!;
+      const response = policy.submit("s", token, operation, { turnId, ...(args.handoffs ? {} : ask), ...args });
+      assert.equal(response.ok, false);
+      assert.equal(response.error, code);
+      assert.match(response.detail!, pattern);
+      return { sessionId: "s" };
+    });
+    assert.equal(result.toolRejection, code);
+    assert.equal(result.toolRejectedOperation, operation);
+    assert.equal(result.toolRejected, true);
+    assert.equal(result.toolAction, undefined);
+  }
+});
+
 test("回环鉴权、跨群与跨轮隔离、互斥覆盖、目标解析和一次消费", async () => {
   const policy = new BotGroupActionToolPolicy({ internalUrl });
   const route = new BotGroupActionToolRouteService(policy);
@@ -288,10 +322,13 @@ test("真实 stdio MCP 子进程经回环 HTTP 提交动作", async () => {
     const result = await policy.run(context, undefined, async (turnId) => {
       const serverConfig = actionMcpServers("s").rcodex_botgroup!;
       await client.connect(new StdioClientTransport(serverConfig));
-      assert.deepEqual(
-        (await client.listTools()).tools.map((t) => t.name),
-        ["botgroup_delegate", "botgroup_ask_user"],
-      );
+      const tools = (await client.listTools()).tools;
+      assert.deepEqual(tools.map(t => t.name), ["botgroup_delegate", "botgroup_ask_user"]);
+      const delegate = tools[0]!.inputSchema.properties as Record<string, any>;
+      const askProps = tools[1]!.inputSchema.properties as Record<string, any>;
+      assert.match(delegate.handoffs.items.properties.review.description, /交付评审.*普通派单/);
+      assert.match(askProps.review.description, /workId.*revision.*普通拍板/);
+      assert.match(askProps.nextActions.description, /评审终裁.*普通拍板/);
       const reply = await client.callTool({ name: "botgroup_ask_user", arguments: { turnId, ...ask } });
       assert.equal(reply.isError, false);
       return { sessionId: "s" };
