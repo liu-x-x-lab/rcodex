@@ -3,6 +3,7 @@ import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { appendQuotedPath, recordRecentChatTarget, usePendingChatQuote } from "@/lib/pending-chat-quote"
 import { useListSnapshot } from "@/hooks/use-list-snapshot"
 import { ListLoadError } from "@/components/list-load-error"
+import { useInterrupt } from "@/hooks/use-interrupt"
 import { EditMessageContext, useMessageReedit } from "@/components/message-reedit"
 import * as React from "react"
 import {
@@ -465,8 +466,6 @@ export function SessionsView({
     pendingFile?: File
   } | null>(null)
   const [sending, setSending] = React.useState(false)
-  const [interrupting, setInterrupting] = React.useState(false)
-  const interruptLockRef = React.useRef(false)
   const [followUpQueuesBySession, setFollowUpQueuesBySession] = React.useState<
     Record<string, SessionFollowUpQueueState>
   >({})
@@ -558,7 +557,7 @@ export function SessionsView({
 
   const selectedIdRef = React.useRef(selectedId)
   const openTabIdsRef = React.useRef(openTabIds)
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     selectedIdRef.current = selectedId
   }, [selectedId])
 
@@ -1286,6 +1285,7 @@ export function SessionsView({
       try {
         const wbResp = await sessionsApi.workbench(id, 1, req.signal).catch(() => null)
         if (!req.isCurrent() || id !== selectedIdRef.current || !wbResp) return
+        if (wbResp.session && wbResp.session.id !== id) return
         if (wbResp.session) {
           setDetail(wbResp.session)
           setSessions((prev) =>
@@ -1320,6 +1320,7 @@ export function SessionsView({
             contextWindow: tu.modelContextWindow ?? 0,
           })
         }
+        return wbResp.session?.status
       } catch (err) {
         if (isAbortError(err)) return
       }
@@ -1334,7 +1335,7 @@ export function SessionsView({
    * - 仅增量合并，绝不以最近 180 条快照覆盖已加载的更早历史。
    */
   const reconcileSelectedEvents = React.useCallback(
-    async (id: string) => {
+    async (id: string, refreshMeta = true) => {
       if (!id || id !== selectedIdRef.current) return
       // 当前处于向上翻阅历史的脱离窗口时，不把实时尾页直接拼到旧窗口，避免产生断层或覆盖阅读位置
       if (detachedFromLatestRef.current) {
@@ -1413,7 +1414,7 @@ export function SessionsView({
           }
           hasRemainingBacklog = pageIndex === MAX_RECONCILE_PAGES_PER_CYCLE - 1
         }
-        if (needsMetaRefresh && req.isCurrent() && id === selectedIdRef.current) {
+        if (refreshMeta && needsMetaRefresh && req.isCurrent() && id === selectedIdRef.current) {
           void refreshSelectedSessionMeta(id)
         }
       } catch (err) {
@@ -2556,14 +2557,30 @@ export function SessionsView({
     return () => window.clearTimeout(timer)
   }, [active, realtimeStatus])
 
-  async function waitUntilSessionIdle(sessionId: string, timeoutMs = 6000): Promise<boolean> {
+  function hasEnded(status?: string) {
+    return Boolean(status && ["idle", "completed", "failed", "cancelled", "interrupted"].includes(status))
+  }
+
+  const { interrupting, isLocked, runInterrupt } = useInterrupt(
+    activeSession ? `session:${activeSession.id}` : undefined,
+    {
+      notify: (notice) => toast.add(notice),
+      reconcile: async () => {
+        const [, status] = await Promise.all([
+          reconcileSelectedEvents(selectedId, false),
+          refreshSelectedSessionMeta(selectedId),
+        ])
+        return hasEnded(status)
+      },
+    }
+  )
+
+  async function waitUntilSessionIdle(sessionId: string, signal: AbortSignal, timeoutMs = 6000) {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
-      const detail = await sessionsApi.get(sessionId)
-      const status = detail.session?.status
-      if (status !== "running" && status !== "starting") {
-        return true
-      }
+      signal.throwIfAborted()
+      const detail = await sessionsApi.get(sessionId, signal)
+      if (detail.session?.id === sessionId && hasEnded(detail.session.status)) return true
       await new Promise((resolve) => window.setTimeout(resolve, 160))
     }
     return false
@@ -2575,45 +2592,39 @@ export function SessionsView({
     options?: { interrupt?: boolean }
   ) {
     const prompt = resolveSessionTurnPrompt(promptText, filesToSend)
-    if (!activeSession || (!prompt && filesToSend.length === 0) || sending) return
+    if (!activeSession || (!prompt && filesToSend.length === 0) || sending || isLocked()) return
     const targetSessionId = activeSession.id
     const forceInterrupt = options?.interrupt === true
-    if (forceInterrupt && interruptLockRef.current) return
-    if (forceInterrupt) {
-      interruptLockRef.current = true
-      setInterrupting(true)
-    }
-    setSending(true)
-    try {
+    const send = async (signal?: AbortSignal) => {
       const uploaded =
         filesToSend.length > 0
-          ? await sessionsApi.uploadAttachments(targetSessionId, filesToSend)
+          ? await sessionsApi.uploadAttachments(targetSessionId, filesToSend, signal)
           : []
+      signal?.throwIfAborted()
       const isQueueDefaultEngine = activeSession.midTurnInputMode === "queue_default"
       const steerDeliveryMode = resolveSessionSteerDeliveryMode(
         activeSession.midTurnInputMode,
         forceInterrupt
       )
-      if (forceInterrupt && !isQueueDefaultEngine) {
-        await sessionsApi.interrupt(targetSessionId)
-        const settled = await waitUntilSessionIdle(targetSessionId)
+      if (forceInterrupt && signal && !isQueueDefaultEngine) {
+        const result = await sessionsApi.interrupt(targetSessionId, { signal })
+        if (result.ok === false) throw new Error("中断失败")
+        const settled = await waitUntilSessionIdle(targetSessionId, signal)
         if (!settled) {
           throw new Error("等待当前执行中断超时，请稍后重试")
         }
       }
+      signal?.throwIfAborted()
       const activeQuoteForSend = activeSessionQuoteRef.current ?? undefined
       const sendRes = await sessionsApi.sendTurn(
         targetSessionId,
         prompt,
         forceInterrupt ? isQueueDefaultEngine : isRunning,
         uploaded,
-        steerDeliveryMode || activeQuoteForSend
-          ? {
-              ...(steerDeliveryMode ? { deliveryMode: steerDeliveryMode } : {}),
-              ...(activeQuoteForSend ? { quote: activeQuoteForSend } : {}),
-            }
-          : undefined
+        { deliveryMode: steerDeliveryMode, quote: activeQuoteForSend, signal }
       )
+      signal?.throwIfAborted()
+      if (sendRes?.ok === false) throw new Error("发送失败")
       if (activeQuoteForSend) {
         setQuoteDrafts((prev) => clearQuoteDraftForTarget(prev, "session", targetSessionId))
       }
@@ -2627,6 +2638,24 @@ export function SessionsView({
           })
         )
       }
+    }
+    if (forceInterrupt) {
+      const sent = await runInterrupt(send, {
+        failureTitle: "发送失败",
+        onFailure: () => {
+          setDraft((current) => current || promptText)
+          setPendingFiles((current) => current.length ? current : filesToSend)
+        },
+      })
+      if (sent && selectedIdRef.current === targetSessionId) {
+        if (detachedFromLatestRef.current) void loadSelectedSession(targetSessionId, true)
+        void loadList({ silent: true })
+      }
+      return
+    }
+    setSending(true)
+    try {
+      await send()
       await Promise.all([
         detachedFromLatestRef.current
           ? loadSelectedSession(targetSessionId, true)
@@ -2642,16 +2671,12 @@ export function SessionsView({
       })
       throw err
     } finally {
-      if (forceInterrupt) {
-        interruptLockRef.current = false
-        setInterrupting(false)
-      }
       setSending(false)
     }
   }
 
   async function handleCancelQueuedInput(sessionId: string, queueId: string) {
-    if (!sessionId || !queueId || queueActionLockRef.current) return
+    if (!sessionId || !queueId || queueActionLockRef.current || isLocked()) return
     queueActionLockRef.current = true
     setQueueActionBusy(true)
     try {
@@ -2676,41 +2701,24 @@ export function SessionsView({
   }
 
   async function handleInterruptAndSendQueued(sessionId: string, item: QueuedInputSummary) {
-    if (!sessionId || !item.queueId || queueActionLockRef.current) return
-    queueActionLockRef.current = true
-    setQueueActionBusy(true)
-    try {
-      // 统一走服务端原子 send-now 契约，保留完整原文与附件，兼容 running 打断与 paused_on_error 立即续发；失败保留原队列项。
-      const res = await sessionsApi.sendQueuedInputNow(sessionId, item.queueId)
+    if (sessionId !== selectedId || !item.queueId || queueActionLockRef.current) return
+    // 使用服务端原子 send-now，失败时保留队列项。
+    const sent = await runInterrupt(async (signal) => {
+      const res = await sessionsApi.sendQueuedInputNow(sessionId, item.queueId, signal)
+      signal.throwIfAborted()
       setFollowUpQueuesBySession((prev) =>
-        applyFollowUpQueueSnapshot(prev, {
-          sessionId,
-          items: res.queue,
-          reason: "dequeued",
-        })
+        applyFollowUpQueueSnapshot(prev, { sessionId, items: res.queue, reason: "dequeued" })
       )
-      await Promise.all([
-        detachedFromLatestRef.current
-          ? loadSelectedSession(sessionId, true)
-          : reconcileSelectedEvents(sessionId),
-        refreshSelectedSessionMeta(sessionId),
-        loadList({ silent: true }),
-      ])
-    } catch (err) {
-      toast.add({
-        title: "立即发送失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
-        type: "error",
-      })
-    } finally {
-      queueActionLockRef.current = false
-      setQueueActionBusy(false)
+    }, { failureTitle: "立即发送失败" })
+    if (sent && selectedIdRef.current === sessionId) {
+      if (detachedFromLatestRef.current) void loadSelectedSession(sessionId, true)
+      void loadList({ silent: true })
     }
   }
 
   async function handleClearPausedQueue(sessionId: string) {
     const items = followUpQueuesBySession[sessionId]?.items ?? []
-    if (!sessionId || items.length === 0 || queueActionLockRef.current) return
+    if (!sessionId || items.length === 0 || queueActionLockRef.current || isLocked()) return
     queueActionLockRef.current = true
     setQueueActionBusy(true)
     try {
@@ -2731,7 +2739,7 @@ export function SessionsView({
   }
 
   async function handleSend(options?: { interrupt?: boolean }) {
-    if (!activeSession || (!draft.trim() && pendingFiles.length === 0) || sending || interrupting) {
+    if (!activeSession || (!draft.trim() && pendingFiles.length === 0) || sending || isLocked()) {
       return
     }
     const prompt = draft.trim()
@@ -2762,46 +2770,21 @@ export function SessionsView({
     }
   }
 
+  function stopSession(silent = false) {
+    return runInterrupt((signal) => sessionsApi.interrupt(selectedId, { signal }), {
+      stopOnly: true,
+      success: silent ? undefined : { title: "已请求中断当前执行", type: "info" },
+      failureTitle: silent ? undefined : "中断失败",
+    })
+  }
+
   const reedit = useMessageReedit({
     draft, setDraft, input: composerTextareaRef, blocked: sending || interrupting,
     target: activeSession?.id, running: isRunning,
-    stop: async () => {
-      if (!activeSession || interruptLockRef.current) return false
-      const id = activeSession.id
-      interruptLockRef.current = true
-      setInterrupting(true)
-      try {
-        const result = await sessionsApi.interrupt(id)
-        if (result.ok === false || selectedIdRef.current !== id) return false
-        void Promise.all([reconcileSelectedEvents(id), refreshSelectedSessionMeta(id)]).catch(() => {})
-        return true
-      } finally {
-        interruptLockRef.current = false
-        setInterrupting(false)
-      }
-    },
+    stop: () => stopSession(true),
   })
-  async function handleInterrupt() {
-    if (!activeSession || interruptLockRef.current) return
-    interruptLockRef.current = true
-    setInterrupting(true)
-    try {
-      await sessionsApi.interrupt(activeSession.id)
-      toast.add({ title: "已请求中断当前执行", type: "info" })
-      await Promise.all([
-        reconcileSelectedEvents(activeSession.id),
-        refreshSelectedSessionMeta(activeSession.id),
-      ])
-    } catch (err) {
-      toast.add({
-        title: "中断失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
-        type: "error",
-      })
-    } finally {
-      interruptLockRef.current = false
-      setInterrupting(false)
-    }
+  function handleInterrupt() {
+    void stopSession()
   }
 
   async function handleModelChange(next: ModelPickerValue) {
@@ -4551,6 +4534,7 @@ export function SessionsView({
                               size="icon-sm"
                               variant="destructive"
                               disabled={interrupting}
+                              aria-busy={interrupting}
                               onClick={handleInterrupt}
                               aria-label="停止生成"
                             />
@@ -4580,7 +4564,7 @@ export function SessionsView({
                                 />
                               }
                             >
-                              <SquareIcon className="mr-1 size-3 fill-current" />
+                              {interrupting ? <Spinner /> : <SquareIcon className="mr-1 size-3 fill-current" />}
                               打断并发送
                             </TooltipTrigger>
                             <TooltipContent side="top">
@@ -4604,7 +4588,7 @@ export function SessionsView({
                               />
                             }
                           >
-                            {sending ? <Spinner /> : <ArrowUpIcon />}
+                            {sending || interrupting ? <Spinner /> : <ArrowUpIcon />}
                           </TooltipTrigger>
                           <TooltipContent side="top">
                             {isRunning ? "中途引导发送（不打断当前执行，Enter）" : "发送消息（Enter）"}

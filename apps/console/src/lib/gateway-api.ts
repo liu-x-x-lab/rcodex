@@ -134,6 +134,9 @@ export function notifyUnauthorized(): void {
   unauthorizedHandler?.()
 }
 
+export const INTERRUPT_REQUEST_TIMEOUT_MS = 15_000
+export const RESET_CONTEXT_TIMEOUT_MS = 20_000
+export type InterruptOptions = { signal?: AbortSignal; timeoutMs?: number }
 export interface RequestJsonOptions extends RequestInit {
   /** 读取超时毫秒数；GET/HEAD 默认 20s，大 Diff 可传入 30s；传 0 表示不自动超时。 */
   timeoutMs?: number
@@ -3095,13 +3098,10 @@ export const gatewayApi = {
       method: "PUT",
       body: JSON.stringify(patch),
     }),
-  resetBotGroupContext: (groupId: string) =>
+  resetBotGroupContext: (groupId: string, { signal, timeoutMs = RESET_CONTEXT_TIMEOUT_MS }: InterruptOptions = {}) =>
     requestJson<{ ok: boolean; clearedCount?: number }>(
       `/botgroups/${encodeURIComponent(groupId)}/reset-context`,
-      {
-        method: "POST",
-        body: JSON.stringify({}),
-      }
+      { method: "POST", body: JSON.stringify({}), signal, timeoutMs }
     ),
   deleteBotGroup: (groupId: string) =>
     requestJson<{ ok: boolean }>(`/botgroups/${encodeURIComponent(groupId)}`, {
@@ -3344,7 +3344,7 @@ export const gatewayApi = {
     content: string,
     attachments?: BotGroupAttachment[],
     mentions?: string[],
-    options?: {
+    options?: InterruptOptions & {
       interrupt?: boolean
       deliveryMode?: "auto" | "queue"
       replyToAskSeq?: number
@@ -3371,6 +3371,8 @@ export const gatewayApi = {
       `/botgroups/${encodeURIComponent(groupId)}/messages`,
       {
         method: "POST",
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs ?? (options?.interrupt ? INTERRUPT_REQUEST_TIMEOUT_MS : undefined),
         body: JSON.stringify(options?.selection ? reviewBody(options.selection, options.replyToAskId, options.replyToAskSeq) : {
           content,
           ...(attachments && attachments.length > 0 ? { attachments } : {}),
@@ -3468,18 +3470,15 @@ export const gatewayApi = {
     }>(`/botgroups/pending-asks?sort=${sort}`, { signal }),
   interruptBotGroup: (
     groupId: string,
-    options?: { botId?: string; resetSession?: boolean }
+    { botId, resetSession, signal, timeoutMs = INTERRUPT_REQUEST_TIMEOUT_MS }:
+      InterruptOptions & { botId?: string; resetSession?: boolean } = {}
   ) =>
-    requestJson<{ ok: boolean; interruptedCount?: number }>(
+    requestJson<{ ok: boolean; interruptedCount?: number; timedOutCount?: number }>(
       `/botgroups/${encodeURIComponent(groupId)}/interrupt`,
       {
         method: "POST",
-        body: JSON.stringify({
-          ...(options?.botId ? { botId: options.botId } : {}),
-          ...(typeof options?.resetSession === "boolean"
-            ? { resetSession: options.resetSession }
-            : {}),
-        }),
+        signal, timeoutMs,
+        body: JSON.stringify({ botId: botId || undefined, resetSession }),
       }
     ),
   getBotGroupGitStatus: (

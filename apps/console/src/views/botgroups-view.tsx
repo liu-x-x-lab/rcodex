@@ -7,6 +7,7 @@ import { ConsoleErrorBoundary } from "@/components/console-error-boundary"
 import { ModelSwitchBanner } from "@/components/model-switch-banner"
 import { deriveBotGroupModelSwitchNotice } from "@/lib/model-switch-notice"
 import { appendQuotedPath, recordRecentChatTarget, usePendingChatQuote } from "@/lib/pending-chat-quote"
+import { useInterrupt } from "@/hooks/use-interrupt"
 import { EditMessageContext, useMessageReedit } from "@/components/message-reedit"
 import { QuickMentionContext } from "@/components/quick-mention-avatar"
 import { BotGroupMentionComposerInput, type MentionEditor } from "@/components/botgroup-mention-composer-input"
@@ -251,6 +252,7 @@ import {
   buildCommitBotGroupAiMembersPayload,
   createAiCommitRequestId,
   gatewayApi,
+  RESET_CONTEXT_TIMEOUT_MS,
   getStoredToken,
   isAbortError,
   parseBotGroupAiCommitError,
@@ -566,7 +568,6 @@ export function BotGroupsView({
     Record<string, BlueprintMissingSkillNotice[]>
   >({})
   const commitRequestIdRef = React.useRef<string>(createAiCommitRequestId())
-  const [resettingContext, setResettingContext] = React.useState(false)
   const [dismissedModelNoticeByGroup, setDismissedModelNoticeByGroup] = React.useState<
     Record<string, string>
   >({})
@@ -806,7 +807,7 @@ export function BotGroupsView({
   const fullFeedInFlightGroupIdRef = React.useRef<string>("")
   const pendingSilentSyncGroupIdRef = React.useRef<string>("")
   const loadGroupFeedRef = React.useRef<
-    ((groupId: string, silent?: boolean) => Promise<void>) | null
+    ((groupId: string, silent?: boolean) => Promise<BotGroupLiveActivity[] | undefined>) | null
   >(null)
   const latestSeqRef = React.useRef(0)
   const feedCacheRef = React.useRef<BotGroupFeedCache | null>(null)
@@ -1337,7 +1338,10 @@ export function BotGroupsView({
           })
         }
         const nextLive = Array.isArray(resp.liveActivities) ? resp.liveActivities : []
-        setLiveActivities((prev) => (isLiveActivitiesEqual(prev, nextLive) ? prev : nextLive))
+        // 静默对账缺少活动快照时保留其他成员及其展开状态。
+        if (!silent || Array.isArray(resp.liveActivities)) {
+          setLiveActivities((prev) => (isLiveActivitiesEqual(prev, nextLive) ? prev : nextLive))
+        }
         if (nextLive.length > 0) {
           setResumedPauseSuccess(false)
         }
@@ -1429,6 +1433,7 @@ export function BotGroupsView({
             }
           }
         }
+        return Array.isArray(resp.liveActivities) ? resp.liveActivities : undefined
       } catch (err) {
         if (isAbortError(err) || !req.isCurrent()) return
         if (selectedGroupIdRef.current !== groupId) return
@@ -2320,141 +2325,154 @@ export function BotGroupsView({
     })
   }, [])
 
-  const executePendingSend = React.useCallback(
-    async (item: {
-      localId: string
-      groupId: string
-      content: string
-      handles: string[]
-      files: File[]
-      uploaded: BotGroupAttachment[]
-      forceInterrupt: boolean
-      forceQueueMode: boolean
-      replyTarget?: PendingAskReplyTarget
-      quote?: MessageQuoteRef
-    }) => {
-      const targetGroup =
-        groups.find((g) => g.id === item.groupId) ?? activeGroupRef.current
-      if (!targetGroup) {
-        setSending(false)
-        return
-      }
-      try {
-        let uploaded = item.uploaded
-        if (uploaded.length === 0 && item.files.length > 0) {
-          uploaded = await gatewayApi.uploadBotGroupAttachments(item.groupId, item.files)
-          setPendingOutbound((prev) =>
-            prev.map((entry) =>
-              entry.localId === item.localId
-                ? { ...entry, uploaded, uploadingAttachments: false }
-                : entry
-            )
-          )
+  const { interrupting, interruptingBotIds, isLocked, runInterrupt } = useInterrupt(
+    activeGroup ? `group:${activeGroup.id}` : undefined,
+    {
+      notify: (notice) => toast.add(notice),
+      markDirty: () => feedCacheRef.current?.markDirty(selectedGroupId),
+      reconcile: async (botId) => {
+        const live = await loadGroupFeed(selectedGroupId, true)
+        if (!live) {
+          feedCacheRef.current?.markDirty(selectedGroupId)
+          return undefined
         }
-        const sendOptions = {
-          ...(item.forceInterrupt
-            ? { interrupt: true }
-            : item.forceQueueMode
-              ? { deliveryMode: "queue" as const }
-              : {}),
-          ...(item.replyTarget
-            ? {
-                replyToAskSeq: item.replyTarget.seq,
-                ...(item.replyTarget.id
-                  ? { replyToAskId: item.replyTarget.id }
-                  : {}),
-              }
-            : {}),
-          ...(item.quote
-            ? {
-                ...(typeof item.quote.seq === "number" && item.quote.seq > 0
-                  ? { replyToSeq: item.quote.seq }
-                  : {}),
-                quote: item.quote,
-              }
-            : {}),
-        }
-        const resp = await gatewayApi.sendBotGroupMessage(
-          item.groupId,
-          item.content,
-          uploaded,
-          item.handles.length > 0 ? item.handles : undefined,
-          Object.keys(sendOptions).length > 0 ? sendOptions : undefined
-        )
-        setPendingOutbound((prev) => prev.filter((entry) => entry.localId !== item.localId))
-        const stillCurrentGroup = activeGroupRef.current?.id === item.groupId
-        if (stillCurrentGroup) {
-          setPauseState(null)
-          setResumePauseError("")
-          setResumedPauseSuccess(false)
-        }
-        applyAskReceipt(item.groupId, resp, item.replyTarget?.seq)
-        clearDispatchTimers()
-        const routedIds = Array.isArray(resp.routedBotIds) ? resp.routedBotIds : []
-        const steeredIds = Array.isArray(resp.steeredBotIds) ? resp.steeredBotIds : []
-        if (stillCurrentGroup && liveActivities.length === 0 && routedIds.length > 0) {
-          const memberNameById = new Map(targetGroup.members.map((m) => [m.botId, m.name]))
-          const targetNames = routedIds
-            .map((id) => memberNameById.get(id)?.trim() || "")
-            .filter(Boolean)
-          const meta = resp.userMessage?.meta
-          const deferredSet = new Set<string>([
-            ...(Array.isArray(meta?.busyDeferredBotIds) ? meta.busyDeferredBotIds.map(String) : []),
-            ...(Array.isArray(meta?.steerFallbackBotIds) ? meta.steerFallbackBotIds.map(String) : []),
-          ])
-          const allDeferred =
-            routedIds.every((id) => deferredSet.has(id)) && steeredIds.length === 0
-          const sourceSeq = resp.userMessage?.seq ?? latestSeqRef.current
-          setDispatchHandoff({
-            groupId: item.groupId,
-            sourceSeq,
-            targetNames,
-            allDeferred,
-            timedOut: false,
-          })
-          if (allDeferred) {
-            dispatchTimeoutRef.current = window.setTimeout(() => {
-              setDispatchHandoff((cur) =>
-                cur && cur.groupId === item.groupId && cur.sourceSeq === sourceSeq ? null : cur
-              )
-            }, 4000)
-          } else {
-            // 13s 防假转圈兜底
-            dispatchTimeoutRef.current = window.setTimeout(() => {
-              setDispatchHandoff((cur) =>
-                cur && cur.groupId === item.groupId && cur.sourceSeq === sourceSeq
-                  ? { ...cur, timedOut: true }
-                  : cur
-              )
-            }, 13_000)
-            dispatchCatchUpRef.current = window.setTimeout(() => {
-              syncOrMarkDirtyGroup(item.groupId)
-            }, 1200)
-          }
-        }
-        if (item.forceInterrupt) {
-          toast.add({ title: "已打断在途任务，开启新会话处理", type: "info" })
-        }
-        requestScrollToBottom()
-        syncOrMarkDirtyGroup(item.groupId)
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "请稍后重试"
+        return botId ? !live.some((a) => a.botId === botId) : live.length === 0
+      },
+    }
+  )
+
+  async function executePendingSend(item: (typeof pendingOutbound)[number]) {
+    const targetGroup = activeGroup
+    if (!targetGroup || targetGroup.id !== item.groupId) return
+    const send = async (signal?: AbortSignal) => {
+      let uploaded = item.uploaded
+      if (uploaded.length === 0 && item.files.length > 0) {
+        uploaded = await gatewayApi.uploadBotGroupAttachments(item.groupId, item.files, signal)
+        signal?.throwIfAborted()
         setPendingOutbound((prev) =>
           prev.map((entry) =>
             entry.localId === item.localId
-              ? { ...entry, failed: true, uploadingAttachments: false, errorMessage: message }
+              ? { ...entry, uploaded, uploadingAttachments: false }
               : entry
           )
         )
-      } finally {
-        setSending(false)
       }
-    },
-    [applyAskReceipt, groups, liveActivities.length, clearDispatchTimers, syncOrMarkDirtyGroup, requestScrollToBottom]
-  )
+      const sendOptions = {
+        ...(item.forceInterrupt
+          ? { interrupt: true, signal }
+          : item.forceQueueMode
+            ? { deliveryMode: "queue" as const }
+            : {}),
+        ...(item.replyTarget
+          ? {
+              replyToAskSeq: item.replyTarget.seq,
+              ...(item.replyTarget.id
+                ? { replyToAskId: item.replyTarget.id }
+                : {}),
+            }
+          : {}),
+        ...(item.quote
+          ? {
+              ...(typeof item.quote.seq === "number" && item.quote.seq > 0
+                ? { replyToSeq: item.quote.seq }
+                : {}),
+              quote: item.quote,
+            }
+          : {}),
+      }
+      const resp = await gatewayApi.sendBotGroupMessage(
+        item.groupId,
+        item.content,
+        uploaded,
+        item.handles.length > 0 ? item.handles : undefined,
+        Object.keys(sendOptions).length > 0 ? sendOptions : undefined
+      )
+      signal?.throwIfAborted()
+      if (resp.ok === false) throw new Error("请稍后重试")
+      setPendingOutbound((prev) => prev.filter((entry) => entry.localId !== item.localId))
+      const stillCurrentGroup = activeGroupRef.current?.id === item.groupId
+      if (stillCurrentGroup) {
+        setPauseState(null)
+        setResumePauseError("")
+        setResumedPauseSuccess(false)
+      }
+      applyAskReceipt(item.groupId, resp, item.replyTarget?.seq)
+      clearDispatchTimers()
+      const routedIds = Array.isArray(resp.routedBotIds) ? resp.routedBotIds : []
+      const steeredIds = Array.isArray(resp.steeredBotIds) ? resp.steeredBotIds : []
+      if (stillCurrentGroup && liveActivities.length === 0 && routedIds.length > 0) {
+        const memberNameById = new Map(targetGroup.members.map((m) => [m.botId, m.name]))
+        const targetNames = routedIds
+          .map((id) => memberNameById.get(id)?.trim() || "")
+          .filter(Boolean)
+        const meta = resp.userMessage?.meta
+        const deferredSet = new Set<string>([
+          ...(Array.isArray(meta?.busyDeferredBotIds) ? meta.busyDeferredBotIds.map(String) : []),
+          ...(Array.isArray(meta?.steerFallbackBotIds) ? meta.steerFallbackBotIds.map(String) : []),
+        ])
+        const allDeferred =
+          routedIds.every((id) => deferredSet.has(id)) && steeredIds.length === 0
+        const sourceSeq = resp.userMessage?.seq ?? latestSeqRef.current
+        setDispatchHandoff({
+          groupId: item.groupId,
+          sourceSeq,
+          targetNames,
+          allDeferred,
+          timedOut: false,
+        })
+        if (allDeferred) {
+          dispatchTimeoutRef.current = window.setTimeout(() => {
+            setDispatchHandoff((cur) =>
+              cur && cur.groupId === item.groupId && cur.sourceSeq === sourceSeq ? null : cur
+            )
+          }, 4000)
+        } else {
+          // 13s 防假转圈兜底
+          dispatchTimeoutRef.current = window.setTimeout(() => {
+            setDispatchHandoff((cur) =>
+              cur && cur.groupId === item.groupId && cur.sourceSeq === sourceSeq
+                ? { ...cur, timedOut: true }
+                : cur
+            )
+          }, 13_000)
+          dispatchCatchUpRef.current = window.setTimeout(() => {
+            syncOrMarkDirtyGroup(item.groupId)
+          }, 1200)
+        }
+      }
+      requestScrollToBottom()
+      if (!item.forceInterrupt) syncOrMarkDirtyGroup(item.groupId)
+    }
+
+    const onFailure = (err: unknown) => {
+      const message = err instanceof Error ? err.message : "请稍后重试"
+      setPendingOutbound((prev) =>
+        prev.map((entry) =>
+          entry.localId === item.localId
+            ? { ...entry, failed: true, uploadingAttachments: false, errorMessage: message }
+            : entry
+        )
+      )
+    }
+    if (item.forceInterrupt) {
+      await runInterrupt(send, {
+        success: { title: "已打断在途任务，开启新会话处理", type: "info" },
+        onFailure,
+      })
+      return
+    }
+    setSending(true)
+    try {
+      await send()
+    } catch (err) {
+      onFailure(err)
+    } finally {
+      setSending(false)
+    }
+  }
 
   async function handleSend(options?: { interrupt?: boolean }) {
-    if (!activeGroup || (!draft.trim() && pendingFiles.length === 0) || sending) return
+    if (!activeGroup || (!draft.trim() && pendingFiles.length === 0) || sending || isLocked()) return
     const serialized = textareaRef.current?.serialize()
     const text = (serialized?.content ?? draft).trim()
     const rememberMatch = text.match(/^\/remember(?:\s+([\s\S]+))?$/i)
@@ -2499,7 +2517,6 @@ export function BotGroupsView({
     }
     clearDispatchTimers()
     setDispatchHandoff(null)
-    setSending(true)
     setPendingOutbound((prev) => [...prev, outboundItem])
     setDraft("")
     setPendingFiles([])
@@ -2516,12 +2533,11 @@ export function BotGroupsView({
   }
 
   function handleRetryPendingOutbound(localId: string) {
-    if (sending) return
+    if (sending || isLocked()) return
     const target = pendingOutbound.find((entry) => entry.localId === localId)
     if (!target) return
     clearDispatchTimers()
     setDispatchHandoff(null)
-    setSending(true)
     const nextItem = {
       ...target,
       failed: false,
@@ -2744,72 +2760,41 @@ export function BotGroupsView({
     }
   }
 
-  async function handleInterrupt() {
-    if (!activeGroup) return
-    const targetGroupId = activeGroup.id
-    try {
-      await gatewayApi.interruptBotGroup(targetGroupId, { resetSession: true })
-      toast.add({ title: "已强制打断当前协作，下次将开启新会话", type: "info" })
-      if (selectedGroupIdRef.current === targetGroupId) {
-        await loadGroupFeed(targetGroupId, true)
-      } else {
-        feedCacheRef.current?.markDirty(targetGroupId)
-      }
-    } catch (err) {
-      toast.add({
-        title: "打断失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
-        type: "error",
-      })
-    }
-  }
-
-  async function handleInterruptBot(botId: string) {
-    if (!activeGroup) return
-    const targetGroupId = activeGroup.id
-    const memberName =
-      activeGroup.members.find((m) => m.botId === botId)?.name ||
+  function stopGroup(botId?: string, silent = false) {
+    const memberName = botId && (
+      activeGroup?.members.find((m) => m.botId === botId)?.name ||
       liveActivities.find((a) => a.botId === botId)?.botName ||
       "该成员"
-    try {
-      await gatewayApi.interruptBotGroup(targetGroupId, { botId, resetSession: true })
-      toast.add({ title: `已打断 ${memberName}，不影响其他进行中的成员`, type: "info" })
-      if (selectedGroupIdRef.current === targetGroupId) {
-        await loadGroupFeed(targetGroupId, true)
-      } else {
-        feedCacheRef.current?.markDirty(targetGroupId)
+    )
+    const title = botId
+      ? `已打断 ${memberName}，不影响其他进行中的成员`
+      : "已强制打断当前协作，下次将开启新会话"
+    return runInterrupt(
+      (signal) => gatewayApi.interruptBotGroup(selectedGroupId, { botId, resetSession: true, signal }),
+      {
+        botId,
+        stopOnly: true,
+        success: silent ? undefined : { title, type: "info" },
+        failureTitle: silent ? undefined : "打断失败",
       }
-    } catch (err) {
-      toast.add({
-        title: "打断失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
-        type: "error",
-      })
-    }
+    )
   }
 
-  async function handleResetContext(): Promise<boolean> {
-    if (!activeGroup || resettingContext) return false
-    const targetGroupId = activeGroup.id
-    setResettingContext(true)
-    try {
-      await gatewayApi.resetBotGroupContext(targetGroupId)
-      feedCacheRef.current?.delete(targetGroupId)
-      toast.add({ title: "已开启新话题，成员上下文已重置", type: "info" })
-      if (selectedGroupIdRef.current === targetGroupId) {
-        await loadGroupFeed(targetGroupId, true)
-      }
-      return true
-    } catch (err) {
-      toast.add({
-        title: "重置上下文失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
-        type: "error",
-      })
-      return false
-    } finally {
-      setResettingContext(false)
-    }
+  function handleInterrupt() {
+    void stopGroup()
+  }
+
+  function handleResetContext(): Promise<boolean> {
+    return runInterrupt(async (signal) => {
+      const result = await gatewayApi.resetBotGroupContext(selectedGroupId, { signal })
+      signal.throwIfAborted()
+      if (result.ok) feedCacheRef.current?.delete(selectedGroupId)
+      return result
+    }, {
+      timeoutMs: RESET_CONTEXT_TIMEOUT_MS,
+      success: { title: "已开启新话题，成员上下文已重置", type: "info" },
+      failureTitle: "重置上下文失败",
+    })
   }
 
   function applyOpenCreateDrawer() {
@@ -3401,23 +3386,15 @@ export function BotGroupsView({
     [drawerActiveGroup]
   )
 
-  const isBusy = liveActivities.length > 0
+  const isBusy = visibleLiveActivities.length > 0
   const reedit = useMessageReedit({
     target: activeGroup?.id,
     running: isBusy,
-    blocked: sending,
+    blocked: sending || interrupting,
     draft,
     setDraft: handleDraftChange,
     input: textareaRef,
-    stop: async () => {
-      if (!activeGroup) return false
-      try {
-        await gatewayApi.interruptBotGroup(activeGroup.id, { resetSession: true })
-        return true
-      } catch {
-        return false
-      }
-    },
+    stop: () => stopGroup(undefined, true),
   })
   const liveByBotId = React.useMemo(
     () => new Map(liveActivities.map((act) => [act.botId, act])),
@@ -3537,19 +3514,17 @@ export function BotGroupsView({
       dismissedModelNoticeByGroup[activeGroup.id] === modelSwitchNotice.fingerprint
   )
   const isModelResetBusy = Boolean(
-    isBusy || sending || resettingContext || pendingAskItems.length > 0
+    isBusy || sending || interrupting || pendingAskItems.length > 0
   )
 
   async function handleApplyGroupModelNewChat() {
-    if (!activeGroup) return
+    if (!activeGroup || isModelResetBusy) return
     const targetGroupId = activeGroup.id
-    const singleBotId =
-      modelSwitchNotice?.members.length === 1 ? modelSwitchNotice.members[0]?.botId : undefined
-    try {
-      await gatewayApi.interruptBotGroup(
-        targetGroupId,
-        singleBotId ? { botId: singleBotId, resetSession: true } : { resetSession: true }
-      )
+    const botId = modelSwitchNotice?.members.length === 1 ? modelSwitchNotice.members[0]?.botId : undefined
+    await runInterrupt(async (signal) => {
+      const result = await gatewayApi.interruptBotGroup(targetGroupId, { botId, resetSession: true, signal })
+      signal.throwIfAborted()
+      if (!result.ok) return result
       setDismissedModelNoticeByGroup((prev) => {
         if (!prev[targetGroupId]) return prev
         const nextMap = { ...prev }
@@ -3557,21 +3532,12 @@ export function BotGroupsView({
         return nextMap
       })
       feedCacheRef.current?.delete(targetGroupId)
-      await Promise.all([
-        onRefreshGroups(),
-        selectedGroupIdRef.current === targetGroupId
-          ? loadGroupFeed(targetGroupId, true)
-          : Promise.resolve(),
-      ])
-      toast.add({ title: "已开启新对话，新模型已生效", type: "success" })
-    } catch (err) {
-      toast.add({
-        title: "操作失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
-        type: "error",
-      })
-      throw err
-    }
+      await onRefreshGroups()
+      return result
+    }, {
+      success: { title: "已开启新对话，新模型已生效", type: "success" },
+      failureTitle: "操作失败",
+    })
   }
 
   React.useEffect(() => {
@@ -4513,7 +4479,7 @@ export function BotGroupsView({
                             key={entry.localId}
                             item={entry}
                             members={activeGroup.members}
-                            sending={sending}
+                            sending={sending || interrupting}
                             onRetry={handleRetryPendingOutbound}
                             onEditToDraft={handleEditFailedOutbound}
                             onDismiss={handleDismissFailedOutbound}
@@ -4530,8 +4496,11 @@ export function BotGroupsView({
             </div>
 
             {/* 底部实时灵动协作胶囊（与发送过渡胶囊共用同一槽位） */}
-            {liveActivities.length > 0 ? (
+            {feedOwnedByActiveGroup && liveActivities.length > 0 ? (
               <BotGroupLiveWorkCards
+                key={activeGroup.id}
+                interrupting={interrupting}
+                interruptingBotIds={interruptingBotIds}
                 activities={liveActivities}
                 members={activeGroup.members}
                 expandedBotId={expandedLiveBotId}
@@ -4540,13 +4509,13 @@ export function BotGroupsView({
                 onClearExpanded={() => setExpandedLiveBotId(null)}
                 onExpandedChange={setLiveWorkCardsExpanded}
                 onInterrupt={handleInterrupt}
-                onInterruptBot={handleInterruptBot}
+                onInterruptBot={(botId) => void stopGroup(botId)}
               />
             ) : (() => {
               const activePending = [...pendingOutbound]
                 .reverse()
                 .find((entry) => entry.groupId === activeGroup.id && !entry.failed)
-              if (sending && activePending) {
+              if ((sending || interrupting) && activePending) {
                 return (
                   <BotGroupDispatchStatusCapsule
                     label={
@@ -5027,10 +4996,12 @@ export function BotGroupsView({
                         size="icon-sm"
                         variant="destructive"
                         onClick={handleInterrupt}
+                        disabled={interrupting}
+                        aria-busy={interrupting}
                         title="强制打断当前协作"
                         aria-label="强制打断当前协作"
                       >
-                        <SquareIcon />
+                        {interrupting ? <Spinner /> : <SquareIcon />}
                       </Button>
                     ) : (
                       <div className="flex items-center gap-1.5">
@@ -5049,13 +5020,13 @@ export function BotGroupsView({
                                   type="button"
                                   size="xs"
                                   variant="outline"
-                                  disabled={(!draft.trim() && pendingFiles.length === 0) || sending}
+                                  disabled={(!draft.trim() && pendingFiles.length === 0) || sending || interrupting}
                                   onClick={() => void handleSend({ interrupt: true })}
                                   className="h-7 border-destructive/35 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                                 />
                               }
                             >
-                              <SquareIcon className="mr-1 size-3 fill-current" />
+                              {interrupting ? <Spinner /> : <SquareIcon className="mr-1 size-3 fill-current" />}
                               打断并新开
                             </TooltipTrigger>
                             <TooltipContent side="top">
@@ -5065,7 +5036,7 @@ export function BotGroupsView({
                         )}
                         <Button
                           size="icon-sm"
-                          disabled={(!draft.trim() && pendingFiles.length === 0) || sending}
+                          disabled={(!draft.trim() && pendingFiles.length === 0) || sending || interrupting}
                           onClick={() => void handleSend()}
                           title={
                             hasSteerableBusyMention && !preferQueueInsteadOfSteer
@@ -5076,7 +5047,7 @@ export function BotGroupsView({
                           }
                           aria-label="发送消息"
                         >
-                          {sending ? <Spinner /> : <ArrowUpIcon />}
+                          {sending || interrupting ? <Spinner /> : <ArrowUpIcon />}
                         </Button>
                       </div>
                     )}
@@ -5175,7 +5146,7 @@ export function BotGroupsView({
         draft={drawerDraft}
         isDirty={isDrawerDirty}
         savingGroup={savingGroup}
-        resettingContext={resettingContext}
+        resettingContext={interrupting}
         deletingGroup={deletingGroup}
         liveActivities={liveActivities}
         modelCatalog={modelCatalog}

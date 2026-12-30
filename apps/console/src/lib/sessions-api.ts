@@ -1,5 +1,7 @@
 import {
   DIFF_READ_TIMEOUT_MS,
+  INTERRUPT_REQUEST_TIMEOUT_MS,
+  type InterruptOptions,
   requestBlob,
   requestFormData,
   uploadDirectoryFile,
@@ -2135,14 +2137,14 @@ export const sessionsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  uploadAttachments: async (sessionId: string, files: File[]) => {
+  uploadAttachments: async (sessionId: string, files: File[], signal?: AbortSignal) => {
     const form = new FormData()
     for (const file of files) {
       form.append("files", file, file.name)
     }
     const payload = await requestFormData<{ attachments?: unknown[] }>(
       `/sessions/${encodeURIComponent(sessionId)}/attachments`,
-      form
+      form, { signal }
     )
     return Array.isArray(payload.attachments) ? payload.attachments : []
   },
@@ -2224,7 +2226,7 @@ export const sessionsApi = {
     prompt: string,
     isRunning = false,
     attachments: unknown[] = [],
-    options?: {
+    options?: InterruptOptions & {
       officePlanMode?: boolean
       deliveryMode?: SessionSteerDeliveryMode
       quote?: MessageQuoteRef
@@ -2238,6 +2240,9 @@ export const sessionsApi = {
       `/sessions/${encodeURIComponent(sessionId)}/${isRunning ? "steer" : "turns"}`,
       {
         method: "POST",
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs ??
+          (options?.deliveryMode === "interrupt_and_send" ? INTERRUPT_REQUEST_TIMEOUT_MS : undefined),
         body: JSON.stringify({
           prompt,
           ...(attachments.length > 0 ? { attachments } : {}),
@@ -2252,36 +2257,28 @@ export const sessionsApi = {
       `/sessions/${encodeURIComponent(sessionId)}/queued-inputs/${encodeURIComponent(queueId)}`,
       { method: "DELETE" }
     )
-    const queue: QueuedInputSummary[] = []
-    if (Array.isArray(res?.queue)) {
-      for (const entry of res.queue) {
-        const parsed = parseQueuedInputSummary(entry)
-        if (parsed) queue.push(parsed)
-      }
-    }
+    const queue = (Array.isArray(res?.queue) ? res.queue : [])
+      .map(parseQueuedInputSummary)
+      .filter((entry): entry is QueuedInputSummary => entry !== null)
     return { cancelled: res?.cancelled !== false, queue }
   },
-  sendQueuedInputNow: async (sessionId: string, queueId: string) => {
+  sendQueuedInputNow: async (sessionId: string, queueId: string, signal?: AbortSignal) => {
     const res = await requestJson<{
       session?: SessionSummaryItem
       queue?: unknown[]
     }>(
       `/sessions/${encodeURIComponent(sessionId)}/queued-inputs/${encodeURIComponent(queueId)}/send-now`,
-      { method: "POST" }
+      { method: "POST", signal, timeoutMs: INTERRUPT_REQUEST_TIMEOUT_MS }
     )
-    const queue: QueuedInputSummary[] = []
-    if (Array.isArray(res?.queue)) {
-      for (const entry of res.queue) {
-        const parsed = parseQueuedInputSummary(entry)
-        if (parsed) queue.push(parsed)
-      }
-    }
+    const queue = (Array.isArray(res?.queue) ? res.queue : [])
+      .map(parseQueuedInputSummary)
+      .filter((entry): entry is QueuedInputSummary => entry !== null)
     return { session: res?.session, queue }
   },
-  interrupt: (sessionId: string) =>
-    requestJson<{ ok?: boolean }>(`/sessions/${encodeURIComponent(sessionId)}/interrupt`, {
-      method: "POST",
-    }),
+  interrupt: (sessionId: string, { signal, timeoutMs = INTERRUPT_REQUEST_TIMEOUT_MS }: InterruptOptions = {}) =>
+    requestJson<{ ok?: boolean; session?: SessionSummaryItem }>(
+      `/sessions/${encodeURIComponent(sessionId)}/interrupt`, { method: "POST", signal, timeoutMs }
+    ),
   subagentEvents: (sessionId: string, threadId: string, limit = 120, signal?: AbortSignal) =>
     requestJson<SessionEventsResponse>(
       `/sessions/${encodeURIComponent(sessionId)}/subagents/${encodeURIComponent(threadId)}/events?limit=${limit}`,

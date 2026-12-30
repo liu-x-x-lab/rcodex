@@ -1310,6 +1310,13 @@ function LiveSteps({ activity }: { activity: BotGroupLiveActivity }) {
   )
 }
 
+const SILENT_ACTION_WARNING = "动作已受理，但后台命令持续静默，疑似子进程未退出，建议点击强制打断"
+
+function isWaiting(activity: BotGroupLiveActivity) {
+  return activity.status === "waiting_approval" || activity.status === "waiting_input" ||
+    activity.pendingInput?.status === "pending"
+}
+
 export function BotGroupLiveWorkCards({
   activities,
   members,
@@ -1320,6 +1327,8 @@ export function BotGroupLiveWorkCards({
   onExpandedChange,
   onInterrupt,
   onInterruptBot,
+  interrupting = false,
+  interruptingBotIds,
 }: {
   activities: BotGroupLiveActivity[]
   members: BotGroupMember[]
@@ -1331,18 +1340,18 @@ export function BotGroupLiveWorkCards({
   onExpandedChange?: (expanded: boolean) => void
   onInterrupt: () => void
   onInterruptBot?: (botId: string) => void
+  interrupting?: boolean
+  interruptingBotIds?: ReadonlySet<string>
 }) {
   const [manualExpanded, setManualExpanded] = React.useState<boolean | null>(null)
   const [selectedBotId, setSelectedBotId] = React.useState<string | null>(null)
-  const [confirmInterrupt, setConfirmInterrupt] = React.useState(false)
-  const [confirmInterruptBotId, setConfirmInterruptBotId] = React.useState<string | null>(null)
+  const [confirmKey, setConfirmKey] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     if (activities.length === 0) {
       setManualExpanded(null)
       setSelectedBotId(null)
-      setConfirmInterrupt(false)
-      setConfirmInterruptBotId(null)
+      setConfirmKey(null)
     }
   }, [activities.length])
 
@@ -1357,16 +1366,10 @@ export function BotGroupLiveWorkCards({
   }, [expandedBotId])
 
   React.useEffect(() => {
-    if (!confirmInterrupt) return
-    const timer = window.setTimeout(() => setConfirmInterrupt(false), 3000)
+    if (!confirmKey) return
+    const timer = window.setTimeout(() => setConfirmKey(null), 3000)
     return () => window.clearTimeout(timer)
-  }, [confirmInterrupt])
-
-  React.useEffect(() => {
-    if (!confirmInterruptBotId) return
-    const timer = window.setTimeout(() => setConfirmInterruptBotId(null), 3000)
-    return () => window.clearTimeout(timer)
-  }, [confirmInterruptBotId])
+  }, [confirmKey])
 
   const isPanelExpanded = activities.length > 0 && (manualExpanded ?? defaultExpanded)
 
@@ -1377,24 +1380,11 @@ export function BotGroupLiveWorkCards({
   if (activities.length === 0) return null
 
   const memberById = new Map(members.map((m) => [m.botId, m]))
-  const waitingActivities = activities.filter(
-    (a) =>
-      a.status === "waiting_approval" ||
-      a.status === "waiting_input" ||
-      a.pendingInput?.status === "pending"
-  )
+  const waitingActivities = activities.filter(isWaiting)
   const waitingCount = waitingActivities.length
-
-  const focusActivity =
-    (waitingCount > 0
-      ? activities.find(
-          (a) =>
-            a.botId === selectedBotId &&
-            (a.status === "waiting_approval" ||
-              a.status === "waiting_input" ||
-              a.pendingInput?.status === "pending")
-        ) ?? waitingActivities[0]
-      : activities.find((a) => a.botId === selectedBotId)) ?? activities[0]!
+  const warnings = activities.filter((a) => a.label === SILENT_ACTION_WARNING)
+  const candidates = waitingCount ? waitingActivities : activities
+  const focusActivity = candidates.find((a) => a.botId === selectedBotId) ?? candidates[0]!
 
   const leadStep =
     findLatestStepTitle(focusActivity.steps) ||
@@ -1413,35 +1403,52 @@ export function BotGroupLiveWorkCards({
     const next = !isPanelExpanded
     setManualExpanded(next)
     if (!next) {
-      setConfirmInterrupt(false)
+      setConfirmKey(null)
       onClearExpanded?.()
     }
   }
 
-  function handleInterruptClick() {
-    if (!confirmInterrupt) {
-      setConfirmInterrupt(true)
-      return
-    }
-    setConfirmInterrupt(false)
-    onInterrupt()
-  }
-
-  function handleInterruptSingleBotClick(botId: string) {
-    if (!onInterruptBot) return
-    if (confirmInterruptBotId !== botId) {
-      setConfirmInterruptBotId(botId)
-      return
-    }
-    setConfirmInterruptBotId(null)
-    onInterruptBot(botId)
+  function interruptButton(member?: BotGroupLiveActivity, warning = false) {
+    const targets = member ? [member] : activities
+    const key = JSON.stringify([
+      member ? "bot" : "group",
+      targets.map((a) => [a.botId, a.sessionId, a.turnId || a.startedAt]),
+    ])
+    const confirm = confirmKey === key
+    const busy = member
+      ? interruptingBotIds?.has(member.botId) || (interrupting && !interruptingBotIds?.size)
+      : interrupting || Boolean(interruptingBotIds?.size)
+    const title = member
+      ? confirm ? `再次点击确认打断 ${member.botName}` : `仅打断 ${member.botName}（不影响其他进行中的成员）`
+      : confirm ? "再次点击确认终止全部进行中协作"
+        : activities.length > 1 ? "强制终止全部进行中成员" : "强制终止当前成员"
+    const label = warning ? "强制打断" : member ? "打断此成员" : activities.length > 1 ? "全部打断" : "打断"
+    return (
+      <Button
+        type="button"
+        size="xs"
+        variant={confirm || warning ? "destructive" : "ghost"}
+        disabled={busy}
+        aria-busy={busy}
+        aria-label={busy ? "正在打断" : title}
+        title={title}
+        onClick={() => {
+          if (busy) return
+          if (!confirm) return setConfirmKey(key)
+          setConfirmKey(null)
+          if (member) onInterruptBot?.(member.botId)
+          else onInterrupt()
+        }}
+        className={cn("h-6 shrink-0 px-2 text-[11px]", !confirm && !warning && "text-muted-foreground hover:text-destructive")}
+      >
+        {busy && <Spinner />}
+        {busy ? "正在打断" : confirm ? "确认打断？" : label}
+      </Button>
+    )
   }
 
   const focusMember = memberById.get(focusActivity.botId)
-  const focusIsWaiting =
-    focusActivity.status === "waiting_approval" ||
-    focusActivity.status === "waiting_input" ||
-    focusActivity.pendingInput?.status === "pending"
+  const focusIsWaiting = isWaiting(focusActivity)
   const focusPending = focusActivity.pendingApproval
   const focusActivityTimestamp = focusActivity.updatedAt || focusActivity.startedAt
 
@@ -1465,10 +1472,7 @@ export function BotGroupLiveWorkCards({
             <div className="flex shrink-0 items-center -space-x-1.5">
               {activities.slice(0, 3).map((act) => {
                 const m = memberById.get(act.botId)
-                const isWait =
-                  act.status === "waiting_approval" ||
-                  act.status === "waiting_input" ||
-                  act.pendingInput?.status === "pending"
+                const isWait = isWaiting(act)
                 return (
                   <BotAvatar
                     key={act.botId}
@@ -1503,7 +1507,7 @@ export function BotGroupLiveWorkCards({
                 <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">
                   ·
                 </span>
-                {!focusIsWaiting && focusActivityTimestamp ? (
+                {focusActivity.label === SILENT_ACTION_WARNING ? null : !focusIsWaiting && focusActivityTimestamp ? (
                   <LiveElapsedText
                     startedAt={focusActivityTimestamp}
                     running
@@ -1533,31 +1537,7 @@ export function BotGroupLiveWorkCards({
               className="font-mono tabular-nums"
             />
 
-            {isPanelExpanded && (
-              <Button
-                type="button"
-                size="xs"
-                variant={confirmInterrupt ? "destructive" : "ghost"}
-                onClick={handleInterruptClick}
-                title={
-                  confirmInterrupt
-                    ? "再次点击确认终止全部进行中协作"
-                    : activities.length > 1
-                      ? "强制终止全部进行中成员"
-                      : "强制终止当前成员"
-                }
-                className={cn(
-                  "h-6 px-2 text-[11px]",
-                  !confirmInterrupt && "text-muted-foreground hover:text-destructive"
-                )}
-              >
-                {confirmInterrupt
-                  ? "确认打断？"
-                  : activities.length > 1
-                    ? "全部打断"
-                    : "打断"}
-              </Button>
-            )}
+            {isPanelExpanded && interruptButton()}
 
             <button
               type="button"
@@ -1573,6 +1553,22 @@ export function BotGroupLiveWorkCards({
             </button>
           </div>
         </div>
+
+        {warnings.map((activity) => (
+          <div
+            key={activity.botId}
+            role="alert"
+            className="flex items-center gap-2 bg-warning-soft px-3.5 py-2 text-xs text-warning-foreground"
+          >
+            <ShieldAlertIcon className="size-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1 break-words">
+              <strong className="mr-1">{activity.botName}</strong>
+              <span>{translateText(SILENT_ACTION_WARNING)}</span>
+            </div>
+            {(onInterruptBot || activities.length === 1) &&
+              interruptButton(onInterruptBot ? activity : undefined, true)}
+          </div>
+        ))}
 
         {/* 展开态：多成员 Tab 单卡切换 + 无跳动手风琴 */}
         <div className="rc-bg-collapse" data-open={isPanelExpanded ? "true" : "false"}>
@@ -1661,7 +1657,7 @@ export function BotGroupLiveWorkCards({
                     })()}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {focusIsWaiting ? (
+                    {focusActivity.label === SILENT_ACTION_WARNING ? null : focusIsWaiting ? (
                       <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-warning-foreground">
                         <ShieldAlertIcon className="size-3" />
                         <span>待你审批</span>
@@ -1669,28 +1665,8 @@ export function BotGroupLiveWorkCards({
                     ) : (
                       <LiveFocusSilentStatusBadge startedAt={focusActivityTimestamp} />
                     )}
-                    {onInterruptBot && activities.length > 1 && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={
-                          confirmInterruptBotId === focusActivity.botId ? "destructive" : "ghost"
-                        }
-                        onClick={() => handleInterruptSingleBotClick(focusActivity.botId)}
-                        title={
-                          confirmInterruptBotId === focusActivity.botId
-                            ? `再次点击确认打断 ${focusActivity.botName}`
-                            : `仅打断 ${focusActivity.botName}（不影响其他进行中的成员）`
-                        }
-                        className={cn(
-                          "h-5 px-1.5 text-[11px]",
-                          confirmInterruptBotId !== focusActivity.botId &&
-                            "text-muted-foreground hover:text-destructive"
-                        )}
-                      >
-                        {confirmInterruptBotId === focusActivity.botId ? "确认打断？" : "打断此成员"}
-                      </Button>
-                    )}
+                    {onInterruptBot && activities.length > 1 && focusActivity.label !== SILENT_ACTION_WARNING &&
+                      interruptButton(focusActivity)}
                   </div>
                 </div>
 
