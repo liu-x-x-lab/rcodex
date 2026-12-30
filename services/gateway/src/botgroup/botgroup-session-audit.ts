@@ -1,3 +1,4 @@
+import { findCommandFiles, MAX_FILE_CHECKS } from "./botgroup-command-paths.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -792,7 +793,7 @@ function collectPathsFromObject(obj: unknown, sink: string[]): void {
   }
 }
 
-function extractPathsFromEntry(entry: SessionTimelineEntry | undefined): string[] {
+function extractPathsFromEntry(entry: SessionTimelineEntry | undefined, budget: { remaining: number }, workspacePath?: string): string[] {
   const msg = entry?.message as unknown as Record<string, unknown> | undefined;
   if (!msg || typeof msg !== "object") return [];
   const type = typeof msg.type === "string" ? msg.type : "";
@@ -834,6 +835,11 @@ function extractPathsFromEntry(entry: SessionTimelineEntry | undefined): string[
     const jp = payload.jsonPayload && typeof payload.jsonPayload === "object"
       ? (payload.jsonPayload as Record<string, unknown>)
       : undefined;
+    if (payload.eventType === "claude-code/toolSnapshot") {
+      const candidate = normalizeExtractedFilePath(jp?.path);
+      if (candidate) return [candidate];
+      return workspacePath && typeof jp?.command === "string" ? findCommandFiles(jp.command, workspacePath, budget) : [];
+    }
     const item = jp?.item && typeof jp.item === "object" && !Array.isArray(jp.item)
       ? (jp.item as Record<string, unknown>)
       : undefined;
@@ -841,7 +847,16 @@ function extractPathsFromEntry(entry: SessionTimelineEntry | undefined): string[
     const itemType = typeof item.type === "string" ? item.type : "";
     if (itemType === "commandExecution") {
       collectCommandActionPaths(item.commandActions, paths);
-      extractPathsFromCommand(item.command, paths);
+      // 保留官方结构化动作，在只有命令文本时按工作目录核实文件。
+      if (paths.length || !workspacePath || Array.isArray(item.command)) {
+        extractPathsFromCommand(item.command, paths);
+      } else if (typeof item.command === "string") {
+        // 删除补丁指向的文件可能已经不存在，优先保留明确的补丁路径。
+        extractPathsFromPatchText(item.command, paths);
+        if (!paths.length) {
+          paths.push(...findCommandFiles(item.command, workspacePath, budget, typeof item.cwd === "string" ? item.cwd : undefined));
+        }
+      }
       collectPathsFromObject(item.arguments, paths);
       return paths;
     }
@@ -913,10 +928,11 @@ export function extractHandoverCapsuleFromTurn(input: {
   const normalizedWorkspace = input.workspacePath?.trim()
     ? path.posix.normalize(input.workspacePath.trim().replace(/\\/g, "/")).replace(/\/+$/, "")
     : undefined;
+  const budget = { remaining: MAX_FILE_CHECKS };
   const orderedRecent: string[] = [];
   const seen = new Set<string>();
   for (let i = input.turnEvents.length - 1; i >= 0; i -= 1) {
-    const entryPaths = extractPathsFromEntry(input.turnEvents[i]);
+    const entryPaths = extractPathsFromEntry(input.turnEvents[i], budget, input.workspacePath);
     for (let j = entryPaths.length - 1; j >= 0; j -= 1) {
       const canonical = canonicalizeCapsuleFilePath(entryPaths[j]!, normalizedWorkspace);
       if (!canonical || seen.has(canonical.key)) continue;
