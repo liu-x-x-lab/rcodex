@@ -4830,6 +4830,7 @@ export const EN_EXACT_MESSAGES: Record<string, string> = {
   "刷新额度": "Refresh quota",
   "已刷新额度": "Quota refreshed",
   "刷新额度失败，请稍后重试": "Failed to refresh quota. Try again later.",
+  "读取 Claude 额度失败，请稍后重试。": "Failed to load Claude quota. Try again later.",
   "尚未完成 ChatGPT 授权登录，无法读取额度。": "Sign in with ChatGPT to load quota.",
   "正在读取账号额度…": "Loading account quota…",
   "暂未返回 5h / 周额度数据，可点击上方刷新额度。":

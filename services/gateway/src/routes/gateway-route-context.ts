@@ -5,6 +5,7 @@ import type { AuthRateLimiter } from "../auth-rate-limiter.js";
 import type { AcpRuntimeSettingsStore } from "../acp-runtime-settings-store.js";
 import type { ManagedWorkspaceRootStore } from "../managed-workspace-root-store.js";
 import type { AntigravityAccountService } from "../antigravity-account-service.js";
+import type { ClaudeQuotaService } from "../claude-quota-service.js";
 import type { ClaudeAccountService } from "../claude-account-service.js";
 import type { DevecoAccountService } from "../deveco-account-service.js";
 import type { AntigravityRuntimeInstaller } from "../antigravity-runtime-installer.js";
@@ -189,6 +190,7 @@ export interface GatewayRouteDeps {
   codexOfficialAccountService: CodexOfficialAccountService;
   antigravityAccountService: AntigravityAccountService;
   devecoAccountService: DevecoAccountService;
+  claudeQuotaService?: ClaudeQuotaService;
   claudeAccountService: ClaudeAccountService;
   rediscoverClaudeModels: () => void;
   accountFailoverCoordinator?: AccountFailoverCoordinator;

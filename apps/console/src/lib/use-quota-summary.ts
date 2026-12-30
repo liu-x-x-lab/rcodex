@@ -63,6 +63,17 @@ function deactivate(entry: SharedEntry) {
   entry.stop()
 }
 
+export function resetQuotaSummary(providerId: string): void {
+  if (!providerId) return
+  const node = getActiveRemoteNode()
+  const prefix = `${node.epoch}:`
+  for (const entry of sharedControllers.values()) {
+    if (entry.key.startsWith(prefix)) {
+      entry.reset(providerId)
+    }
+  }
+}
+
 export function useQuotaSummary(active: boolean, providerId = "") {
   const node = React.useSyncExternalStore(subscribeRemoteNodeSelection, getActiveRemoteNode)
   const controller = React.useMemo(() => getSharedController(node, providerId), [node, providerId])

@@ -423,6 +423,7 @@ export async function handleProviderRoutes(
     // 外层已验证 Gateway 用户。凭据轮换后原批次不可跨授权读取。
     quotaScope: pathname === "/providers/usage-summary"
       ? createHash("sha256").update(deps.config.authToken).digest("hex") : undefined,
+    claudeQuotaService: deps.claudeQuotaService,
     usageService: deps.providerUsageService,
     antigravityInstaller: deps.antigravityRuntimeInstaller,
     antigravityAccountService: deps.antigravityAccountService,

@@ -41,7 +41,7 @@ export interface ProviderUsageRateLimitsSnapshot extends QuotaCacheState {
   kind: "rate-limits";
   providerId: string;
   providerName: string;
-  source: "codex-account";
+  source: "codex-account" | "claude-account";
   accountId?: string;
   accountLabel?: string;
   isActive?: boolean;

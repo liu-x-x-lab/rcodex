@@ -1,7 +1,17 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { buildQuotaStatusChips, getQuotaChipLevel, prioritizeQuotaChips, quotaChipProgressRemaining, quotaChipText, quotaRowLayout } from "../src/lib/quota-status-bar-model.ts"
+import {
+  buildQuotaStatusChips,
+  getQuotaChipLevel,
+  prioritizeQuotaChips,
+  quotaChipIconProvider,
+  quotaChipProgressRemaining,
+  quotaChipText,
+  quotaChipTooltipText,
+  quotaRowLayout,
+} from "../src/lib/quota-status-bar-model.ts"
+import { translateConsoleText } from "../src/lib/i18n-en.ts"
 
 const item = (providerId: string, remaining: number, accountId = "") => ({
   providerId,
@@ -287,4 +297,211 @@ test("群聊顶栏与底部状态栏已移除快捷模型调度入口", () => {
   const botGroupsSrc = readFileSync(new URL("../src/views/botgroups-view.tsx", import.meta.url), "utf8")
   assert.doesNotMatch(statusBarSrc, /ModelGroupQuickPopover/)
   assert.doesNotMatch(botGroupsSrc, /ModelGroupQuickPopover/)
+})
+
+test("Claude 订阅条目按剩余比例、重置时间与模型周窗口标签渲染，Codex 标签不变", () => {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const claude = {
+    providerId: "claude-main",
+    providerName: "Claude Code",
+    providerType: "claude-code",
+    kind: "rate-limits",
+    accountId: "default",
+    isActive: true,
+    loggedIn: true,
+    snapshot: {
+      email: "claude@example.com",
+      planType: "pro",
+      windows: [
+        { period: "primary", windowDurationMins: 300, usedPercent: 9, resetsAt: nowSec + 7200 },
+        { period: "secondary", windowDurationMins: 10080, usedPercent: 64, resetsAt: nowSec + 86400 * 2 },
+        { period: "secondary", windowDurationMins: 10080, name: "Opus", usedPercent: 80, resetsAt: nowSec + 86400 * 3 },
+      ],
+    },
+  } as const
+
+  const [zhChip] = buildQuotaStatusChips([claude], false)
+  assert.equal(zhChip?.remaining, 20)
+  assert.equal(zhChip?.variant, "warning")
+  assert.deepEqual(
+    zhChip?.windows.map((window) => [window.label, window.remaining]),
+    [["周额度 · Opus", 20], ["周额度", 36]]
+  )
+  assert.match(zhChip?.windows[0]?.resetText ?? "", /d/)
+  assert.match(zhChip?.resetText ?? "", /d/)
+
+  const [enChip] = buildQuotaStatusChips([claude], true)
+  assert.deepEqual(
+    enChip?.windows.map((window) => [window.label, window.remaining]),
+    [["Weekly · Opus", 20], ["Weekly", 36]]
+  )
+
+  const [fiveHourChip] = buildQuotaStatusChips([
+    {
+      ...claude,
+      snapshot: {
+        ...claude.snapshot,
+        windows: [
+          { period: "primary", windowDurationMins: 300, usedPercent: 95, resetsAt: nowSec + 3600 },
+          { period: "secondary", windowDurationMins: 10080, usedPercent: 64, resetsAt: nowSec + 86400 },
+        ],
+      },
+    },
+  ])
+  assert.deepEqual(fiveHourChip?.windows.map((window) => [window.label, window.remaining]), [
+    ["5h", 5],
+    ["周额度", 36],
+  ])
+  assert.equal(fiveHourChip?.variant, "danger")
+
+  const [codexChip] = buildQuotaStatusChips([
+    {
+      ...claude,
+      providerId: "codex-main",
+      providerName: "Codex",
+      providerType: "codex",
+      snapshot: {
+        planType: "pro",
+        windows: [
+          { period: "secondary", windowDurationMins: 10080, name: "Opus", usedPercent: 40, resetsAt: nowSec + 86400 },
+        ],
+      },
+    },
+  ])
+  assert.equal(codexChip?.windows[0]?.label, "周额度")
+})
+
+test("底栏图标区分 Claude 改名与 openai-compatible 源，失败悬停提示支持中英文翻译", async (ctx) => {
+  assert.equal(
+    translateConsoleText("读取 Claude 额度失败，请稍后重试。", "en"),
+    "Failed to load Claude quota. Try again later."
+  )
+  assert.equal(
+    translateConsoleText("读取 Claude 额度失败，请稍后重试。", "zh"),
+    "读取 Claude 额度失败，请稍后重试。"
+  )
+
+  const claudeRenamed = {
+    providerId: "custom-99",
+    providerName: "我的主力订阅",
+    providerType: "claude-code",
+    kind: "rate-limits",
+    loggedIn: true,
+    error: "读取 Claude 额度失败，请稍后重试。",
+    snapshot: { windows: [] },
+  } as const
+  const deepseekCompat = {
+    providerId: "deepseek-main",
+    providerName: "主力中转",
+    providerType: "openai-compatible",
+    kind: "balance",
+    loggedIn: true,
+    snapshot: { remaining: 18, unit: "USD" },
+  } as const
+
+  const [claudeChip, deepseekChip] = buildQuotaStatusChips([claudeRenamed, deepseekCompat])
+  assert.equal(quotaChipIconProvider(claudeChip!), "claude-code")
+  assert.equal(quotaChipIconProvider(deepseekChip!), "deepseek-main")
+  assert.equal(
+    quotaChipTooltipText(claudeChip!, (source) => translateConsoleText(source, "zh")),
+    "读取 Claude 额度失败，请稍后重试。"
+  )
+  assert.equal(
+    quotaChipTooltipText(claudeChip!, (source) => translateConsoleText(source, "en")),
+    "Failed to load Claude quota. Try again later."
+  )
+
+  const { fileURLToPath } = await import("node:url")
+  const { createElement } = await import("react")
+  const { createServer } = await import("vite")
+  const react = (await import("@vitejs/plugin-react")).default
+  const { GlobalRegistrator } = await import("@happy-dom/global-registrator")
+
+  const server = await createServer({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    configFile: false,
+    plugins: [react()],
+    resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  GlobalRegistrator.register()
+  Object.defineProperty(HTMLElement.prototype, "animate", {
+    value: undefined,
+    configurable: true,
+  })
+  Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
+  const { createRoot } = await import("react-dom/client")
+  const { act } = await import("react")
+  const host = document.createElement("div")
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  ctx.after(async () => {
+    await act(async () => root.unmount())
+    await server.close()
+    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT")
+    await GlobalRegistrator.unregister()
+  })
+
+  const { resolveModelBrandKey } = await server.ssrLoadModule("/src/components/model-brand-icon.tsx")
+  assert.equal(resolveModelBrandKey(undefined, quotaChipIconProvider(claudeChip!), claudeChip!.label), "anthropic")
+  assert.equal(resolveModelBrandKey(undefined, quotaChipIconProvider(deepseekChip!), deepseekChip!.label), "deepseek")
+
+  const { StatusBarUsageArea } = await server.ssrLoadModule("/src/components/quota-status-bar.tsx")
+  const { TooltipProvider } = await server.ssrLoadModule("/src/components/ui/tooltip.tsx")
+  const { I18nProvider, useI18n } = await server.ssrLoadModule("/src/lib/i18n.tsx")
+
+  let setLocaleFn: ((locale: "zh" | "en") => void) | null = null
+  function Wrapper() {
+    const { setLocale } = useI18n()
+    setLocaleFn = setLocale
+    return createElement(
+      TooltipProvider,
+      { delay: 0 },
+      createElement(StatusBarUsageArea, {
+        enabled: true,
+        quota: {
+          items: [claudeRenamed, deepseekCompat],
+          loading: false,
+          starting: false,
+          error: "",
+          deadlines: new Map(),
+          load: () => {},
+          refreshAccount: () => {},
+        },
+      })
+    )
+  }
+
+  await act(async () => {
+    root.render(createElement(I18nProvider, null, createElement(Wrapper)))
+    await Promise.resolve()
+  })
+
+  const decodeIconTitle = (img: HTMLImageElement | null | undefined) => {
+    const src = img?.getAttribute("src") ?? ""
+    const b64 = src.split("base64,")[1] ?? ""
+    return Buffer.from(b64, "base64").toString("utf8")
+  }
+  const buttons = [...host.querySelectorAll("button")]
+  assert.match(decodeIconTitle(buttons[0]?.querySelector("img")), /<title>Claude<\/title>/)
+  assert.match(decodeIconTitle(buttons[1]?.querySelector("img")), /<title>DeepSeek<\/title>/)
+
+  await act(async () => {
+    buttons[0]!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
+    buttons[0]!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+    buttons[0]!.focus()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+  const zhTooltip = document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? ""
+  assert.match(zhTooltip, /读取 Claude 额度失败，请稍后重试。/)
+  assert.doesNotMatch(zhTooltip, /额度窗口/)
+
+  await act(async () => {
+    setLocaleFn!("en")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+  const enTooltip = document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? ""
+  assert.match(enTooltip, /Failed to load Claude quota\. Try again later\./)
+  assert.doesNotMatch(enTooltip, /Quota window/)
 })

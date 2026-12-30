@@ -79,7 +79,7 @@ function QuotaReadings({ item }: { item: QuotaSummaryItem }) {
     ))
   } else if (snapshot?.windows?.length) {
     return snapshot.windows.map((win, index) => (
-      <QuotaMeter key={index} label={resolveRateLimitWindowLabel(win, isEnglish)}
+      <QuotaMeter key={index} label={resolveRateLimitWindowLabel(win, isEnglish, item.providerType)}
         value={win.usedPercent == null ? undefined : 100 - win.usedPercent} resetAt={win.resetsAt} />
     ))
   }

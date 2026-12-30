@@ -17,6 +17,7 @@ export type QuotaChipVariant = "danger" | "warning" | "active" | "normal"
 
 export interface QuotaStatusChip {
   providerId: string
+  providerType?: string
   label: string
   count: number
   remaining?: number
@@ -95,7 +96,7 @@ function itemWindows(item: QuotaSummaryItem, isEnglish: boolean): QuotaStatusWin
   const windows: QuotaStatusWindow[] = [
     ...(item.snapshot?.windows || []).filter(win => Number.isFinite(win.usedPercent)).map((quotaWindow) => ({
       label: quotaWindow.windowDurationMins || !quotaWindow.period || ["primary", "secondary"].includes(quotaWindow.period)
-        ? resolveRateLimitWindowLabel(quotaWindow, isEnglish) : quotaWindow.period,
+        ? resolveRateLimitWindowLabel(quotaWindow, isEnglish, item.providerType) : quotaWindow.period,
       remaining: clampQuotaPercent(100 - (quotaWindow.usedPercent || 0)),
       resetText: formatQuotaResetTime(quotaWindow.resetsAt),
     })),
@@ -143,6 +144,7 @@ export function buildQuotaStatusChips(items: QuotaSummaryItem[] | null, isEnglis
     const readings = sources.map(itemRemaining).filter((value): value is number => value !== undefined)
     const remaining = readings.length ? Math.min(...readings) : undefined
     const representative = sources[0]!
+    const providerType = representative.providerType || grouped.find((item) => item.providerType)?.providerType
     const label = representative.providerName || representative.providerId
     const stale = sources.some((item) => getQuotaCacheState(item).stale)
     const error = sources.map(quotaItemError).find(Boolean)
@@ -158,6 +160,7 @@ export function buildQuotaStatusChips(items: QuotaSummaryItem[] | null, isEnglis
               : "normal"
     return {
       providerId,
+      providerType,
       label,
       count: grouped.length,
       remaining,
@@ -193,6 +196,29 @@ export function quotaChipText(chip: QuotaStatusChip, level: QuotaChipLevel): str
 export function quotaChipMiniBars(chip: QuotaStatusChip): number[] {
   const values = chip.windows.map(window => window.remaining)
   return values.slice(0, 3).concat(Array(3).fill(chip.remaining ?? 0)).slice(0, 3)
+}
+
+export function quotaChipIconProvider(
+  chip: Pick<QuotaStatusChip, "providerId" | "providerType">
+): string {
+  const providerType = chip.providerType?.trim()
+  return providerType && providerType !== "openai-compatible"
+    ? providerType
+    : chip.providerId
+}
+
+export function quotaChipTooltipText(
+  chip: QuotaStatusChip,
+  translate: (source: string) => string = (source) => source
+): string {
+  if (chip.windows.length > 0) {
+    return chip.windows
+      .map((window) => `${window.label}: ${window.remaining}%${window.resetText ? ` · ${window.resetText}` : ""}`)
+      .join("\n")
+  }
+  if (chip.balance) return chip.balance
+  const error = chip.error?.trim()
+  return error ? translate(error) : translate("额度窗口")
 }
 
 export function quotaChipAccountCount(chip: QuotaStatusChip): number {

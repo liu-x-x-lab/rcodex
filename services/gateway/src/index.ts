@@ -1645,6 +1645,7 @@ const routeDeps: GatewayRouteDeps = {
   codexOfficialAccountService: runtimes.codexOfficialAccountService,
   antigravityAccountService: runtimes.antigravityAccountService,
   devecoAccountService: runtimes.devecoAccountService,
+  claudeQuotaService: runtimes.claudeQuotaService,
   claudeAccountService: runtimes.claudeAccountService,
   rediscoverClaudeModels: runtimes.rediscoverClaudeModels,
   accountFailoverCoordinator: runtimes.accountFailoverCoordinator,

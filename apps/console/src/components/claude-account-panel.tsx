@@ -20,6 +20,7 @@ import {
   type ClaudeAccountState,
   type ProviderConfigItem,
 } from "@/lib/platform-api"
+import { resetQuotaSummary } from "@/lib/use-quota-summary"
 import { cn } from "@/lib/utils"
 
 const PENDING_POLL_MS = 5000
@@ -44,10 +45,17 @@ export function ClaudeAccountPanel({
   const active = React.useRef(false)
   const submitting = React.useRef(false)
   const revision = React.useRef(0)
+  const previousAuth = React.useRef<{
+    providerId: string
+    loggedIn: boolean
+    email: string
+  } | null>(null)
 
   // 抽屉按配置版本重新挂载。提交立即使在途查询失效，不等 React 下一次渲染。
   React.useEffect(() => {
     active.current = true
+    previousAuth.current = null
+    setAccount(null)
     // 保留计数器引用，卸载时使最新请求失效，不能用挂载时的序号覆盖后续提交。
     const requestRevision = revision
     const id = ++requestRevision.current
@@ -74,6 +82,25 @@ export function ClaudeAccountPanel({
   React.useEffect(() => {
     if (loggedIn || account?.loggedIn === false) notifyClaudeAccountChanged()
   }, [loggedIn, account?.loggedIn, account?.email, pendingId])
+
+  React.useEffect(() => {
+    if (!account) return
+    const nextAuth = {
+      providerId: provider.id,
+      loggedIn,
+      email: account.email?.trim() ?? "",
+    }
+    const prevAuth = previousAuth.current
+    previousAuth.current = nextAuth
+    // 打开面板首次读到账号状态不重置额度，仅在已取到基线且登录态或邮箱真正变化时触发。
+    if (!prevAuth || prevAuth.providerId !== nextAuth.providerId) return
+    if (
+      prevAuth.loggedIn !== nextAuth.loggedIn ||
+      prevAuth.email !== nextAuth.email
+    ) {
+      resetQuotaSummary(provider.id)
+    }
+  }, [account, loggedIn, provider.id])
 
   React.useEffect(() => setCode(""), [pendingId])
 

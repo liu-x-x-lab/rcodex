@@ -466,6 +466,7 @@ export interface QuotaSummaryWindow {
   windowDurationMins?: number
   usedPercent?: number
   resetsAt?: string | number
+  name?: string
 }
 
 export interface QuotaSummaryBucket {

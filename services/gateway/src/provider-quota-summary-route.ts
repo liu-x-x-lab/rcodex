@@ -1,3 +1,4 @@
+import { supportsClaudeQuota, type ClaudeQuotaService } from "./claude-quota-service.js";
 import { createHash } from "node:crypto";
 import { handleQuotaBatch, type QuotaSourceRead } from "./provider-quota-batch.js";
 import type http from "node:http";
@@ -56,6 +57,7 @@ export interface AntigravityQuotaSummarySource {
 export interface ProviderQuotaSummaryDeps {
   getProviders: () => StoredProviderConfig[];
   usageService: ProviderUsageService;
+  claudeQuotaService?: ClaudeQuotaService;
   antigravityInstaller: AntigravityRuntimeInstaller;
   antigravityAccountService?: AntigravityQuotaSummarySource;
   getAntigravityAccountInfo?: () => { tierName?: string; accountLabel?: string } | undefined;
@@ -239,6 +241,13 @@ function failed(provider: StoredProviderConfig): QuotaSummaryEntry[] {
 async function loadProvider(
   deps: SummaryDeps, provider: StoredProviderConfig, forceRefresh: boolean, waitForRefresh = false,
 ): Promise<QuotaSummaryEntry[]> {
+  if (provider.type === "claude-code" && deps.claudeQuotaService) {
+    const source = deps.claudeQuotaService.start(provider, forceRefresh);
+    const current = source.read();
+    if (!forceRefresh && current.length) return current;
+    await source.done;
+    return source.read();
+  }
   if (provider.type === "codex" || provider.type === "openai-compatible") {
     try {
       if (provider.type === "codex" && typeof deps.usageService.getCodexAccountSnapshots === "function") {
@@ -291,6 +300,7 @@ async function loadProvider(
 /**
  * 聚合所有已启用 Provider 的实时额度：
  * - Codex 官方与 OpenAI 兼容余额走 ProviderUsageService（60s fresh、过期后单飞后台更新）；
+ * - Claude 订阅额度按 CLI 命令和主目录共用读数，按模型源分别展示；
  * - Antigravity CLI 宿主机运行时按单实例去重，并展开已登录多账号槽位（过滤未登录/无效槽位），
  *   严格把各槽位 accountId/accountLabel/tierName/isActive 与对应额度快照一一绑定；
  * - 仅在用户点击左侧栏额度入口或手动刷新时触发，后台零轮询。
@@ -300,13 +310,19 @@ export async function buildProviderQuotaSummary(
   forceRefresh = false,
 ): Promise<{ items: QuotaSummaryEntry[]; fetchedAt: string }> {
   const fetchedAt = new Date().toISOString();
+  const generation = deps.claudeQuotaService?.generation;
   const items = await Promise.all(summaryProviders(deps).map(provider => loadProvider(deps, provider, forceRefresh)));
-  return { items: items.flat(), fetchedAt };
+  // 其他模型源可能在换号后才返回，汇总前丢弃旧身份的结果。
+  const current = generation === deps.claudeQuotaService?.generation;
+  return { items: items.flat().filter(item => current || item.providerType !== "claude-code"), fetchedAt };
 }
 
 function startSource(
   deps: SummaryDeps, provider: StoredProviderConfig, force: boolean, changed: () => void, accountId?: string,
 ): QuotaSourceRead {
+  if (provider.type === "claude-code" && deps.claudeQuotaService) {
+    return deps.claudeQuotaService.start(provider, force);
+  }
   let entries: QuotaSummaryEntry[] | undefined;
   const placeholder: QuotaSummaryEntry = {
     providerId: provider.id, providerName: provider.displayName, providerType: provider.type,
@@ -408,10 +424,12 @@ export async function handleProviderQuotaSummaryRoute(
     }
     const providers = () => summaryProviders(deps).filter(p =>
       (!providerId || p.id === providerId)
-      && (p.type === "codex" || p.type === "antigravity" || p.type === "openai-compatible"));
+      && (p.type === "codex" || p.type === "antigravity" || p.type === "openai-compatible"
+        || (p.type === "claude-code" && deps.claudeQuotaService && supportsClaudeQuota(p))));
     const validTarget = () => {
       if (!providerId || !accountId) return !targeted;
       const provider = providers()[0];
+      if (provider?.type === "claude-code") return accountId === "default";
       if (provider?.type === "codex") return deps.usageService.canRefreshCodexAccount?.(providerId, accountId);
       return provider?.type === "antigravity" && deps.antigravityAccountService?.canRefreshQuotaAccount?.(accountId);
     };
@@ -421,7 +439,10 @@ export async function handleProviderQuotaSummaryRoute(
     }
     // 批次不保留 HTTP 请求对象。长轮询唤醒后复核目标与配置，不能跨模型源或账号读结果。
     const scope = () => createHash("sha256").update(JSON.stringify([
-      deps.quotaScope, providerId, accountId, validTarget(), providers().map(p => [p.id, p.type, p.updatedAt, p.baseUrl, p.apiKey]),
+      deps.quotaScope, providerId, accountId, validTarget(), providers().map(p => [
+        p.id, p.type, p.updatedAt, p.baseUrl, p.apiKey,
+        ...(p.type === "claude-code" ? [deps.claudeQuotaService?.generation] : []),
+      ]),
     ])).digest("hex");
     await handleQuotaBatch(res, searchParams, deps.usageService, scope, forceRefresh,
       changed => providers().map(provider => startSource(deps, provider, forceRefresh, changed, accountId ?? undefined)),

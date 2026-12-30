@@ -156,7 +156,7 @@ function isMissingExecutable(error: unknown): boolean {
 }
 
 /** 登录态属于 CLI 主目录，与 Provider 里的 API Key / 地址无关，查询时须排除它们。 */
-function accountEnv(config: ClaudeCodeRuntimeConfig): NodeJS.ProcessEnv {
+export function accountEnv(config: ClaudeCodeRuntimeConfig): NodeJS.ProcessEnv {
   const env = buildClaudeCodeProcessEnv({ ...config, apiKey: undefined, baseUrl: undefined });
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   return env;

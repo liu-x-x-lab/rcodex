@@ -383,6 +383,26 @@ test("matchCodexQuotaSummaryItem 精确匹配多账号槽位并兼容 default/�
     resolveRateLimitWindowLabel({ period: "secondary", windowDurationMins: 10080 }, true),
     "Weekly"
   )
+  assert.equal(
+    resolveRateLimitWindowLabel({ period: "secondary", windowDurationMins: 10080, name: "Opus" }, false, "claude-code"),
+    "周额度 · Opus"
+  )
+  assert.equal(
+    resolveRateLimitWindowLabel({ period: "secondary", windowDurationMins: 10080, name: "Opus" }, true, "claude-code"),
+    "Weekly · Opus"
+  )
+  assert.equal(
+    resolveRateLimitWindowLabel({ period: "secondary", windowDurationMins: 10080, name: "   " }, false, "claude-code"),
+    "周额度"
+  )
+  assert.equal(
+    resolveRateLimitWindowLabel({ period: "secondary", windowDurationMins: 10080, name: "Opus" }, false, "codex"),
+    "周额度"
+  )
+  assert.equal(
+    resolveRateLimitWindowLabel({ period: "secondary", windowDurationMins: 10080, name: "Opus" }, true, "codex"),
+    "Weekly"
+  )
 })
 
 function quotaFixture(nodeSignal?: AbortSignal) {
@@ -559,4 +579,349 @@ test("切换节点同时取消全量与两条独立请求，迟到回包不再�
   assert.equal(controller.getSnapshot(), before)
   controller.load(true)
   assert.equal(calls.length, 4)
+})
+
+test("明细渲染 Claude 5h 与周额度剩余比例、重置时间、Pro 徽章及模型周窗口标签", async (ctx) => {
+  const server = await createServer({
+    configFile: false,
+    plugins: [react()],
+    resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  GlobalRegistrator.register()
+  ctx.after(async () => {
+    await server.close()
+    await GlobalRegistrator.unregister()
+  })
+  const { QuotaDetails } = await server.ssrLoadModule("/src/components/quota-details.tsx")
+  const nowSec = Math.floor(Date.now() / 1000)
+  const claudeItem: QuotaSummaryItem = {
+    providerId: "claude-main",
+    providerName: "Claude Code",
+    providerType: "claude-code",
+    kind: "rate-limits",
+    accountId: "default",
+    isActive: true,
+    loggedIn: true,
+    checkedAt: new Date().toISOString(),
+    snapshot: {
+      planType: "pro",
+      email: "pro@example.com",
+      isActive: true,
+      windows: [
+        { period: "primary", windowDurationMins: 300, usedPercent: 9, resetsAt: nowSec + 7500 },
+        { period: "secondary", windowDurationMins: 10080, usedPercent: 64, resetsAt: nowSec + 86400 * 2 },
+        { period: "secondary", windowDurationMins: 10080, name: "Opus", usedPercent: 25, resetsAt: nowSec + 86400 * 3 },
+      ],
+    },
+  }
+  document.body.innerHTML = renderToStaticMarkup(
+    createElement(QuotaDetails, {
+      quota: { items: [claudeItem], deadlines: new Map(), loading: false, starting: false, error: "", load: () => {}, refreshAccount: () => {} },
+    })
+  )
+  const card = document.querySelector('[data-quota-provider="claude-main"]')!
+  assert.ok(card)
+  assert.equal(card.querySelector('[title="pro"]')?.textContent, "Pro")
+  assert.ok(card.querySelector('.account-tier-compact[data-tier="pro"]'))
+  assert.match(card.textContent ?? "", /pro@example\.com/)
+  assert.match(card.textContent ?? "", /5h91%重置 2h 5m/)
+  assert.match(card.textContent ?? "", /周额度36%重置 2d 0h/)
+  assert.match(card.textContent ?? "", /周额度 · Opus75%重置 3d 0h/)
+})
+
+test("reset(providerId) 在退出、换号失败、刚刷新完换号及停用态下正确清理与重拉，并保留其他模型源", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 10_000 })
+  const { controller, calls, rows } = quotaFixture()
+  const claudeA: QuotaSummaryItem = {
+    providerId: "claude-main",
+    providerName: "Claude Code",
+    providerType: "claude-code",
+    kind: "rate-limits",
+    accountId: "default",
+    loggedIn: true,
+    retryAfterMs: 30_000,
+    snapshot: {
+      email: "a@example.com",
+      planType: "pro",
+      windows: [
+        { period: "primary", windowDurationMins: 300, usedPercent: 9, resetsAt: 1766295000 },
+        { period: "secondary", windowDurationMins: 10080, usedPercent: 64, resetsAt: 1766494800 },
+      ],
+    },
+  }
+  const codexKeep: QuotaSummaryItem = {
+    providerId: "codex-main",
+    providerName: "Codex",
+    providerType: "codex",
+    kind: "rate-limits",
+    accountId: "default",
+    loggedIn: true,
+    retryAfterMs: 45_000,
+    snapshot: {
+      email: "codex@example.com",
+      planType: "plus",
+      windows: [{ period: "primary", windowDurationMins: 300, usedPercent: 30 }],
+    },
+  }
+
+  controller.start()
+  calls[0]!.resolve(batch(1, [claudeA, codexKeep], false))
+  await Promise.resolve()
+  assert.equal(rows().length, 2)
+  assert.ok(controller.getSnapshot().deadlines.has("claude-main:default"))
+  assert.ok(controller.getSnapshot().deadlines.has("codex-main:default"))
+
+  // 刚刷新完（远小于 5 分钟节流窗口）立即换号成 B，且 B 失败：先立即删掉 A 与倒计时，再绕过节流重拉，且 B 失败不带回 A 数据
+  controller.refreshAccount(claudeA) // 倒计时内不会发请求，验证即使有进行中或刚刷新也能 reset
+  controller.reset("claude-main")
+  assert.deepEqual(rows().map((item) => item.providerId), ["codex-main"])
+  assert.equal(controller.getSnapshot().deadlines.has("claude-main:default"), false)
+  assert.equal(controller.getSnapshot().deadlines.has("codex-main:default"), true)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1]?.refresh, false)
+
+  const claudeBFailed: QuotaSummaryItem = {
+    providerId: "claude-main",
+    providerName: "Claude Code",
+    providerType: "claude-code",
+    kind: "rate-limits",
+    accountId: "default",
+    loggedIn: true,
+    error: "读取 Claude 额度失败",
+    snapshot: {
+      windows: [],
+    },
+  }
+  calls[1]!.resolve(batch(1, [codexKeep, claudeBFailed], false))
+  await Promise.resolve()
+  const afterSwitch = rows()
+  assert.equal(afterSwitch.length, 2)
+  const claudeRow = afterSwitch.find((item) => item.providerId === "claude-main")!
+  assert.equal(claudeRow.error, "读取 Claude 额度失败")
+  assert.equal(claudeRow.snapshot?.email, undefined)
+  assert.deepEqual(claudeRow.snapshot?.windows, [])
+  assert.equal(afterSwitch.find((item) => item.providerId === "codex-main")?.snapshot?.windows?.[0]?.usedPercent, 30)
+
+  // A 退出登录：立即清除条目，重新拉取期间旧请求被取消，无条目返回后保持消失且 Codex 保留
+  controller.refreshAccount(claudeRow)
+  assert.equal(calls.length, 3)
+  controller.reset("claude-main")
+  assert.equal(calls[2]?.signal.aborted, true)
+  assert.deepEqual(rows().map((item) => item.providerId), ["codex-main"])
+  assert.equal(calls.length, 4)
+  // 旧单行迟到回包不得生效
+  calls[2]!.resolve(batch(2, [claudeA], false, "one"))
+  await Promise.resolve()
+  assert.deepEqual(rows().map((item) => item.providerId), ["codex-main"])
+  calls[3]!.resolve(batch(2, [codexKeep], false))
+  await Promise.resolve()
+  assert.deepEqual(rows().map((item) => item.providerId), ["codex-main"])
+
+  // 未使用的控制器（stop 后）只清条目与倒计时，不再触发请求
+  controller.stop()
+  calls[3]!.resolve(batch(3, [claudeA, codexKeep], false)) // 仅保证停用前状态
+  const stoppedCalls = calls.length
+  const inactive = createQuotaController(
+    (refresh, signal, cursor, target) =>
+      new Promise((resolve, reject) =>
+        calls.push({ refresh, signal, cursor, target, resolve, reject })
+      )
+  )
+  inactive.start()
+  calls[stoppedCalls]!.resolve(batch(1, [claudeA, codexKeep], false))
+  await Promise.resolve()
+  inactive.stop()
+  const beforeReset = calls.length
+  inactive.reset("claude-main")
+  assert.equal(calls.length, beforeReset)
+  assert.deepEqual(inactive.getSnapshot().items?.map((item) => item.providerId), ["codex-main"])
+  assert.equal(inactive.getSnapshot().deadlines.has("claude-main:default"), false)
+  assert.equal(inactive.getSnapshot().deadlines.has("codex-main:default"), true)
+})
+
+test("ClaudeAccountPanel 仅在取得状态后且登录态或邮箱变化时调用 resetQuotaSummary，首次读取与发起取消不触发", async (ctx) => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    configFile: false,
+    plugins: [react()],
+    resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  GlobalRegistrator.register()
+  Object.defineProperty(HTMLElement.prototype, "animate", {
+    value: undefined,
+    configurable: true,
+  })
+  Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
+  const { createRoot } = await import("react-dom/client")
+  const { act } = await import("react")
+  const host = document.createElement("div")
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  ctx.after(async () => {
+    await act(async () => root.unmount())
+    await server.close()
+    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT")
+    await GlobalRegistrator.unregister()
+  })
+
+  const { platformApi } = await server.ssrLoadModule("/src/lib/platform-api.ts")
+  const { useQuotaSummary, resetQuotaSummary } = await server.ssrLoadModule("/src/lib/use-quota-summary.ts")
+  const { ClaudeAccountPanel } = await server.ssrLoadModule("/src/components/claude-account-panel.tsx")
+
+  const origGetUsage = platformApi.getProviderUsageSummary
+  const origGetAccount = platformApi.getClaudeAccount
+  const origStartLogin = platformApi.startClaudeLogin
+  const origCancelLogin = platformApi.cancelClaudeLogin
+  const origLogout = platformApi.logoutClaudeAccount
+  ctx.after(() => {
+    platformApi.getProviderUsageSummary = origGetUsage
+    platformApi.getClaudeAccount = origGetAccount
+    platformApi.startClaudeLogin = origStartLogin
+    platformApi.cancelClaudeLogin = origCancelLogin
+    platformApi.logoutClaudeAccount = origLogout
+  })
+
+  let usageCalls = 0
+  const claudeItemA: QuotaSummaryItem = {
+    providerId: "claude-1",
+    providerName: "Claude Code",
+    providerType: "claude-code",
+    kind: "rate-limits",
+    accountId: "default",
+    loggedIn: true,
+    snapshot: { email: "a@example.com", planType: "pro", windows: [{ period: "primary", windowDurationMins: 300, usedPercent: 10 }] },
+  }
+  const codexItem: QuotaSummaryItem = {
+    providerId: "codex-1",
+    providerName: "Codex",
+    providerType: "codex",
+    kind: "rate-limits",
+    accountId: "default",
+    loggedIn: true,
+    snapshot: { email: "c@example.com", windows: [{ period: "primary", windowDurationMins: 300, usedPercent: 20 }] },
+  }
+  let currentUsageItems: QuotaSummaryItem[] = [claudeItemA, codexItem]
+  platformApi.getProviderUsageSummary = async () => {
+    usageCalls += 1
+    return { items: currentUsageItems, pending: false }
+  }
+
+  let currentAccountState = { installed: true, loggedIn: true, email: "a@example.com" }
+  platformApi.getClaudeAccount = async () => currentAccountState
+  platformApi.startClaudeLogin = async () => ({ loginId: "login-1", verificationUrl: "https://example.com/auth" })
+  platformApi.cancelClaudeLogin = async () => ({ ok: true })
+  platformApi.logoutClaudeAccount = async () => {
+    currentAccountState = { installed: true, loggedIn: false }
+    currentUsageItems = [codexItem]
+    return currentAccountState
+  }
+
+  let latestQuota: { items: QuotaSummaryItem[] | null } | null = null
+  function Harness({ quotaActive, showPanel }: { quotaActive: boolean; showPanel: boolean }) {
+    const quota = useQuotaSummary(quotaActive)
+    latestQuota = quota
+    return showPanel
+      ? createElement(ClaudeAccountPanel, {
+          provider: { id: "claude-1", name: "Claude Code", type: "claude-code", enabled: true },
+        })
+      : null
+  }
+
+  // 1. 激活底栏额度读取并打开账号面板：首次读取不触发重置
+  await act(async () => {
+    root.render(createElement(Harness, { quotaActive: true, showPanel: true }))
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  assert.equal(usageCalls, 1)
+  assert.deepEqual(latestQuota?.items?.map((item) => item.providerId), ["claude-1", "codex-1"])
+
+  // 2. 发起登录并取消（仅 pendingLogin 变化）：不触发重置
+  const clickButton = async (label: string) => {
+    const btn = [...document.querySelectorAll("button")].find((el) => el.textContent?.includes(label))
+    assert.ok(btn, `Missing button: ${label}`)
+    await act(async () => {
+      btn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+  await clickButton("重新登录")
+  await clickButton("取消")
+  assert.equal(usageCalls, 1)
+
+  // 3. 刷新状态且邮箱从 A 变为 B：触发 resetQuotaSummary，立即删除 A 并绕过节流重拉
+  currentAccountState = { installed: true, loggedIn: true, email: "b@example.com" }
+  currentUsageItems = [
+    {
+      providerId: "claude-1",
+      providerName: "Claude Code",
+      providerType: "claude-code",
+      kind: "rate-limits",
+      accountId: "default",
+      loggedIn: true,
+      error: "读取失败",
+      snapshot: { windows: [] },
+    },
+    codexItem,
+  ]
+  await clickButton("刷新状态")
+  assert.equal(usageCalls, 2)
+  const afterB = latestQuota?.items?.find((item) => item.providerId === "claude-1")
+  assert.equal(afterB?.snapshot?.email, undefined)
+  assert.deepEqual(afterB?.snapshot?.windows, [])
+  assert.equal(latestQuota?.items?.find((item) => item.providerId === "codex-1")?.snapshot?.windows?.[0]?.usedPercent, 20)
+
+  // 4. 退出登录：触发 resetQuotaSummary，立即删除 Claude 条目并保留 Codex
+  await clickButton("退出登录")
+  const confirmLogout = [...document.querySelectorAll('[data-slot="alert-dialog-content"] button, [role="alertdialog"] button')].find(
+    (el) => el.textContent?.includes("退出登录")
+  )
+  assert.ok(confirmLogout)
+  await act(async () => {
+    ;(confirmLogout as HTMLButtonElement).click()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  assert.equal(usageCalls, 3)
+  assert.deepEqual(latestQuota?.items?.map((item) => item.providerId), ["codex-1"])
+
+  // 5. 停用共享控制器后调用 resetQuotaSummary：仅清缓存条目，不再触发请求
+  currentUsageItems = [
+    {
+      providerId: "claude-1",
+      providerName: "Claude Code",
+      providerType: "claude-code",
+      kind: "rate-limits",
+      accountId: "default",
+      loggedIn: true,
+      snapshot: { email: "c@example.com", windows: [{ period: "primary", windowDurationMins: 300, usedPercent: 10 }] },
+    },
+    codexItem,
+  ]
+  await act(async () => {
+    root.render(createElement(Harness, { quotaActive: true, showPanel: false }))
+    await Promise.resolve()
+  })
+  await act(async () => {
+    resetQuotaSummary("claude-1")
+    await Promise.resolve()
+  })
+  assert.equal(usageCalls, 4)
+  assert.deepEqual(latestQuota?.items?.map((item) => item.providerId), ["claude-1", "codex-1"])
+
+  await act(async () => {
+    root.render(createElement(Harness, { quotaActive: false, showPanel: false }))
+    await Promise.resolve()
+  })
+  const beforeStoppedReset = usageCalls
+  await act(async () => {
+    resetQuotaSummary("claude-1")
+  })
+  assert.equal(usageCalls, beforeStoppedReset)
+  assert.deepEqual(latestQuota?.items?.map((item) => item.providerId), ["codex-1"])
 })

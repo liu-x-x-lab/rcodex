@@ -388,15 +388,20 @@ export function matchCodexQuotaSummaryItem(
   return undefined
 }
 
-/** 格式化官方 Codex 限额窗口标题（5h 主窗口 / 7天周额度 / 其他时长）。 */
+/** 格式化限额窗口标题（5h 主窗口 / 7天周额度 / Claude 模型周窗口 / 其他时长）。 */
 export function resolveRateLimitWindowLabel(
-  win: Pick<QuotaSummaryWindow, "period" | "windowDurationMins">,
-  isEnglish = false
+  win: Pick<QuotaSummaryWindow, "period" | "windowDurationMins" | "name">,
+  isEnglish = false,
+  providerType?: string
 ): string {
   const mins = typeof win.windowDurationMins === "number" ? win.windowDurationMins : 0
+  const name = providerType === "claude-code" ? win.name?.trim() : ""
   if (mins > 0) {
     if (mins === 300) return "5h"
-    if (mins === 10080) return isEnglish ? "Weekly" : "周额度"
+    if (mins === 10080) {
+      const base = isEnglish ? "Weekly" : "周额度"
+      return name ? `${base} · ${name}` : base
+    }
     if (mins >= 1440) return `${Math.round(mins / 1440)}d`
     return `${Math.round(mins / 60)}h`
   }

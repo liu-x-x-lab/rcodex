@@ -14,15 +14,24 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useQuotaSummary } from "@/lib/use-quota-summary"
 import { usePluginHost } from "@/lib/plugin-slot-registry"
-import { buildQuotaStatusChips, quotaChipProgressRemaining, quotaRowLayout, prioritizeQuotaChips, quotaChipText, type QuotaChipLevel, type QuotaStatusChip } from "@/lib/quota-status-bar-model"
+import {
+  buildQuotaStatusChips,
+  quotaRowLayout,
+  prioritizeQuotaChips,
+  quotaChipIconProvider,
+  quotaChipProgressRemaining,
+  quotaChipText,
+  quotaChipTooltipText,
+  type QuotaChipLevel,
+  type QuotaStatusChip,
+} from "@/lib/quota-status-bar-model"
 import { formatQuotaCheckedAgo } from "@/lib/quota-summary"
 import { useI18n } from "@/lib/i18n"
 
 function QuotaChipButton({ chip, level, onSelect }: { chip: QuotaStatusChip; level: QuotaChipLevel; onSelect: () => void }) {
+  const { t } = useI18n()
   const barRemaining = quotaChipProgressRemaining(chip)
-  const tooltipText = chip.windows.length > 0
-    ? chip.windows.map((window) => `${window.label}: ${window.remaining}%${window.resetText ? ` · ${window.resetText}` : ""}`).join("\n")
-    : chip.balance || "额度窗口"
+  const tooltipText = quotaChipTooltipText(chip, t)
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
@@ -38,7 +47,7 @@ function QuotaChipButton({ chip, level, onSelect }: { chip: QuotaStatusChip; lev
             />
           }
         >
-          <ModelBrandIcon provider={chip.providerId} providerLabel={chip.label} size={14} />
+          <ModelBrandIcon provider={quotaChipIconProvider(chip)} providerLabel={chip.label} size={14} />
           {level === "detailed" && <span className="sr-only">{chip.label}</span>}
           {level !== "minimal" && barRemaining !== undefined && (
             <span className={`overflow-hidden rounded-full bg-muted-foreground/15 ${level === "detailed" ? "h-[5px] w-9" : "h-1 w-7"}`}>

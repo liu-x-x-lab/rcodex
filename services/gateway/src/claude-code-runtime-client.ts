@@ -1,4 +1,6 @@
 import type { RuntimeInstance } from "./agent-resource-monitor.js";
+import { tmpdir } from "node:os";
+import { accountEnv } from "./claude-account-service.js";
 import { randomUUID } from "node:crypto";
 import { ClaudeSubagentStopController, type SubagentStopResult } from "./claude-subagent-stop.js";
 import { EventEmitter } from "node:events";
@@ -587,6 +589,44 @@ export class ClaudeCodeRuntimeClient {
       signal.removeEventListener("abort", abort);
       controller.abort();
       try { probe?.close(); } finally { await settingsOverlay?.dispose(); }
+    }
+  }
+
+  /** 保持输入流打开，只发控制请求，不提交用户消息。 */
+  async readPlanUsage(runtimeConfig: ClaudeCodeRuntimeConfig, timeoutMs = 15_000) {
+    const controller = new AbortController();
+    async function* prompt() {
+      if (!controller.signal.aborted) {
+        await new Promise<void>(resolve => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
+      }
+    }
+    let probe: Query | undefined;
+    const read = async () => {
+      const queryFn = await this.resolveQueryFactory();
+      controller.signal.throwIfAborted();
+      probe = queryFn({
+        prompt: prompt(),
+        options: {
+          abortController: controller, cwd: tmpdir(), settingSources: ["user"],
+          strictMcpConfig: true, persistSession: false, env: accountEnv(runtimeConfig),
+          pathToClaudeCodeExecutable: runtimeConfig.command === "claude" ? undefined : runtimeConfig.command,
+        },
+      });
+      // 部分 SDK 版本没有实验性额度接口，不能因此把已登录账号标成异常。
+      if (typeof probe.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET !== "function") {
+        throw Object.assign(new Error("claude_usage_unsupported"), { code: "claude_usage_unsupported" });
+      }
+      const [usage, email] = await Promise.all([
+        probe.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+        probe.accountInfo?.().then(info => info.email, () => undefined),
+      ]);
+      return { usage, email };
+    };
+    try {
+      return await withTimeout(read(), timeoutMs, "claude_usage_timeout");
+    } finally {
+      controller.abort();
+      probe?.close();
     }
   }
 

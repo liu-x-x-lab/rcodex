@@ -10,6 +10,7 @@ import { AntigravityRuntimeClient } from "../antigravity-runtime-client.js";
 import { AntigravityRuntimeInstaller } from "../antigravity-runtime-installer.js";
 import { ClaudeAccountService, resolveClaudeAccountExecutable } from "../claude-account-service.js";
 import { ClaudeCodeConfigService, testClaudeCodeConfig } from "../claude-code-config-service.js";
+import { ClaudeQuotaService } from "../claude-quota-service.js";
 import { ClaudeCodeRuntimeClient } from "../claude-code-runtime-client.js";
 import { ClaudeCodeUnifiedConfig } from "../claude-code-unified-config.js";
 import { ClaudeRuntimeInstaller, setDefaultClaudeRuntimeInstaller } from "../claude-runtime-installer.js";
@@ -306,10 +307,12 @@ export async function createGatewayRuntimes(deps: GatewayRuntimesBootstrapDeps) 
   const claudeCodeClient = new ClaudeCodeRuntimeClient(config, undefined, () =>
     claudeCodeUnifiedConfig.getRuntimeConfig(),
   );
+  const claudeQuotaService = new ClaudeQuotaService(claudeCodeClient);
   const claudeAccountService = new ClaudeAccountService({
     resolveExecutable: ({ command }) =>
       resolveClaudeAccountExecutable(command, claudeRuntimeInstaller.findInstalledSync()?.entryPath),
     onCredentialsChanged: () => {
+      claudeQuotaService.reset();
       claudeCodeClient.closeWarmSessions();
       rediscoverClaudeModels();
     },
@@ -567,6 +570,7 @@ export async function createGatewayRuntimes(deps: GatewayRuntimesBootstrapDeps) 
     antigravityClient,
     antigravityAccountService,
     devecoAccountService,
+    claudeQuotaService,
     claudeAccountService,
     rediscoverClaudeModels,
     devecoCodeClient,

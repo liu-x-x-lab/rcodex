@@ -193,12 +193,34 @@ export function createQuotaController(read: Read, nodeSignal?: AbortSignal, prov
       fail
     )
   }
+  function reset(targetProviderId: string) {
+    if (!targetProviderId || (providerId && providerId !== targetProviderId)) return
+    const active = Boolean(full)
+    const prefix = `${encodeURIComponent(targetProviderId)}:`
+    const deadlines = new Map(state.deadlines)
+    for (const key of deadlines.keys()) {
+      if (key.startsWith(prefix)) deadlines.delete(key)
+    }
+    const items = state.items
+      ? state.items.filter((item) => item.providerId !== targetProviderId)
+      : null
+    lastLoadAt = 0
+    // 先清理旧账号条目与倒计时再中止旧请求，避免新账号失败时 mergeQuotaItems 合并回旧窗口。
+    publish({
+      items,
+      deadlines,
+      ...(active ? {} : { starting: false, loading: false }),
+    })
+    stop()
+    if (active && !nodeSignal?.aborted) load(false, true)
+  }
   return {
     start: () => load(false, true),
     load: (refresh = false) => {
       if (full) load(refresh, refresh)
     },
     refreshAccount,
+    reset,
     stop,
     getSnapshot: () => state,
     subscribe(listener: () => void) {
