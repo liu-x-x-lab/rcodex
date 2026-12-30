@@ -65,7 +65,10 @@ import {
   isPlanToolName,
   toPlanSnapshot,
 } from "./session/session-plan-snapshot.js";
-import { providerCapabilitiesForSessionProvider } from "./provider-capabilities.js";
+import {
+  providerCapabilitiesForSessionProvider,
+  supportsSessionPermissionModeOverride,
+} from "./provider-capabilities.js";
 import type { ScheduleDefinition, ScheduleRun } from "./schedule.js";
 import type { ScheduleExternalTargetResult } from "./schedule-executor.js";
 import type { ScheduleStore } from "./schedule-store.js";
@@ -2181,7 +2184,7 @@ export class TaskBotService {
           ...(bot.model ? { model: bot.model } : {}),
           ...(bot.reasoningEffort !== undefined ? { reasoningEffort: bot.reasoningEffort } : {}),
           // 无人值守定时任务至少使用 auto，并启用 Bot 分级托管：常规操作自动执行，敏感操作再暂停提醒审批。
-          ...(bot.provider !== "pi-agent" ? { permissionMode: scheduledPermissionMode } : {}),
+          ...(supportsSessionPermissionModeOverride(bot.provider) ? { permissionMode: scheduledPermissionMode } : {}),
         },
         memoryMode: "disabled",
         scheduleToolsEnabled: false,
@@ -2925,10 +2928,8 @@ export class TaskBotService {
         runtimeConfig: {
           ...(bot.model ? { model: bot.model } : {}),
           ...(bot.reasoningEffort !== undefined ? { reasoningEffort: bot.reasoningEffort } : {}),
-          // Stage 1 分析阶段底层仍强制收紧为 ask（配合 patrol-readonly 托管策略自动放行只读核查、直接拦截写入与敏感操作）；
-          // 确认执行后采用小助手配置权限 + bot-delegated 分级托管（日常自动，敏感提醒）；
-          // PI Agent 不支持单轮权限覆盖，避免传入导致启动失败。
-          ...(bot.provider !== "pi-agent"
+          // 支持权限覆盖时，分析阶段额外收紧为 ask；托管审批策略独立设置。
+          ...(supportsSessionPermissionModeOverride(bot.provider)
             ? { permissionMode: job.stage === "analyze" ? "ask" : bot.permissionMode }
             : {}),
         },
@@ -4895,7 +4896,7 @@ export class TaskBotService {
               runtimeConfig: {
                 ...(turn.model ? { model: turn.model } : {}),
                 ...(turn.reasoningEffort !== undefined ? { reasoningEffort: turn.reasoningEffort } : {}),
-                ...(turn.provider !== "pi-agent" ? { permissionMode: bot.permissionMode } : {}),
+                ...(supportsSessionPermissionModeOverride(turn.provider) ? { permissionMode: bot.permissionMode } : {}),
               },
               memoryMode: "disabled",
               scheduleToolsEnabled: false,

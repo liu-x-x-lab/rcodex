@@ -67,7 +67,10 @@ import {
   toPlanSnapshot,
 } from "../session/session-plan-snapshot.js";
 import { DEFAULT_DEPLOY_VERIFICATION_MAX_HOPS, readDeployPending, type DeployPendingRecord } from "../deploy-handoff.js";
-import { providerCapabilitiesForSessionProvider } from "../provider-capabilities.js";
+import {
+  providerCapabilitiesForSessionProvider,
+  supportsSessionPermissionModeOverride,
+} from "../provider-capabilities.js";
 import type { ScheduleDefinition, ScheduleRun } from "../schedule.js";
 import type { ScheduleExternalTargetResult } from "../schedule-executor.js";
 import type { ScheduleStore } from "../schedule-store.js";
@@ -8152,7 +8155,7 @@ export class BotGroupService {
                 ...(resolved.bot.reasoningEffort !== undefined
                   ? { reasoningEffort: resolved.bot.reasoningEffort }
                   : {}),
-                ...(resolved.bot.provider !== "pi-agent" ? { permissionMode: input.permissionMode } : {}),
+                ...(supportsSessionPermissionModeOverride(resolved.bot.provider) ? { permissionMode: input.permissionMode } : {}),
               },
             });
             if (session) {
@@ -8219,7 +8222,7 @@ export class BotGroupService {
               runtimeConfig: {
                 model: resolved.bot.model,
                 reasoningEffort: resolved.bot.reasoningEffort,
-                ...(resolved.bot.provider !== "pi-agent" ? { permissionMode: input.permissionMode } : {}),
+                ...(supportsSessionPermissionModeOverride(resolved.bot.provider) ? { permissionMode: input.permissionMode } : {}),
               },
               memoryMode: "disabled",
               scheduleToolsEnabled: false,

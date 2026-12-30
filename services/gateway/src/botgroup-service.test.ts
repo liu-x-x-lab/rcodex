@@ -2830,3 +2830,36 @@ test("PATROL-41：停摆态三通道同步、三级互斥、POST /resume 幂等/
   assert.equal(Object.hasOwn(viewAfterReset!.stats, "pauseState"), true);
   assert.equal(viewAfterReset?.stats.pauseState, null);
 });
+
+test("协作群启动与续聊 Claude Code 时省略 Codex 权限模式，Codex 仍使用默认权限", async t => {
+  const env = await setupEnv(() => "已完成分析。");
+  t.after(env.cleanup);
+  const { service, sessions, taskBotStore } = env;
+  const { bot } = await taskBotStore.createBot({
+    name: "CodexDev", provider: "codex", workspacePath: env.repoDir,
+  });
+  const group = await service.createGroup({
+    name: "权限模式测试群",
+    workspacePath: env.repoDir,
+    members: [
+      { botId: "lead-claude", role: "lead", handle: "lead" },
+      { botId: bot.id, role: "dev", handle: "backend" },
+    ],
+  });
+  // 模拟旧会话过期，同时覆盖续聊请求与回落重建。
+  const resume = t.mock.fn<NonNullable<TaskBotSessionManager["continueSession"]>>(async () => undefined);
+  Object.assign(sessions, { continueSession: resume });
+  await service.sendGroupMessage(group.id, { content: "@lead @backend 请评估" });
+  await service.waitForIdle();
+  const claude = sessions.calls.find(call => call.provider === "claude-code");
+  assert.ok(claude);
+  assert.equal(claude.runtimeConfig?.permissionMode, undefined);
+  assert.equal(sessions.calls.find(call => call.provider === "codex")?.runtimeConfig?.permissionMode, "auto");
+
+  await service.sendGroupMessage(group.id, { content: "@lead 请继续" });
+  await service.waitForIdle();
+  const continued = resume.mock.calls.find(call => call.arguments[0].sessionId === claude.sessionId);
+  assert.ok(continued);
+  assert.equal(continued.arguments[0].runtimeConfig?.permissionMode, undefined);
+  assert.equal(continued.arguments[0].approvalDelegationPolicy, "bot-delegated");
+});

@@ -272,3 +272,14 @@ export function providerCapabilitiesForSessionProvider(
 ): ProviderCapabilities {
   return providerCapabilitiesForType(provider === "codex" ? "codex" : provider);
 }
+
+/**
+ * 会话启动/续聊时能否携带单会话 permissionMode 覆盖。
+ * Claude Code 的权限由 Gateway 的 Claude 配置统一决定，会话层收到该字段会直接抛错；
+ * PI Agent 不支持单轮权限覆盖。TaskBot 总会落盘 permissionMode，调用方必须经此判断再透传。
+ */
+export function supportsSessionPermissionModeOverride(
+  provider: SessionProvider | string | null | undefined,
+): boolean {
+  return provider !== "claude-code" && provider !== "pi-agent";
+}

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   providerCapabilitiesForType,
   providerCapabilitiesForSessionProvider,
+  supportsSessionPermissionModeOverride,
 } from "./provider-capabilities.js";
 
 test("Provider 能力矩阵明确区分四类会话运行时", () => {
@@ -107,4 +108,12 @@ test("旧会话 Provider 回退使用同一份能力矩阵", () => {
     providerCapabilitiesForSessionProvider("codex"),
     providerCapabilitiesForType("codex"),
   );
+});
+
+test("仅 Claude Code 与 PI Agent 拒绝单会话权限模式覆盖", () => {
+  assert.equal(supportsSessionPermissionModeOverride("claude-code"), false);
+  assert.equal(supportsSessionPermissionModeOverride("pi-agent"), false);
+  assert.equal(supportsSessionPermissionModeOverride("codex"), true);
+  assert.equal(supportsSessionPermissionModeOverride("antigravity"), true);
+  assert.equal(supportsSessionPermissionModeOverride(undefined), true);
 });

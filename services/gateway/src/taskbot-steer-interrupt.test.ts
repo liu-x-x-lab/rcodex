@@ -442,7 +442,7 @@ test("TaskBot 停止接口一并中止在途会话、自主任务、当次定时
     const { task } = await service.submitTask(bot.id, {
       title: "后台自主任务",
       prompt: "执行代码检查",
-      executionMode: "direct",
+      mode: "plan-then-execute",
     });
 
     const schedPromise = service.executeScheduledTask({
@@ -491,6 +491,14 @@ test("TaskBot 停止接口一并中止在途会话、自主任务、当次定时
     const [schedOutcome, hbOutcome] = await Promise.all([schedPromise, hbPromise]);
     assert.equal(schedOutcome.status, "cancelled");
     assert.equal(hbOutcome.status, "failed");
+
+    // 私聊、自主任务、定时任务和巡检均走 Claude 原生权限，保留各自的托管审批策略。
+    for (const [index, input] of sessions.started.entries()) {
+      assert.equal(input.provider, "claude-code");
+      assert.equal(input.runtimeConfig?.permissionMode, undefined);
+      const readOnly = input.internalOrigin === "heartbeat" || (index > 0 && input.internalOrigin === "taskbot");
+      assert.equal(input.approvalDelegationPolicy, readOnly ? "patrol-readonly" : "bot-delegated");
+    }
 
     // 3. 排队项已被清空，绝不会在中止后继续自动触发
     await new Promise((r) => setTimeout(r, 30));

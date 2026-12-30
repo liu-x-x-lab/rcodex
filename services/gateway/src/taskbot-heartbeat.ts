@@ -24,6 +24,7 @@ import {
 } from "./taskbot-types.js";
 import { finalAnswerFromSessionEvents } from "./session-final-answer.js";
 import { MAX_ILINK_CONTENT_BYTES } from "./ilink-text-chunks.js";
+import { supportsSessionPermissionModeOverride } from "./provider-capabilities.js";
 
 const MAX_CONCURRENT_HEARTBEATS = 2;
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 5 * 60 * 1_000;
@@ -629,7 +630,7 @@ export class TaskBotHeartbeatScheduler {
         runtimeConfig: {
           ...(model ? { model } : {}),
           // 无人值守主动巡检至少使用 auto，并配合 patrol-readonly 托管策略自动放行只读核查、拦截写/敏感操作。
-          ...(provider !== "pi-agent" ? { permissionMode: patrolPermissionMode } : {}),
+          ...(supportsSessionPermissionModeOverride(provider) ? { permissionMode: patrolPermissionMode } : {}),
         },
         memoryMode: "disabled",
         scheduleToolsEnabled: false,
