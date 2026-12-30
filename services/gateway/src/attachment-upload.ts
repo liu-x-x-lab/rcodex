@@ -89,6 +89,8 @@ export function readAttachmentMultipart(
             headerBytesCollected += slice.length;
           }
         });
+        // 按 multipart 到达顺序预留位置，写流完成顺序可能不同。
+        const index = writes.length;
         const write = pipeline(file, output).then(() => {
           if (failed) return;
           assertAttachmentUploadAllowed({ originalName, mimeType, size });
@@ -102,8 +104,8 @@ export function readAttachmentMultipart(
             || (kind === "image" && !isInlineImageMimeType(resolvedMimeType))
           )
             ? "file" : kind;
-          attachments.push({ id, originalName: safeName, mimeType: resolvedMimeType, size, kind: storedKind,
-            absolutePath, relativePath: path.posix.join(".rcodex", "attachments", session.id, storedName) });
+          attachments[index] = { id, originalName: safeName, mimeType: resolvedMimeType, size, kind: storedKind,
+            absolutePath, relativePath: path.posix.join(".rcodex", "attachments", session.id, storedName) };
         }).catch(fail);
         // 创建时即挂错误处理，不能等整个请求 finish 才处理超限/断流异常。
         writes.push(write);

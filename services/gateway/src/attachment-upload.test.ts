@@ -3,6 +3,7 @@ import { ChunkedAttachmentUploadStore } from "./attachment-chunked-upload.js";
 import { AssistantSessionRuntime } from "./assistant-session-runtime.js";
 import { validateAttachmentsForSession } from "./routes/session-attachment-helpers.js";
 import assert from "node:assert/strict";
+import { WriteStream } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,6 +43,25 @@ test("分段大图片上传不误拒绝，返回文件引用避免内联解码",
   const [attachment] = await result;
   assert.equal(attachment?.kind, "file");
   assert.equal(attachment?.size, MAX_INLINE_ATTACHMENT_BYTES + 1);
+});
+
+test("multipart 首个附件最后写完时仍按上传顺序返回", async (t) => {
+  const { req, result } = await fixture(t);
+  const secondClosed = Promise.withResolvers<void>();
+  const write = WriteStream.prototype._write;
+  // 两个文件各写一个块，等第二个文件关闭后才放行第一个文件的写入。
+  t.mock.method(WriteStream.prototype, "_write", function (this: WriteStream, chunk, encoding, callback) {
+    if (chunk.toString() === "first") {
+      void secondClosed.promise.then(() => write.call(this, chunk, encoding, callback));
+    } else {
+      this.once("close", secondClosed.resolve);
+      write.call(this, chunk, encoding, callback);
+    }
+  });
+  req.end(header("a.bin") + "first\r\n" + header("b.bin") + "second\r\n--upload--\r\n");
+  const attachments = await result;
+  assert.deepEqual(attachments.map(a => a.originalName), ["a.bin", "b.bin"]);
+  assert.deepEqual(await Promise.all(attachments.map(a => readFile(a.absolutePath, "utf8"))), ["first", "second"]);
 });
 
 test("multipart 上传图片缺少 Content-Type 时按真实魔数归一化 mimeType，HEIF 伪装 .png 自动降级为普通文件", async (t) => {
