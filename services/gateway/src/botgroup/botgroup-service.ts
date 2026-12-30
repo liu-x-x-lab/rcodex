@@ -980,7 +980,24 @@ export class BotGroupService {
     this.actionSampler = options.botGroupActionRepairEnabled === false ? undefined : options.actionSampler;
     this.botGroupActionToolsEnabled = options.botGroupActionToolsEnabled !== false;
     this.claimMemoryToolCalls = options.claimMemoryToolCalls;
-    this.onPushStatus = options.onPushStatus;
+    const notify = options.onPushStatus;
+    if (notify) this.onPushStatus = (id, status, detail) => {
+      // 失败是本轮终态，其他成员的节流广播不能将它改回运行中。
+      if (this.lastPush.get(id) === "failed") {
+        if (status === "waiting_decision" || status === "waiting_approval") notify(id, status, detail);
+        return;
+      }
+      if (status === "completed") {
+        // 延迟广播可能重复到达，只结束已通知过的轮次。
+        if (!this.lastPush.delete(id)) return;
+      } else {
+        this.lastPush.set(id, status);
+      }
+      // 记录本轮失败，但不覆盖仍需用户处理的通知。
+      if (status === "failed" && (this.pendingPushAsks.has(id)
+        || this.getEffectiveLiveActivities(id).some(a => a.status === "waiting_approval"))) return;
+      notify(id, status, detail);
+    };
     this.onRouterUsage = options.onRouterUsage;
     this.onBotTurnCompleted = options.onBotTurnCompleted;
     this.collectTurnDeliverables = options.collectTurnDeliverables;
@@ -1009,6 +1026,10 @@ export class BotGroupService {
       this.now,
       (groupId) => {
         this.todos.scheduler.activity(groupId);
+        // 成员先退场、投递稍后结束时，首个节流窗口仍忙。空闲后再检查一次。
+        const last = this.lastPush.get(groupId);
+        if (last === "failed") this.lastPush.delete(groupId);
+        else if (last && !this.pendingPushAsks.has(groupId)) this.scheduleLiveBroadcast(groupId);
         this.taskCallbacks.schedule(groupId);
         void this.memoryBridge?.flushBatchGroup?.(groupId);
       },
@@ -1315,6 +1336,8 @@ export class BotGroupService {
       clearTimeout(timer);
     }
     this.liveThrottleTimers.clear();
+    this.lastPush.clear();
+    this.pendingPushAsks.clear();
   }
 
   /** 判断当前底层 gateway_restart 中断是否精确属于尚未过期的计划内自重启任务。 */
@@ -1649,6 +1672,8 @@ export class BotGroupService {
       stepSummary: current ? done + "/" + steps.length + " · " + current.step : activity?.label,
     };
   }
+
+  private readonly lastPush = new Map<string, "running" | "waiting_approval" | "waiting_decision" | "failed">();
 
   private scheduleLiveBroadcast(groupId: string): void {
     if (this.liveThrottleTimers.has(groupId)) return;
@@ -2484,6 +2509,10 @@ export class BotGroupService {
       if (owned.size) await this.flushSessions?.();
       this.initialized.delete(id);
       this.petResults.delete(id);
+      clearTimeout(this.liveThrottleTimers.get(id));
+      this.liveThrottleTimers.delete(id);
+      this.lastPush.delete(id);
+      this.pendingPushAsks.delete(id);
       this.taskBoardStore.evictGroupCache(id);
       this.latestSeqByGroup.delete(id);
       this.emitGroupUpdate({
@@ -3283,9 +3312,10 @@ export class BotGroupService {
         msg.seq,
       );
     }
-    if (msg.senderType === "system" && msg.meta?.handoffTerminal === "failed"
-      && !this.pendingPushAsks.has(groupId) && this.getEffectiveLiveActivities(groupId).length <= 1) {
-      this.onPushStatus?.(groupId,"failed");
+    // 有正文的失败回合以成员消息落盘，和无正文的调度失败共用本轮终态。
+    if ((msg.senderType === "system" && msg.meta?.handoffTerminal === "failed")
+      || (msg.senderType === "bot" && msg.meta?.interrupted === true && msg.meta.failureReason)) {
+      this.onPushStatus?.(groupId, "failed");
     }
     if (!isBotGroupProgressMessage(msg)) {
       this.taskBoardStore.scheduleGroupSync(groupId);

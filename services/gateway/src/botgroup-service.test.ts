@@ -1594,8 +1594,130 @@ test("群回合携带 final_answer 但以 failed/cancelled 终态结束时显式
     assert.equal(botMsg.meta?.failureReason, "上游连接超时");
     assert.match(botMsg.content, /已完成前半段分析。/);
     assert.match(botMsg.content, /本轮底层执行已中断/);
+    assert.ok(env.pushes.includes(group.id + ":failed"));
+    assert.ok(!env.pushes.includes(group.id + ":completed"));
   }
 });
+
+test("成员退场先于投递空闲时补发一次完成，续跑、待拍板和失败时不补发", async t => {
+  const env = await setupEnv(() => "[PASS]");
+  const service = env.service;
+  const delivery = service["deliveryCoordinator"];
+  const id = "push-window";
+  let busy = true;
+  t.mock.method(delivery, "isGroupBusy", () => busy);
+  t.mock.method(service["taskCallbacks"], "schedule", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const idle = () => delivery["onGroupIdle"]!(id);
+  const tick = () => t.mock.timers.tick(250);
+  const push = service["onPushStatus"]!;
+  t.after(async () => { t.mock.timers.reset(); await env.cleanup(); });
+  push(id, "running");
+  service["scheduleLiveBroadcast"](id);
+  tick();
+  assert.deepEqual(env.pushes, [id + ":running"]);
+  busy = false;
+  idle();
+  busy = true;
+  tick();
+  assert.equal(env.pushes.length, 1);
+  busy = false;
+  idle();
+  tick();
+  idle();
+  tick();
+  assert.deepEqual(env.pushes, [id + ":running", id + ":completed"]);
+  push(id, "waiting_approval");
+  idle();
+  service["pendingPushAsks"].add(id);
+  tick();
+  assert.equal(env.pushes.length, 3);
+  service["pendingPushAsks"].delete(id);
+  idle();
+  tick();
+  assert.equal(env.pushes[3], id + ":completed");
+  push(id, "running");
+  idle();
+  push(id, "failed");
+  tick();
+  idle();
+  tick();
+  assert.deepEqual(env.pushes.slice(4), [id + ":running", id + ":failed"]);
+
+  // 上一轮空闲时排入的广播尚未执行，下一轮已经启动。
+  push(id, "running");
+  idle();
+  busy = true;
+  push(id, "running");
+  tick();
+  assert.deepEqual(env.pushes.slice(6), [id + ":running", id + ":running"]);
+  busy = false;
+  idle();
+  tick();
+  assert.deepEqual(env.pushes.slice(8), [id + ":completed"]);
+});
+
+for (const scenario of ["并行成员失败后仍有运行广播", "失败空闲后新一轮正常完成", "失败不覆盖待拍板", "失败不覆盖待审批", "最后一张拍板解除后延迟空闲"] as const) {
+  test(scenario, async t => {
+    const env = await setupEnv(() => "[PASS]");
+    const service = env.service;
+    const { id } = await service.createGroup({
+      name: "parallel", workspacePath: env.repoDir,
+      members: [{ botId: "lead-claude", role: "lead", handle: "lead" }],
+    });
+    const delivery = service["deliveryCoordinator"];
+    let busy = true;
+    t.mock.method(delivery, "isGroupBusy", () => busy);
+    t.mock.method(service["taskCallbacks"], "schedule", () => {});
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const tick = () => t.mock.timers.tick(250);
+    const idle = () => { busy = false; delivery["onGroupIdle"]!(id); tick(); };
+    const completed = () => env.pushes.filter(p => p === id + ":completed").length;
+    t.after(async () => { t.mock.timers.reset(); await env.cleanup(); });
+    if (scenario === "最后一张拍板解除后延迟空闲") {
+      service["broadcastAskUpdated"](id, [{ messageId: "m", seq: 1, askUserStatus: "pending" }], []);
+      service["broadcastAskUpdated"](id, [{ messageId: "m", seq: 1, askUserStatus: "resolved" }], []);
+      tick();
+      assert.equal(completed(), 0);
+      idle();
+      idle();
+      assert.equal(completed(), 1);
+      return;
+    }
+    const live = { status: "running", botName: "开发", botId: "dev" } as BotGroupLiveMemberActivity;
+    service["setLiveActivity"](id, "dev", live);
+    service["setLiveActivity"](id, "qa", { ...live, botId: "qa", botName: "测试" });
+    const decision = scenario === "失败不覆盖待拍板";
+    const approval = scenario === "失败不覆盖待审批";
+    if (decision) service["broadcastAskUpdated"](id, [{ messageId: "m", seq: 1, askUserStatus: "pending" }], []);
+    if (approval) service["setLiveActivity"](id, "dev", { ...live, status: "waiting_approval" });
+    tick();
+    assert.equal(service["getEffectiveLiveActivities"](id).length, 2);
+    await service["appendHandoffTerminalEvent"]({
+      groupId: id, botId: "lead-claude", botName: "负责人", terminal: "failed", content: "执行失败",
+    });
+    tick();
+    if (decision || approval) {
+      assert.equal(env.pushes.at(-1), id + (decision ? ":waiting_decision" : ":waiting_approval"));
+      assert.ok(!env.pushes.includes(id + ":failed"));
+    }
+    if (decision) service["broadcastAskUpdated"](id, [{ messageId: "m", seq: 1, askUserStatus: "resolved" }], []);
+    service["setLiveActivity"](id, "qa", undefined);
+    tick();
+    service["setLiveActivity"](id, "dev", undefined);
+    tick();
+    idle();
+    if (!decision && !approval) assert.ok(env.pushes.includes(id + ":failed"));
+    assert.equal(completed(), 0);
+    if (scenario === "失败空闲后新一轮正常完成") {
+      busy = true;
+      service["setLiveActivity"](id, "dev", live);
+      service["setLiveActivity"](id, "dev", undefined);
+      idle();
+      assert.equal(completed(), 1);
+    }
+  });
+}
 
 test("不输出 phase 字段的运行时（ACP/Claude/Pi-Agent）正常回复不会被误吞成 [PASS]", async (context) => {
   const env = await setupEnv(() => "");
