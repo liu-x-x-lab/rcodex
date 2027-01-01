@@ -6,9 +6,11 @@ import os, { homedir } from "node:os";
 import path from "node:path";
 import {
   buildFailoverPolicyKey,
+  DEFAULT_FAILOVER_SELECTION_STRATEGY,
   type AccountCooldownView,
   type AccountFailoverCoordinator,
   type FailoverAccountCandidate,
+  type FailoverSelectionStrategy,
 } from "./account-failover-coordinator.js";
 import { AcpError } from "./acp/acp-profile.js";
 import {
@@ -76,6 +78,7 @@ export interface AntigravityAccountStatus {
   accountLabel?: string;
   activeAccountId: string;
   autoFailoverEnabled: boolean;
+  failoverStrategy: FailoverSelectionStrategy;
   checkedAt?: string;
   stale?: boolean;
   refreshing?: boolean;
@@ -1414,6 +1417,9 @@ export class AntigravityAccountService {
             )
           : loggedInCount >= 2;
       })(),
+      failoverStrategy: this.options.failoverCoordinator
+        ? this.options.failoverCoordinator.resolveSelectionStrategy(buildFailoverPolicyKey("antigravity"))
+        : DEFAULT_FAILOVER_SELECTION_STRATEGY,
       ...(checkedAt ? { checkedAt } : {}),
       ...(hasAnyQuotaMetadata ? { stale: anyStale } : {}),
       ...(anyRefreshing ? { refreshing: true } : {}),
@@ -1436,6 +1442,22 @@ export class AntigravityAccountService {
       const loggedIn = authEntry?.loggedIn ?? slot.hasCredentials;
       const quota = this.resolveSlotQuotaEntry(slot.id)?.snapshot;
       let cachedRemainingPercent: number | undefined;
+      let earliestResetMs: number | undefined;
+      // 切号几乎都因 5 小时额度用完：余量取当前模型组所有窗口最紧的一个，负责筛掉不能马上用的号；
+      // 排序只看 Gemini 模型组的周额度重置时间（不管本轮模型），快重置的周额度先用掉，免得白白作废。
+      let weeklyResetMs: number | undefined;
+      let hasWeekly = false;
+      for (const group of quota?.groups ?? []) {
+        if (!group.name.toLowerCase().includes("gemini")) continue;
+        for (const bucket of group.buckets) {
+          if (bucket.window !== "weekly" && bucket.window !== "7d") continue;
+          hasWeekly = true;
+          const resetMs = bucket.resetTime ? Date.parse(bucket.resetTime) : Number.NaN;
+          if (Number.isFinite(resetMs) && resetMs > this.now() && (weeklyResetMs === undefined || resetMs < weeklyResetMs)) {
+            weeklyResetMs = resetMs;
+          }
+        }
+      }
       if (quota?.groups?.length) {
         let minRemaining: number | undefined;
         for (const group of quota.groups) {
@@ -1444,14 +1466,22 @@ export class AntigravityAccountService {
           }
           for (const bucket of group.buckets) {
             if (typeof bucket.remainingPercent !== "number" || !Number.isFinite(bucket.remainingPercent)) continue;
-            if (bucket.resetTime && Date.parse(bucket.resetTime) <= this.now()) continue;
+            const resetMs = bucket.resetTime ? Date.parse(bucket.resetTime) : Number.NaN;
+            if (bucket.resetTime && resetMs <= this.now()) continue;
             if (minRemaining === undefined || bucket.remainingPercent < minRemaining) {
               minRemaining = bucket.remainingPercent;
+            }
+            // 满额未计时的桶没有 resetTime；已开始计时的桶取最早的未来重置时间。
+            if (Number.isFinite(resetMs) && (earliestResetMs === undefined || resetMs < earliestResetMs)) {
+              earliestResetMs = resetMs;
             }
           }
         }
         cachedRemainingPercent = minRemaining;
       }
+      // 有 Gemini 周额度桶却没开始计时（满额）时不给重置时间，排在周额度已在倒计时的号之后；
+      // 只有完全读不到 Gemini 周额度桶时才退回当前模型组的最早窗口。
+      const resetMs = hasWeekly ? weeklyResetMs : earliestResetMs;
       return {
         id: slot.id,
         ...(slot.label ? { label: slot.label } : {}),
@@ -1459,6 +1489,7 @@ export class AntigravityAccountService {
         loggedIn,
         ...(slot.lastUsedAt ? { lastUsedAt: slot.lastUsedAt } : {}),
         ...(cachedRemainingPercent !== undefined ? { cachedRemainingPercent } : {}),
+        ...(resetMs !== undefined ? { resetsAt: new Date(resetMs).toISOString() } : {}),
       };
     });
   }
@@ -1492,6 +1523,12 @@ export class AntigravityAccountService {
       buildFailoverPolicyKey("antigravity"),
       enabled,
     );
+    return this.getStatus(false);
+  }
+
+  async setFailoverStrategy(strategy: FailoverSelectionStrategy): Promise<AntigravityAccountStatus> {
+    if (this.stopped) throw new Error("antigravity_account_closed");
+    this.options.failoverCoordinator?.setSelectionStrategy(buildFailoverPolicyKey("antigravity"), strategy);
     return this.getStatus(false);
   }
 

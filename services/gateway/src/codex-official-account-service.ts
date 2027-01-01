@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildFailoverPolicyKey,
+  DEFAULT_FAILOVER_SELECTION_STRATEGY,
   type AccountCooldownView,
   type AccountFailoverCoordinator,
   type FailoverAccountCandidate,
+  type FailoverSelectionStrategy,
 } from "./account-failover-coordinator.js";
 import type { GatewayCodexRateLimit } from "./codex-account-service.js";
 
@@ -84,6 +86,7 @@ export interface CodexOfficialAccountState {
   subscriptionActiveUntil?: string;
   activeAccountId: string;
   autoFailoverEnabled: boolean;
+  failoverStrategy: FailoverSelectionStrategy;
   accounts: CodexOfficialAccountSlot[];
   pendingLogin: CodexOfficialPendingLogin | null;
 }
@@ -254,17 +257,28 @@ export class CodexOfficialAccountService {
     return this.accounts.map((slot) => {
       const rateLimits = this.getCachedSlotRateLimits?.(providerId, slot.id);
       let cachedRemainingPercent: number | undefined;
+      let resetsAt: string | undefined;
       if (rateLimits && rateLimits.length > 0) {
         let minRemaining: number | undefined;
+        // 选号用的重置时间取时长最长的窗口（通常是周额度）：5h 窗口各号都很快刷新，拿来比较没有区分度。
+        let longest: { durationMins: number; resetMs: number } | undefined;
         for (const limit of rateLimits) {
-          for (const win of [limit.primary, limit.secondary]) {
+          for (const [win, fallbackMins] of [[limit.primary, 300], [limit.secondary, 10_080]] as const) {
             if (!win || typeof win.usedPercent !== "number" || !Number.isFinite(win.usedPercent)) continue;
-            if (win.resetsAt && (win.resetsAt > 1e12 ? win.resetsAt : win.resetsAt * 1000) <= this.now()) continue;
+            const resetMs = win.resetsAt ? (win.resetsAt > 1e12 ? win.resetsAt : win.resetsAt * 1000) : undefined;
+            if (resetMs !== undefined && resetMs <= this.now()) continue;
             const rem = Math.max(0, Math.min(100, 100 - win.usedPercent));
             if (minRemaining === undefined || rem < minRemaining) minRemaining = rem;
+            if (resetMs === undefined) continue;
+            const durationMins = win.windowDurationMins ?? fallbackMins;
+            if (!longest || durationMins > longest.durationMins
+              || (durationMins === longest.durationMins && resetMs < longest.resetMs)) {
+              longest = { durationMins, resetMs };
+            }
           }
         }
         cachedRemainingPercent = minRemaining;
+        if (longest) resetsAt = new Date(longest.resetMs).toISOString();
       }
       return {
         id: slot.id,
@@ -273,6 +287,7 @@ export class CodexOfficialAccountService {
         loggedIn: slot.hasCredentials,
         ...(slot.lastUsedAt ? { lastUsedAt: slot.lastUsedAt } : {}),
         ...(cachedRemainingPercent !== undefined ? { cachedRemainingPercent } : {}),
+        ...(resetsAt ? { resetsAt } : {}),
       };
     });
   }
@@ -305,6 +320,12 @@ export class CodexOfficialAccountService {
       buildFailoverPolicyKey("codex", providerId),
       enabled,
     );
+    return this.getStatus(providerId);
+  }
+
+  async setFailoverStrategy(providerId: string, strategy: FailoverSelectionStrategy): Promise<CodexOfficialAccountState> {
+    if (this.stopped) throw new Error("codex_account_closed");
+    this.failoverCoordinator?.setSelectionStrategy(buildFailoverPolicyKey("codex", providerId), strategy);
     return this.getStatus(providerId);
   }
 
@@ -747,6 +768,9 @@ export class CodexOfficialAccountService {
           loggedInCount,
         )
       : loggedInCount >= 2;
+    const failoverStrategy = this.failoverCoordinator
+      ? this.failoverCoordinator.resolveSelectionStrategy(buildFailoverPolicyKey("codex", providerId))
+      : DEFAULT_FAILOVER_SELECTION_STRATEGY;
 
     return {
       loggedIn: activeLoggedIn,
@@ -757,6 +781,7 @@ export class CodexOfficialAccountService {
       ...(activeSubscriptionActiveUntil ? { subscriptionActiveUntil: activeSubscriptionActiveUntil } : {}),
       activeAccountId: this.activeAccountId,
       autoFailoverEnabled,
+      failoverStrategy,
       accounts,
       pendingLogin: pending
         ? {

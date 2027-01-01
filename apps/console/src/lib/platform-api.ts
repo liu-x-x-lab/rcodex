@@ -343,6 +343,9 @@ export interface OfficialCodexAccountSlot {
   lastUsedAt?: string
 }
 
+/** 自动切号选号策略：剩余额度最多优先，或重置时间最早优先。 */
+export type FailoverSelectionStrategy = "most-remaining" | "earliest-reset"
+
 export interface OfficialCodexAccountState {
   loggedIn?: boolean
   accountType?: string
@@ -352,6 +355,7 @@ export interface OfficialCodexAccountState {
   subscriptionActiveUntil?: string
   activeAccountId?: string
   autoFailoverEnabled?: boolean
+  failoverStrategy?: FailoverSelectionStrategy
   accounts?: OfficialCodexAccountSlot[]
   pendingLogin?: {
     loginId: string
@@ -415,6 +419,7 @@ export interface AntigravityAccountState {
   accountLabel?: string
   activeAccountId?: string
   autoFailoverEnabled?: boolean
+  failoverStrategy?: FailoverSelectionStrategy
   checkedAt?: string
   stale?: boolean
   refreshing?: boolean
@@ -1371,6 +1376,11 @@ export const platformApi = {
       `/providers/${encodeURIComponent(id)}/codex-account/auto-failover`,
       { method: "POST", body: JSON.stringify({ enabled }) }
     ),
+  setCodexFailoverStrategy: (id: string, strategy: FailoverSelectionStrategy) =>
+    requestJson<OfficialCodexAccountState & { ok?: boolean }>(
+      `/providers/${encodeURIComponent(id)}/codex-account/auto-failover`,
+      { method: "POST", body: JSON.stringify({ strategy }) }
+    ),
   clearCodexCooldown: (id: string, accountId: string, scopeKey?: string) =>
     requestJson<OfficialCodexAccountState & { ok?: boolean }>(
       `/providers/${encodeURIComponent(id)}/codex-account/clear-cooldown`,
@@ -1528,6 +1538,11 @@ export const platformApi = {
     requestJson<AntigravityAccountState & { ok?: boolean }>(
       `/providers/${encodeURIComponent(id)}/antigravity-account/auto-failover`,
       { method: "POST", body: JSON.stringify({ enabled }) }
+    ),
+  setAntigravityFailoverStrategy: (id: string, strategy: FailoverSelectionStrategy) =>
+    requestJson<AntigravityAccountState & { ok?: boolean }>(
+      `/providers/${encodeURIComponent(id)}/antigravity-account/auto-failover`,
+      { method: "POST", body: JSON.stringify({ strategy }) }
     ),
   clearAntigravityCooldown: (id: string, accountId: string, scopeKey?: string) =>
     requestJson<AntigravityAccountState & { ok?: boolean }>(

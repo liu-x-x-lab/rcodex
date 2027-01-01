@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Clock3Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
@@ -8,6 +9,7 @@ import { useI18n } from "@/lib/i18n"
 import {
   platformApi,
   type AccountCooldownView,
+  type FailoverSelectionStrategy,
   type QuotaSummaryItem,
 } from "@/lib/platform-api"
 import {
@@ -17,32 +19,61 @@ import {
 } from "@/lib/quota-summary"
 import { cn } from "@/lib/utils"
 
-/** 面板顶部单行开关：仅在多账号已登录时显示，严禁叠加冗余过程性副标题。 */
+const FAILOVER_STRATEGY_OPTIONS: ReadonlyArray<{ value: FailoverSelectionStrategy; label: string }> = [
+  { value: "most-remaining", label: "剩余最多" },
+  { value: "earliest-reset", label: "最快重置" },
+]
+
+/**
+ * 面板顶部开关：仅在多账号已登录时显示，严禁叠加冗余过程性副标题。
+ * 传入 `onStrategyChange` 且开关开启时，追加一行选号策略（后端未回显策略的旧版本不显示）。
+ */
 export function AutoFailoverToggleRow({
   enabled,
   busy = false,
   disabled = false,
   onToggle,
+  strategy,
+  onStrategyChange,
 }: {
   enabled: boolean
   busy?: boolean
   disabled?: boolean
   onToggle: (nextEnabled: boolean) => void
+  strategy?: FailoverSelectionStrategy
+  onStrategyChange?: (nextStrategy: FailoverSelectionStrategy) => void
 }) {
+  const layoutId = React.useId()
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/85 bg-background/60 px-3 py-2">
-      <span className="text-xs font-medium text-foreground">额度受限自动切号</span>
-      <div className="flex items-center gap-2">
-        {busy && <Spinner className="size-3 text-muted-foreground" />}
-        <Switch
-          size="sm"
-          checked={enabled}
-          disabled={disabled || busy}
-          onCheckedChange={(checked) => onToggle(checked === true)}
-          aria-label="额度受限自动切号"
-        />
-      </div>
-    </label>
+    <div className="flex flex-col gap-2 rounded-lg border border-border/85 bg-background/60 px-3 py-2">
+      <label className="flex cursor-pointer items-center justify-between gap-3">
+        <span className="text-xs font-medium text-foreground">额度受限自动切号</span>
+        <div className="flex items-center gap-2">
+          {busy && <Spinner className="size-3 text-muted-foreground" />}
+          <Switch
+            size="sm"
+            checked={enabled}
+            disabled={disabled || busy}
+            onCheckedChange={(checked) => onToggle(checked === true)}
+            aria-label="额度受限自动切号"
+          />
+        </div>
+      </label>
+      {enabled && strategy && onStrategyChange && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">切号时优先</span>
+          <SegmentedControl
+            aria-label="切号时优先"
+            size="xs"
+            layoutId={`failover-strategy-${layoutId}`}
+            value={strategy}
+            disabled={disabled || busy}
+            onValueChange={onStrategyChange}
+            options={FAILOVER_STRATEGY_OPTIONS}
+          />
+        </div>
+      )}
+    </div>
   )
 }
 

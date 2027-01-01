@@ -51,9 +51,58 @@ export interface AccountFailoverCooldownEntry {
   updatedAt: string;
 }
 
+/**
+ * 切号选号策略：
+ * - `most-remaining`（默认）：剩余比例高者优先；
+ * - `earliest-reset`：有余量的账号里重置时间早者优先，先用掉即将作废的额度，把远期重置的账号留作后备。
+ */
+export type FailoverSelectionStrategy = "most-remaining" | "earliest-reset";
+
+export const DEFAULT_FAILOVER_SELECTION_STRATEGY: FailoverSelectionStrategy = "most-remaining";
+
+export function isFailoverSelectionStrategy(value: unknown): value is FailoverSelectionStrategy {
+  return value === "most-remaining" || value === "earliest-reset";
+}
+
+/**
+ * `earliest-reset` 下余量不高于该比例的账号排到其他有余量账号之后：
+ * 切号要新建线程并注入摘要，切到只剩零头的号大概率本轮再次撞限，白白消耗单轮重试预算。
+ */
+export const EARLIEST_RESET_MIN_REMAINING_PERCENT = 5;
+
+/**
+ * 校验 `auto-failover` 路由请求体：`enabled` 与 `strategy` 均可选但至少传一个，
+ * 只传 `enabled` 的旧客户端行为不变。
+ */
+export function parseAutoFailoverPolicyBody(body: unknown):
+  | { ok: true; enabled?: boolean; strategy?: FailoverSelectionStrategy }
+  | { ok: false; message: string } {
+  const record = typeof body === "object" && body !== null ? body as Record<string, unknown> : {};
+  const { enabled, strategy } = record;
+  if (enabled !== undefined && typeof enabled !== "boolean") {
+    return { ok: false, message: "enabled 必须为布尔值。" };
+  }
+  if (strategy !== undefined && !isFailoverSelectionStrategy(strategy)) {
+    return { ok: false, message: "strategy 仅支持 most-remaining 或 earliest-reset。" };
+  }
+  if (enabled === undefined && strategy === undefined) {
+    return { ok: false, message: "需提供 enabled 或 strategy。" };
+  }
+  return {
+    ok: true,
+    ...(enabled !== undefined ? { enabled } : {}),
+    ...(strategy !== undefined ? { strategy } : {}),
+  };
+}
+
+export interface AccountFailoverPolicy {
+  autoFailoverEnabled?: boolean;
+  selectionStrategy?: FailoverSelectionStrategy;
+}
+
 interface PersistedAccountFailoverStateV1 {
   version: 1;
-  policies: Record<string, { autoFailoverEnabled?: boolean }>;
+  policies: Record<string, AccountFailoverPolicy>;
   cooldowns: AccountFailoverCooldownEntry[];
   updatedAt: string;
 }
@@ -65,6 +114,8 @@ export interface FailoverAccountCandidate {
   loggedIn?: boolean;
   lastUsedAt?: string;
   cachedRemainingPercent?: number;
+  /** 决定该账号额度何时刷新的窗口重置时间（ISO），供 `earliest-reset` 策略排序；未知则不填。 */
+  resetsAt?: string;
 }
 
 export interface AccountFailoverRuntimeAdapter {
@@ -285,7 +336,7 @@ export function buildFailoverContextSummary(
  * - 支持冷却到期惰性回池、手切/手动解除冷却立即清标。
  */
 export class AccountFailoverCoordinator {
-  private policies: Record<string, { autoFailoverEnabled?: boolean }> = {};
+  private policies: Record<string, AccountFailoverPolicy> = {};
   private cooldowns: AccountFailoverCooldownEntry[] = [];
   private readonly adapters = new Map<string, AccountFailoverRuntimeAdapter>();
   private readonly locks = new Map<string, Promise<unknown>>();
@@ -315,7 +366,17 @@ export class AccountFailoverCoordinator {
   }
 
   setAutoFailoverEnabled(policyKey: string, enabled: boolean): void {
-    this.policies[policyKey] = { autoFailoverEnabled: Boolean(enabled) };
+    // 合并写：只传开关的旧客户端不能清掉已选的选号策略。
+    this.policies[policyKey] = { ...this.policies[policyKey], autoFailoverEnabled: Boolean(enabled) };
+    this.persistToDisk();
+  }
+
+  resolveSelectionStrategy(policyKey: string): FailoverSelectionStrategy {
+    return this.policies[policyKey]?.selectionStrategy ?? DEFAULT_FAILOVER_SELECTION_STRATEGY;
+  }
+
+  setSelectionStrategy(policyKey: string, strategy: FailoverSelectionStrategy): void {
+    this.policies[policyKey] = { ...this.policies[policyKey], selectionStrategy: strategy };
     this.persistToDisk();
   }
 
@@ -778,7 +839,9 @@ export class AccountFailoverCoordinator {
   /**
    * O(N) 零阻塞缓存选号：
    * 1. 过滤掉未登录、当前受限号、以及 `scopeKey` 或 `"*"` 仍在冷却中的账号；
-   * 2. 优先选本地缓存明确有余量（>0%）且剩余比例高者；其次未知缓存；跳过已知 0%；
+   * 2. 优先选本地缓存明确有余量（>0%）的账号，其次未知缓存；跳过已知 0%；
+   *    有余量账号内部按策略排序：`most-remaining` 剩余比例高者优先；
+   *    `earliest-reset` 未来重置时间早者优先（余量过低、无重置时间的排后，同一重置时间再比余量）；
    * 3. 同级按最久未使用（`lastUsedAt` 升序）轮换。
    */
   selectBestCandidate(input: {
@@ -788,9 +851,12 @@ export class AccountFailoverCoordinator {
     excludeAccountId: string;
     scopeKey?: string;
     nowMs?: number;
+    strategy?: FailoverSelectionStrategy;
   }): FailoverAccountCandidate | undefined {
     const nowMs = input.nowMs ?? this.now();
     const scopeKey = input.scopeKey?.trim() || "*";
+    const strategy = input.strategy
+      ?? this.resolveSelectionStrategy(buildFailoverPolicyKey(input.runtime, input.providerConfigId));
     const eligible = input.candidates.filter((c) => {
       if (c.id === input.excludeAccountId || (c.cachedRemainingPercent ?? 1) <= 0) return false;
       if (!c.hasCredentials || c.loggedIn === false) return false;
@@ -813,11 +879,24 @@ export class AccountFailoverCoordinator {
       const remScore = typeof rem === "number" && Number.isFinite(rem) ? rem : -1;
       const lastUsedMs = candidate.lastUsedAt ? Date.parse(candidate.lastUsedAt) : 0;
       const safeLastUsedMs = Number.isFinite(lastUsedMs) ? lastUsedMs : 0;
-      return { candidate, index, tier, remScore, safeLastUsedMs };
+      // 缓存可能来自重启前的快照，已过去的重置时间按未知处理，否则会被升序排到最前。
+      const resetMs = candidate.resetsAt ? Date.parse(candidate.resetsAt) : Number.NaN;
+      const futureResetMs = Number.isFinite(resetMs) && resetMs > nowMs ? resetMs : undefined;
+      // earliest-reset 分级：0 余量充足且有重置时间，1 余量充足无重置时间，2 余量过低。
+      const resetRank = futureResetMs === undefined
+        ? (remScore > EARLIEST_RESET_MIN_REMAINING_PERCENT ? 1 : 2)
+        : (remScore > EARLIEST_RESET_MIN_REMAINING_PERCENT ? 0 : 2);
+      return { candidate, index, tier, remScore, safeLastUsedMs, futureResetMs, resetRank };
     });
 
     scored.sort((a, b) => {
       if (a.tier !== b.tier) return b.tier - a.tier;
+      if (a.tier === 2 && strategy === "earliest-reset") {
+        if (a.resetRank !== b.resetRank) return a.resetRank - b.resetRank;
+        if (a.resetRank === 0 && a.futureResetMs !== b.futureResetMs) {
+          return (a.futureResetMs ?? 0) - (b.futureResetMs ?? 0);
+        }
+      }
       if (a.tier === 2 && a.remScore !== b.remScore) return b.remScore - a.remScore;
       if (a.safeLastUsedMs !== b.safeLastUsedMs) return a.safeLastUsedMs - b.safeLastUsedMs;
       return a.index - b.index;
@@ -1050,11 +1129,15 @@ export class AccountFailoverCoordinator {
       const parsed = JSON.parse(raw) as Partial<PersistedAccountFailoverStateV1>;
       if (!parsed || parsed.version !== 1) return;
       if (isRecord(parsed.policies)) {
-        const loadedPolicies: Record<string, { autoFailoverEnabled?: boolean }> = {};
+        const loadedPolicies: Record<string, AccountFailoverPolicy> = {};
         for (const [k, v] of Object.entries(parsed.policies)) {
-          if (isRecord(v) && typeof v.autoFailoverEnabled === "boolean") {
-            loadedPolicies[k] = { autoFailoverEnabled: v.autoFailoverEnabled };
-          }
+          if (!isRecord(v)) continue;
+          // 两个字段各自校验：只改过策略、开关仍走默认的条目也要保留。
+          const policy: AccountFailoverPolicy = {
+            ...(typeof v.autoFailoverEnabled === "boolean" ? { autoFailoverEnabled: v.autoFailoverEnabled } : {}),
+            ...(isFailoverSelectionStrategy(v.selectionStrategy) ? { selectionStrategy: v.selectionStrategy } : {}),
+          };
+          if (Object.keys(policy).length > 0) loadedPolicies[k] = policy;
         }
         this.policies = loadedPolicies;
       }

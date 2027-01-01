@@ -1,4 +1,5 @@
 import { AcpError } from "./acp/acp-profile.js";
+import { parseAutoFailoverPolicyBody, type FailoverSelectionStrategy } from "./account-failover-coordinator.js";
 import type {
   AntigravityAccountStatus,
   AntigravityPendingLogin,
@@ -21,6 +22,7 @@ interface AntigravityAccountHandler {
   removeAccount?(accountId: string): Promise<AntigravityAccountStatus>;
   refreshQuotas?(accountId?: string): Promise<AntigravityAccountStatus>;
   setAutoFailoverEnabled?(enabled: boolean): Promise<AntigravityAccountStatus>;
+  setFailoverStrategy?(strategy: FailoverSelectionStrategy): Promise<AntigravityAccountStatus>;
   clearAccountCooldown?(accountId: string, scopeKey?: string): Promise<AntigravityAccountStatus>;
   logout(accountId?: string): Promise<void>;
 }
@@ -308,11 +310,19 @@ export async function handleAntigravityAccountRoute(
       if (!dependencies.accountService.setAutoFailoverEnabled) {
         return { statusCode: 501, body: { error: "antigravity_auto_failover_unsupported" } };
       }
-      const body = await input.readBody?.() as { enabled?: unknown } | undefined;
-      if (typeof body?.enabled !== "boolean") {
-        return { statusCode: 400, body: { error: "invalid_request", message: "enabled 必须为布尔值。" } };
+      const parsed = parseAutoFailoverPolicyBody(await input.readBody?.());
+      if (!parsed.ok) {
+        return { statusCode: 400, body: { error: "invalid_request", message: parsed.message } };
       }
-      const status = await dependencies.accountService.setAutoFailoverEnabled(body.enabled);
+      if (parsed.strategy !== undefined && !dependencies.accountService.setFailoverStrategy) {
+        return { statusCode: 501, body: { error: "antigravity_failover_strategy_unsupported" } };
+      }
+      let status = parsed.enabled !== undefined
+        ? await dependencies.accountService.setAutoFailoverEnabled(parsed.enabled)
+        : undefined;
+      if (parsed.strategy !== undefined && dependencies.accountService.setFailoverStrategy) {
+        status = await dependencies.accountService.setFailoverStrategy(parsed.strategy);
+      }
       return { statusCode: 200, body: { ok: true, ...(status as unknown as Record<string, unknown>) } };
     }
     if (action === "clear-cooldown") {

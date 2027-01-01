@@ -32,6 +32,7 @@ import {
   type AntigravityAccountItem,
   type AntigravityAccountState,
   type AntigravityQuotaSnapshot,
+  type FailoverSelectionStrategy,
   type OfficialCodexAccountSlot,
   type OfficialCodexAccountState,
   type ProviderConfigItem,
@@ -567,6 +568,27 @@ export function OfficialCodexAccountPanel({ provider }: { provider: ProviderConf
     }
   }
 
+  async function handleChangeFailoverStrategy(strategy: FailoverSelectionStrategy) {
+    if (busy || disabled || togglingAutoFailover) return
+    setTogglingAutoFailover(true)
+    try {
+      const next = await platformApi.setCodexFailoverStrategy(provider.id, strategy)
+      applyAccountSnapshot(next)
+      toast.add({
+        title: strategy === "earliest-reset" ? "切号时优先使用最快重置的账号" : "切号时优先使用剩余最多的账号",
+        type: "success",
+      })
+    } catch (err) {
+      toast.add({
+        title: "更新切号策略失败",
+        description: err instanceof Error ? err.message : "请稍后重试",
+        type: "error",
+      })
+    } finally {
+      setTogglingAutoFailover(false)
+    }
+  }
+
   async function handleClearCooldown(accountId: string, scopeKey: string) {
     const token = `${accountId}:${scopeKey}`
     if (busy || disabled || clearingCooldownKey) return
@@ -719,6 +741,8 @@ export function OfficialCodexAccountPanel({ provider }: { provider: ProviderConf
           busy={togglingAutoFailover}
           disabled={busy || disabled || switchingAccountId !== null}
           onToggle={(nextEnabled) => void handleToggleAutoFailover(nextEnabled)}
+          strategy={account?.failoverStrategy}
+          onStrategyChange={(nextStrategy) => void handleChangeFailoverStrategy(nextStrategy)}
         />
       )}
 
@@ -1626,6 +1650,27 @@ export function AntigravityAccountPanel({ provider }: { provider: ProviderConfig
     }
   }
 
+  async function handleChangeFailoverStrategy(strategy: FailoverSelectionStrategy) {
+    if (busy || disabled || togglingAutoFailover) return
+    setTogglingAutoFailover(true)
+    try {
+      const next = await platformApi.setAntigravityFailoverStrategy(provider.id, strategy)
+      applyStateSnapshot(next)
+      toast.add({
+        title: strategy === "earliest-reset" ? "切号时优先使用最快重置的账号" : "切号时优先使用剩余最多的账号",
+        type: "success",
+      })
+    } catch (err) {
+      toast.add({
+        title: "更新切号策略失败",
+        description: err instanceof Error ? err.message : "请稍后重试",
+        type: "error",
+      })
+    } finally {
+      setTogglingAutoFailover(false)
+    }
+  }
+
   async function handleClearCooldown(accountId: string, scopeKey: string) {
     const token = `${accountId}:${scopeKey}`
     if (busy || disabled || clearingCooldownKey) return
@@ -1763,6 +1808,8 @@ export function AntigravityAccountPanel({ provider }: { provider: ProviderConfig
           busy={togglingAutoFailover}
           disabled={busy || disabled || switchingAccountId !== null || refreshingQuotaTarget !== null}
           onToggle={(nextEnabled) => void handleToggleAutoFailover(nextEnabled)}
+          strategy={state?.failoverStrategy}
+          onStrategyChange={(nextStrategy) => void handleChangeFailoverStrategy(nextStrategy)}
         />
       )}
 

@@ -111,6 +111,7 @@ test("AntigravityAccountService 支持拉起登录、提交授权码、重置缓
     version: "1.5.20",
     activeAccountId: "default",
     autoFailoverEnabled: false,
+    failoverStrategy: "most-remaining",
     accounts: [{ id: "default", isDefault: true, isActive: true, hasCredentials: false, loggedIn: false }],
   });
   await service.getStatus();
@@ -183,6 +184,7 @@ test("AntigravityAccountService 拒绝多行注入输入与未安装状态", asy
     loggedIn: false,
     activeAccountId: "default",
     autoFailoverEnabled: false,
+    failoverStrategy: "most-remaining",
     accounts: [{ id: "default", isDefault: true, isActive: true, hasCredentials: false, loggedIn: false }],
   });
   await assert.rejects(() => service.startLogin(), /antigravity_not_installed/);
@@ -336,6 +338,7 @@ test("AntigravityAccountService 在 CLI 容量全满（busy）时降级返回已
     accountLabel: "主力号",
     activeAccountId: "default",
     autoFailoverEnabled: false,
+    failoverStrategy: "most-remaining",
     accounts: [
       {
         id: "default",
@@ -360,6 +363,7 @@ test("AntigravityAccountService 在 CLI 容量全满（busy）时降级返回已
     accountLabel: "主力号",
     activeAccountId: "default",
     autoFailoverEnabled: false,
+    failoverStrategy: "most-remaining",
     accounts: [
       {
         id: "default",

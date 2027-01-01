@@ -1,4 +1,5 @@
 import { CodexAppServerTransientError } from "./codex-app-server-client.js";
+import { parseAutoFailoverPolicyBody, type FailoverSelectionStrategy } from "./account-failover-coordinator.js";
 import type {
   CodexOfficialAccountState,
   CodexOfficialPendingLogin,
@@ -21,6 +22,7 @@ interface CodexOfficialAccountHandler {
   switchAccount(providerId: string, accountId: string): Promise<CodexOfficialAccountState>;
   removeAccount(providerId: string, accountId: string): Promise<CodexOfficialAccountState>;
   setAutoFailoverEnabled?(providerId: string, enabled: boolean): Promise<CodexOfficialAccountState>;
+  setFailoverStrategy?(providerId: string, strategy: FailoverSelectionStrategy): Promise<CodexOfficialAccountState>;
   clearAccountCooldown?(
     providerId: string,
     accountId: string,
@@ -270,11 +272,19 @@ export async function handleOfficialCodexAccountRoute(input: {
       if (!accountService?.setAutoFailoverEnabled) {
         return { statusCode: 501, body: { error: "codex_multi_account_unsupported" } };
       }
-      const body = await input.readBody?.() as { enabled?: unknown } | undefined;
-      if (typeof body?.enabled !== "boolean") {
-        return { statusCode: 400, body: { error: "invalid_request", message: "enabled 必须为布尔值。" } };
+      const parsed = parseAutoFailoverPolicyBody(await input.readBody?.());
+      if (!parsed.ok) {
+        return { statusCode: 400, body: { error: "invalid_request", message: parsed.message } };
       }
-      const status = await accountService.setAutoFailoverEnabled(id, body.enabled);
+      if (parsed.strategy !== undefined && !accountService.setFailoverStrategy) {
+        return { statusCode: 501, body: { error: "codex_failover_strategy_unsupported" } };
+      }
+      let status = parsed.enabled !== undefined
+        ? await accountService.setAutoFailoverEnabled(id, parsed.enabled)
+        : undefined;
+      if (parsed.strategy !== undefined && accountService.setFailoverStrategy) {
+        status = await accountService.setFailoverStrategy(id, parsed.strategy);
+      }
       return { statusCode: 200, body: { ok: true, ...(status as unknown as Record<string, unknown>) } };
     }
 
