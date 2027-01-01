@@ -319,6 +319,8 @@ test("Antigravity 单号无激活账号副作用，交叠全量共用两路，�
   let authCalls = 0;
   const service = new AntigravityAccountService({
     metadataFilePath, profilesDir: dir,
+    // 不读本机真实的 agy 登录：否则 default 槽位会记录真实身份并补探一次档位。
+    systemHomeOverride: path.join(dir, "host-home"),
     installer: {
       getStatus: async () => ({ installed: true }), clearQuotaCache() {},
       async getQuotaStatusForEnv(id) {

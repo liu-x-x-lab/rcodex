@@ -102,6 +102,11 @@ interface AntigravityAccountSlotMeta {
   hasCredentials: boolean;
   /** default 槽位经新登录流程隔离 XDG_RUNTIME_DIR 时置 true；缺省则向后兼容既有宿主机凭据。 */
   isolatedRuntimeDir?: boolean;
+  /**
+   * 上次探测时该槽位登录的账号邮箱。default 槽位直接用宿主机登录，用户可能在 rCodex 之外换号，
+   * 靠它发现身份变化，避免继续显示旧账号的档位、沿用旧账号的冷却。
+   */
+  identityEmail?: string;
   quota?: AntigravityQuotaSnapshot;
   quotaCheckedAt?: string;
   createdAt: string;
@@ -284,6 +289,10 @@ export class AntigravityAccountService {
   };
   private lastLoggedInSnapshot?: { version?: string; tierName?: string };
   private statusInFlight?: Promise<{ installed: boolean; loggedIn: boolean; version?: string; tierName?: string }>;
+  /** 本进程内已为哪些槽位补探过档位：补探失败不在每次刷新时重试。 */
+  private readonly tierProbeAttempted = new Set<string>();
+  /** 各槽位已为哪个新邮箱作废过安装器额度缓存（换号确认前只作废一次）。 */
+  private readonly cacheInvalidatedFor = new Map<string, string>();
   private readonly slotAuthCache = new Map<string, { loggedIn: boolean; tierName?: string; checkedAt: number }>();
   private readonly slotQuotaCache = new Map<string, { snapshot?: AntigravityQuotaSnapshot; checkedAt: string; checkedAtMs: number }>();
   private readonly quotaProgressListeners = new Set<(id: string) => void>();
@@ -664,6 +673,10 @@ export class AntigravityAccountService {
       } else {
         const target = this.findSlot(session.targetAccountId) ?? this.ensureDefaultSlot();
         target.hasCredentials = true;
+        // 经 rCodex 登录的新身份由下次额度探测重新记录，不当作外部换号（不清新账号的冷却）；
+        // 须在下面持久化之前清掉，否则重启后会恢复旧邮箱。
+        target.identityEmail = undefined;
+        this.tierProbeAttempted.delete(target.id);
         if (target.id === DEFAULT_ACCOUNT_ID && session.usedDefaultIsolatedRuntimeDir) {
           target.isolatedRuntimeDir = true;
         }
@@ -917,6 +930,8 @@ export class AntigravityAccountService {
 
     target.hasCredentials = false;
     target.tierName = undefined;
+    target.identityEmail = undefined;
+    this.tierProbeAttempted.delete(target.id);
     target.label = undefined;
     target.quota = undefined;
     target.quotaCheckedAt = undefined;
@@ -1165,6 +1180,18 @@ export class AntigravityAccountService {
     const envForQuotaProbe = this.getEnvOverrides(slot.id);
     const hadCredentials = slot.hasCredentials;
     const invalidated = () => this.stopped || this.findSlot(slot.id) !== slot || (hadCredentials && !slot.hasCredentials);
+    // 探测前后各读一次登录身份：已在外部换号时，安装器缓存（含 20 秒内的近期成功）里是旧账号的额度，
+    // 必须作废并强制真实探测；探测期间又换号的结果归属不明，直接丢弃。
+    const emailBefore = readAntigravityIdentityEmail(envForQuotaProbe.HOME);
+    const switchedBefore = emailBefore !== undefined && slot.identityEmail !== undefined && emailBefore !== slot.identityEmail;
+    // 同一次换号只作废一次：新账号探测持续失败时，不能靠反复清缓存绕过安装器的失败退避。
+    if (switchedBefore && this.cacheInvalidatedFor.get(slot.id) !== emailBefore) {
+      this.cacheInvalidatedFor.set(slot.id, emailBefore);
+      this.options.installer.clearQuotaCache(slot.id);
+    } else if (!switchedBefore) {
+      // 换号未确认前又换回了原账号：作废标记失效，以后再换到同一个号仍要重新作废。
+      this.cacheInvalidatedFor.delete(slot.id);
+    }
 
     // 优先使用单次额度探测直接判定鉴权与额度，合并原先 probeAuthStatus + quota 的双重冷启动。
     if (typeof this.options.installer.getQuotaStatusForEnv === "function") {
@@ -1172,11 +1199,16 @@ export class AntigravityAccountService {
         const outcome = await this.options.installer.getQuotaStatusForEnv(
           slot.id,
           envForQuotaProbe,
-          forceQuotaRefresh,
+          forceQuotaRefresh || switchedBefore,
           trigger,
         );
         // 删除或登出期间旧探测可能迟到，不能恢复已失效的登录状态。
         if (invalidated()) return;
+        // 探测期间换了号：结果（含旧账号的 auth_required）不属于当前身份，整体丢弃。
+        // 不在这里清安装器缓存：那会连带清掉新账号正在进行的请求与失败退避；
+        // 旧结果若已进缓存，下次探测前的换号检查会作废它。
+        const emailAfter = readAntigravityIdentityEmail(envForQuotaProbe.HOME);
+        if (emailAfter !== emailBefore) return;
         if (outcome.status === "auth_required") {
           const authNowMs = this.now();
           slot.hasCredentials = false;
@@ -1209,9 +1241,13 @@ export class AntigravityAccountService {
         }
         const nowQuotaMs = this.now();
         const checkedAt = outcome.snapshot?.fetchedAt ?? outcome.checkedAt ?? new Date(nowQuotaMs).toISOString();
-        const nextTier = this.options.runtimeClient.getCachedAccountTier?.(slot.id)?.name
-          ?? this.slotAuthCache.get(slot.id)?.tierName
-          ?? slot.tierName;
+        const identity = this.syncSlotIdentity(slot, emailAfter);
+        // 刚换号（或首次记录）时运行时与鉴权缓存里的档位可能属于旧账号，只用补探得到的新档位。
+        const nextTier = identity === "unchanged"
+          ? this.options.runtimeClient.getCachedAccountTier?.(slot.id)?.name
+            ?? this.slotAuthCache.get(slot.id)?.tierName
+            ?? slot.tierName
+          : slot.tierName;
         slot.hasCredentials = true;
         if (nextTier) slot.tierName = nextTier;
         if (outcome.snapshot) slot.quota = outcome.snapshot;
@@ -1251,6 +1287,7 @@ export class AntigravityAccountService {
             },
           };
         }
+        if (identity !== "unchanged" && emailAfter) void this.refreshSlotTier(slot, emailAfter);
       } catch {
         // 单槽位额度探测异常隔离，不覆写既有 hasCredentials / tierName / slotQuotaCache。
       }
@@ -1599,6 +1636,9 @@ export class AntigravityAccountService {
             ...(id === DEFAULT_ACCOUNT_ID && item.isolatedRuntimeDir === true
               ? { isolatedRuntimeDir: true }
               : {}),
+            ...(typeof item.identityEmail === "string" && /^[^\s@]{1,128}@[^\s@]{1,128}$/.test(item.identityEmail)
+              ? { identityEmail: item.identityEmail }
+              : {}),
             ...(persistedQuota ? { quota: persistedQuota } : {}),
             ...(persistedCheckedAt ? { quotaCheckedAt: persistedCheckedAt } : {}),
             createdAt: typeof item.createdAt === "string" && item.createdAt ? item.createdAt : nowIso,
@@ -1779,6 +1819,64 @@ export class AntigravityAccountService {
   private removeProfileDir(accountId: string): void {
     const profileRoot = this.resolveProfileDir(accountId, false);
     cleanupDirectory(profileRoot);
+  }
+
+  /**
+   * 比对槽位当前登录的邮箱与上次记录的是否一致。返回 unchanged 时无需补探档位；
+   * retry 表示身份未变但档位仍缺（上次补探失败），本进程内每个槽位只重试一次。
+   */
+  private syncSlotIdentity(slot: AntigravityAccountSlotMeta, email: string | undefined): "unchanged" | "first" | "switched" | "retry" {
+    if (!email) return "unchanged";
+    if (email === slot.identityEmail) {
+      return !slot.tierName && !this.tierProbeAttempted.has(slot.id) ? "retry" : "unchanged";
+    }
+    const previous = slot.identityEmail;
+    slot.identityEmail = email;
+    slot.tierName = undefined;
+    const cachedAuth = this.slotAuthCache.get(slot.id);
+    if (cachedAuth?.tierName) {
+      const { tierName: _stale, ...rest } = cachedAuth;
+      this.slotAuthCache.set(slot.id, rest);
+    }
+    this.cacheInvalidatedFor.delete(slot.id);
+    if (previous === undefined) return "first";
+    // 确认换了人：旧账号的冷却、档位缓存与空闲进程都不属于新账号。首次记录时无从判断，只纠正档位。
+    this.options.failoverCoordinator?.forgetAccount("antigravity", "antigravity", slot.id);
+    this.options.runtimeClient.resetAuthState(slot.id);
+    return "switched";
+  }
+
+  /**
+   * 额度探测不返回档位，身份变化后单独探测一次。结果只在槽位仍是同一身份且仍已登录时写入：
+   * 期间发生的登出或经 rCodex 重新登录都会清掉 identityEmail，迟到的结果随之作废。
+   */
+  private async refreshSlotTier(slot: AntigravityAccountSlotMeta, email: string): Promise<void> {
+    this.tierProbeAttempted.add(slot.id);
+    let auth: { loggedIn: boolean; tierName?: string };
+    try {
+      // 只传环境、不传 accountId：按临时隔离探针运行，不写运行时的档位缓存。探测期间若又换号，
+      // 迟到的旧结果既不会污染运行时缓存，也会被下面的身份检查挡住。
+      auth = await this.options.runtimeClient.probeAuthStatus(this.getEnvOverrides(slot.id));
+    } catch {
+      // 临时失败：本进程内不再重试，避免每次刷新都拉起进程；档位会在该槽位下次真正开会话时由运行时补上。
+      return;
+    }
+    if (this.stopped || this.findSlot(slot.id) !== slot || !slot.hasCredentials || slot.identityEmail !== email) return;
+    if (!auth.loggedIn || !auth.tierName) return;
+    slot.tierName = auth.tierName;
+    slot.updatedAt = new Date(this.now()).toISOString();
+    const cachedAuth = this.slotAuthCache.get(slot.id);
+    if (cachedAuth) this.slotAuthCache.set(slot.id, { ...cachedAuth, tierName: auth.tierName });
+    if (slot.id === this.activeAccountId) {
+      // 同时填好激活槽位的状态缓存，紧随其后的 getStatus 不必再为同一结论拉起一次鉴权进程。
+      const version = this.statusCache?.value.version ?? this.lastLoggedInSnapshot?.version;
+      this.lastLoggedInSnapshot = { ...(version ? { version } : {}), tierName: auth.tierName };
+      this.statusCache = {
+        expiresAt: this.now() + (this.options.statusCacheTtlMs ?? STATUS_CACHE_TTL_MS),
+        value: { installed: true, loggedIn: true, ...(version ? { version } : {}), tierName: auth.tierName },
+      };
+    }
+    this.persistMetadata();
   }
 
   private buildProfileEnvOverrides(accountId: string): NodeJS.ProcessEnv | undefined {
@@ -1964,4 +2062,22 @@ function sanitizePersistedQuota(raw: unknown): AntigravityQuotaSnapshot | undefi
     }
   }
   return groups.length > 0 ? { groups, fetchedAt } : undefined;
+}
+
+/** 新版 CLI 写 -unified，经 rCodex 登录的槽位仍是旧文件名；两者都带 id_token_email，新版优先。 */
+const ANTIGRAVITY_LOGIN_FILES = ["antigravity-oauth-token-unified", "antigravity-oauth-token"];
+
+/** agy 登录文件里的账号邮箱；读不到或格式不对时返回 undefined（身份未知，不触发任何清理）。 */
+function readAntigravityIdentityEmail(home: string | undefined): string | undefined {
+  if (!home?.trim()) return undefined;
+  for (const name of ANTIGRAVITY_LOGIN_FILES) {
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(path.join(home, ".gemini", "antigravity-cli", name), "utf8"));
+      const email = parsed && typeof parsed === "object" ? (parsed as { id_token_email?: unknown }).id_token_email : undefined;
+      if (typeof email === "string" && /^[^\s@]{1,128}@[^\s@]{1,128}$/.test(email)) return email;
+    } catch {
+      // 该文件不存在或正在被 CLI 改写：试下一个文件名；都读不到则身份未知，下次探测再比对。
+    }
+  }
+  return undefined;
 }

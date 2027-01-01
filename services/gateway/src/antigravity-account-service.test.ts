@@ -1323,6 +1323,8 @@ test("Antigravity 超过 10 分钟的持久化额度仍直出，并单飞刷新�
   const makeService = () => new AntigravityAccountService({
     metadataFilePath,
     profilesDir,
+    // 不读本机真实的 agy 登录：否则 default 槽位会记录真实身份并补探一次档位。
+    systemHomeOverride: path.join(dir, "host-home"),
     now: () => nowMs,
     installer: {
       getStatus: async () => {

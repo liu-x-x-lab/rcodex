@@ -502,6 +502,25 @@ export class AccountFailoverCoordinator {
   }
 
   /**
+   * 槽位换了登录账号：旧账号的冷却与手动解冷抑制都不再适用。与 clearCooldown 不同，这里不登记新的抑制，
+   * 否则新账号随后的真实额度快照会被当成“手动解除后的同一周期”而建不起冷却。
+   */
+  forgetAccount(runtime: AccountFailoverRuntime, providerConfigId: string | undefined, accountId: string): void {
+    const providerId = normalizeFailoverProviderId(runtime, providerConfigId);
+    const targetAccountId = accountId.trim() || "default";
+    const removed = this.removeCooldownInternal(runtime, providerId, targetAccountId, undefined, false);
+    const prefix = `${runtime}\u0000${providerId}\u0000${targetAccountId}\u0000`;
+    let suppressionsRemoved = false;
+    for (const key of [...this.manualSuppressions.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.manualSuppressions.delete(key);
+        suppressionsRemoved = true;
+      }
+    }
+    if (removed.length > 0 || suppressionsRemoved) this.persistToDisk();
+  }
+
+  /**
    * 依据最新 Codex `rateLimits` 快照双向校准账号冷却：
    * - 仅将自身 `usedPercent >= 100` 的窗口计入已耗尽重置时间（周额未耗尽时不覆盖 5H），无窗口 `>= 100%` 时仅在有效限流标记下按窗口类型兜底；
    * - 全部窗口 `< 100%` 且无有效限流标记：自动解除冷却；

@@ -357,6 +357,9 @@ export class AntigravityRuntimeInstaller {
       this.quotaLastFailure.delete(normalized);
       this.quotaProbeGuard.clear(normalized);
       this.quotaEpoch.set(normalized, (this.quotaEpoch.get(normalized) ?? 0) + 1);
+      // 清缓存的原因通常是该槽位换了登录身份：之后的调用不能再合并到旧身份正在进行的探测上。
+      // 旧请求结束时只在自己仍登记在表里时才删除，且 epoch 已变、不会回写缓存。
+      this.quotaInFlight.delete(normalized);
       return;
     }
     for (const key of this.quotaCache.keys()) {
