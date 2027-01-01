@@ -199,7 +199,7 @@ test("handleBotGroupRoute 认证保护、/botgroups 与 /api/botgroups 路由兼
     const body = timelineResp?.body as Record<string, unknown>;
     assert.ok(Array.isArray(body.messages) && body.messages.length >= 2);
   } finally {
-    service.dispose();
+    await service.dispose();
     await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
@@ -450,7 +450,7 @@ test("handleBotGroupGitRoute 暴露 6 个只读 Git 端点并绑定隔离 worktr
       );
       assert.equal(forbiddenRes?.status, 403);
     } finally {
-      service.dispose();
+      await service.dispose();
     }
   } finally {
     await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
@@ -620,13 +620,13 @@ test("handleBotGroupRoute 定向拍板 replyToAskSeq 幂等短路与 POST /asks/
     );
     assert.equal(missingDismiss?.status, 404);
   } finally {
-    service.dispose();
+    await service.dispose();
     await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
 test("群消息幂等：慢路由并发合并、回执丢失、跨进程重放、旧端和真实失败重试", { timeout: 15000 }, async t => {
-  const dir = await fs.mkdtemp(path.resolve(".test-bg-dedupe-"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rcodex-bg-dedupe-"));
   const taskBotStore = new TaskBotStore(dir);
   const store = new BotGroupStore(dir);
   await taskBotStore.ensureRoot();
@@ -654,7 +654,7 @@ test("群消息幂等：慢路由并发合并、回执丢失、跨进程重放�
   t.after(async () => {
     release();
     await service.waitForIdle();
-    service.dispose();
+    await service.dispose();
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
   const group = await service.createGroup({ name: "发送幂等",
@@ -699,7 +699,7 @@ test("群消息幂等：慢路由并发合并、回执丢失、跨进程重放�
     assert.equal(starts,1);
   };
   await replay();
-  service.dispose();
+  await service.dispose();
   service = create();
   await replay();
   for (const patch of [{mentions:["dev"]},{deliveryMode:"queue"},{attachments:[{id:"a"}]},{replyToSeq:1},{interrupt:true}])

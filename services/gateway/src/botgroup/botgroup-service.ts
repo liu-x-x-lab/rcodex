@@ -1557,11 +1557,11 @@ export class BotGroupService {
     this.memberAbortControllers.clear();
   }
 
-  dispose(): void {
+  dispose(): Promise<void> {
     this.deliveryCoordinator.dispose();
     this.todos.scheduler.dispose();
     this.unsubscribeSessionEvents();
-    this.taskBoardStore.dispose();
+    const pendingBoardWrites = this.taskBoardStore.dispose();
     this.interrupts.dispose();
     this.beginShutdown();
     for (const timer of this.liveThrottleTimers.values()) {
@@ -1572,6 +1572,7 @@ export class BotGroupService {
     this.deferredFailedPush.clear();
     this.pendingPushAsks.clear();
     this.liveStreamStore.dispose();
+    return pendingBoardWrites;
   }
 
   /** 判断当前底层 gateway_restart 中断是否精确属于尚未过期的计划内自重启任务。 */

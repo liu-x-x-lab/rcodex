@@ -628,7 +628,7 @@ class _LeaderboardRankPill extends StatelessWidget {
         fit: BoxFit.scaleDown,
         child: compact
             ? Text(
-                '#$rank',
+                context.tr('#$rank'),
                 maxLines: 1,
                 softWrap: false,
                 style: baseStyle.copyWith(fontWeight: FontWeight.w700),

@@ -26,6 +26,7 @@ test("T09–11 结构化单目标，禁止推断、越权、复合意图",()=>{
 
 import { mkdtemp,rm } from "node:fs/promises";
 import {resolve} from "node:path";
+import {tmpdir} from "node:os";
 import {BotGroupService} from "./botgroup/botgroup-service.js";
 import {BotGroupStore} from "./botgroup/botgroup-store.js";
 import {TaskBotStore} from "./taskbot-store.js";
@@ -34,7 +35,7 @@ import {BotGroupActionToolRouteService} from "./botgroup/botgroup-action-tool-ro
 import {handleBotGroupRoute} from "./botgroup/botgroup-route.js";
 
 for(const fault of ["正常","默认启用","撤卡","发卡中断","非直达","非直达再发卡","非直达中断","写决定后","消息后","占位中断","入队前","旧客户端","修订","在途修订","忙碌排队","排队取消","排队停用"]) test("T02 T08 T09 T10 T15 T16 T22 受控交棒与恢复 "+fault,async t=>{
-  const dir=await mkdtemp(resolve(".review-"));
+  const dir=await mkdtemp(resolve(tmpdir(), "rcodex-review-"));
   const store=new BotGroupStore(dir);
   const taskBotStore=new TaskBotStore(dir);
   await store.ensureRoot();
@@ -397,7 +398,7 @@ test("v2 policyStamp 仅绑定主体权限并兼容历史无前缀 stamp", () =>
 });
 
 test("细分错误子码透出 reason 与可读提示，并对齐服务端选项首尾空白", async (t) => {
-  const dir = await mkdtemp(resolve(".review-reasons-"));
+  const dir = await mkdtemp(resolve(tmpdir(), "rcodex-review-reasons-"));
   const store = new BotGroupStore(dir);
   const taskBotStore = new TaskBotStore(dir);
   await store.ensureRoot();
@@ -518,7 +519,7 @@ test("细分错误子码透出 reason 与可读提示，并对齐服务端选项
 });
 
 test("异步 deliverables 超时后直达拍板卡不回填且仍可正常确认", async (t) => {
-  const dir = await mkdtemp(resolve(".review-async-deliv-"));
+  const dir = await mkdtemp(resolve(tmpdir(), "rcodex-review-async-deliv-"));
   const store = new BotGroupStore(dir);
   const taskBotStore = new TaskBotStore(dir);
   await store.ensureRoot();
@@ -638,7 +639,7 @@ test("异步 deliverables 超时后直达拍板卡不回填且仍可正常确认
 });
 
 test("T03 修复验证：预检拦截 review_target_is_author（409 可重试不耗名额），动态复验失败保留 QA 正文且不置 waiting_user", async (t) => {
-  const dir = await mkdtemp(resolve(".review-p0-t03-"));
+  const dir = await mkdtemp(resolve(tmpdir(), "rcodex-review-p0-t03-"));
   const store = new BotGroupStore(dir);
   const taskBotStore = new TaskBotStore(dir);
   await store.ensureRoot();
@@ -832,7 +833,7 @@ test("T03 修复验证：预检拦截 review_target_is_author（409 可重试不
 });
 
 test("T01 连续 9 轮普通交接自动流转（QA 9 次、UI 9 次、内部确认卡 0 张、无第 10 轮）", async (t) => {
-  const dir = await mkdtemp(resolve(".review-t01-9rounds-"));
+  const dir = await mkdtemp(resolve(tmpdir(), "rcodex-review-t01-9rounds-"));
   const store = new BotGroupStore(dir);
   const taskBotStore = new TaskBotStore(dir);
   await store.ensureRoot();
@@ -923,7 +924,7 @@ test("T01 连续 9 轮普通交接自动流转（QA 9 次、UI 9 次、内部确
 });
 
 test("T02 第 2 轮 P1 普通退回原作者修复并复审通过，UI 仅收修复版且内部拍板 0 次", async (t) => {
-  const dir = await mkdtemp(resolve(".review-t02-rework-"));
+  const dir = await mkdtemp(resolve(tmpdir(), "rcodex-review-t02-rework-"));
   const store = new BotGroupStore(dir);
   const taskBotStore = new TaskBotStore(dir);
   await store.ensureRoot();
