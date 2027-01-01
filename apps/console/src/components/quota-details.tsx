@@ -17,8 +17,7 @@ import { clampQuotaPercent, getRemainingQuotaVariant } from "@/lib/quota-meter"
 import {
   activeFirstQuotaItems, formatQuotaCheckedAgo, formatQuotaMoney, formatQuotaResetTime,
   getQuotaCacheState, getQuotaItemKey, quotaItemError, resolveAntigravityBucketLabel, resolveQuotaAccountDisplay,
-  resolveQuotaEntitlementBadge, resolveRateLimitWindowLabel, sortAntigravityQuotaBuckets,
-} from "@/lib/quota-summary"
+  resolveQuotaEntitlementBadge, resolveRateLimitWindowLabel, sortAntigravityQuotaBuckets, scopeQuotaItems } from "@/lib/quota-summary"
 import type { useQuotaSummary } from "@/lib/use-quota-summary"
 import { cn } from "@/lib/utils"
 
@@ -93,7 +92,7 @@ export function QuotaDetails({ quota, selectedProviderId }: {
 }) {
   const { items, loading, error, load } = quota
   const { isEnglish } = useI18n()
-  const visible = React.useMemo(() => activeFirstQuotaItems(items), [items])
+  const visible = React.useMemo(() => scopeQuotaItems(activeFirstQuotaItems(items), selectedProviderId), [items, selectedProviderId])
   const counts = {
     antigravityCount: visible.filter(item => item.kind === "antigravity").length,
     codexCount: visible.filter(item => item.kind === "rate-limits").length,

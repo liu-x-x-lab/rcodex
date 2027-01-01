@@ -1896,6 +1896,7 @@ export const EN_EXACT_MESSAGES: Record<string, string> = {
   "读取提交历史失败": "Failed to load commit history",
   "读取提交文件失败": "Failed to load commit files",
   "查看全部": "Review all",
+  "显示全部渠道": "Show all providers",
 
   // ===== 协作子 Agent =====
   "协作子 Agent": "Subagents",

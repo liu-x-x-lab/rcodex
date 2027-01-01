@@ -71,6 +71,7 @@ export function StatusBarUsageArea({ enabled = true, quota, refreshRef }: { enab
   const { isEnglish } = useI18n()
   const chips = React.useMemo(() => buildQuotaStatusChips(items, isEnglish), [items, isEnglish])
   const visible = React.useMemo(() => prioritizeQuotaChips(chips, max), [chips, max])
+  const selectedChip = selectedProviderId ? chips.find(chip => chip.providerId === selectedProviderId) : undefined
   React.useLayoutEffect(() => {
     layoutRef.current = layout
   }, [layout])
@@ -155,7 +156,7 @@ export function StatusBarUsageArea({ enabled = true, quota, refreshRef }: { enab
       </div>
     </div>
     <PopoverContent side="top" align="start" sideOffset={6} className={quotaPopoverClass}>
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5"><div className="flex items-center gap-2 text-xs font-semibold">模型额度 {loading && <><Spinner className="size-2.5" /><span className="text-[11px] font-normal text-muted-foreground">同步中</span></>}</div><Button size="xs" variant="ghost" disabled={loading} onClick={() => load(true)} className="gap-1"><RefreshCwIcon className={loading ? "size-3 animate-spin" : "size-3"} />刷新</Button></div>
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5"><div className="flex min-w-0 items-center gap-2 text-xs font-semibold"><span className="truncate">{selectedChip ? selectedChip.label : "模型额度"}</span>{selectedChip && <Button size="xs" variant="ghost" className="h-5 px-1.5 text-[11px] font-normal text-muted-foreground" onClick={() => setSelectedProviderId(undefined)}>显示全部渠道</Button>} {loading && <><Spinner className="size-2.5" /><span className="text-[11px] font-normal text-muted-foreground">同步中</span></>}</div><Button size="xs" variant="ghost" disabled={loading} onClick={() => load(true)} className="gap-1"><RefreshCwIcon className={loading ? "size-3 animate-spin" : "size-3"} />刷新</Button></div>
       <QuotaDetails quota={quota} selectedProviderId={selectedProviderId} />
       <span className="sr-only" aria-live="polite">{loading ? "正在同步额度" : "额度已更新"}</span>
     </PopoverContent>

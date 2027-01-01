@@ -103,6 +103,12 @@ export function isVisibleQuotaItem(item: QuotaSummaryItem): boolean {
   return false
 }
 
+/** 从状态栏点某个渠道时只列该渠道的账号；渠道已不在列表里（如刚被移除）就退回全部。 */
+export function scopeQuotaItems<T extends Pick<QuotaSummaryItem, "providerId">>(items: T[], providerId?: string): T[] {
+  const scoped = providerId ? items.filter(item => item.providerId === providerId) : []
+  return scoped.length ? scoped : items
+}
+
 /** 过滤无效条目并按 `${providerId}:${accountId ?? "default"}` 去重，避免 React 渲染键冲突错位。 */
 export function buildVisibleQuotaItems(items: QuotaSummaryItem[] | null): QuotaSummaryItem[] {
   if (!items) return []

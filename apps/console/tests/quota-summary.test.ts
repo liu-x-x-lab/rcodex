@@ -21,6 +21,7 @@ import {
   resolveCodexResetCreditsAvailable,
   resolveQuotaAccountDisplay,
   resolveRateLimitWindowLabel,
+  scopeQuotaItems,
 } from "../src/lib/quota-summary.ts"
 import type { QuotaSummaryItem } from "../src/lib/platform-api.ts"
 
@@ -560,4 +561,14 @@ test("切换节点同时取消全量与两条独立请求，迟到回包不再�
   assert.equal(controller.getSnapshot(), before)
   controller.load(true)
   assert.equal(calls.length, 4)
+})
+
+test("状态栏点某个渠道时只列该渠道的账号，渠道不存在时列全部", () => {
+  const items = [
+    { providerId: "claude", accountId: "a" }, { providerId: "agy", accountId: "x" },
+    { providerId: "claude", accountId: "b" }, { providerId: "agy", accountId: "y" },
+  ]
+  assert.deepEqual(scopeQuotaItems(items, "agy").map(item => item.accountId), ["x", "y"])
+  assert.equal(scopeQuotaItems(items, "gone").length, 4)
+  assert.equal(scopeQuotaItems(items).length, 4)
 })
