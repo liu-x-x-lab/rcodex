@@ -24,6 +24,8 @@ import {
   resolveTaskPrimaryJump,
   shouldShedFlowGpuLoad,
   summarizeTaskParticipants,
+  BoardClock,
+  resumeFailure,
   boardDuty,
   boardProgress,
   matchesBoardTask,
@@ -587,18 +589,32 @@ test("formatShortBotLabel 精确提取短昵称且看板/流向图遵循 shadcn 
   )
 })
 
+test("看板版本跨重启拒绝旧进程、同进程迟到响应及旧版时间戳倒灌", () => {
+  const clock = new BoardClock()
+  assert.ok(clock.accept({ generatedAt: "2026-12-06" }))
+  assert.ok(!clock.accept({ generatedAt: "2026-12-05" }))
+  assert.ok(clock.accept({ serverBootId: "a", boardVersion: 9 }))
+  assert.ok(!clock.accept({ serverBootId: "a", boardVersion: 8 }))
+  assert.ok(clock.accept({ serverBootId: "b", boardVersion: 0 }))
+  assert.ok(!clock.accept({ serverBootId: "a", boardVersion: 10 }))
+  assert.ok(resumeFailure("botgroup_not_found").missing)
+  assert.match(resumeFailure("botgroup_task_waiting_user").message, /拍板/)
+  assert.doesNotMatch(resumeFailure("HTTP 500").message, /HTTP/)
+})
+
 test("看板请求生命周期", async (t) => {
   const { GlobalRegistrator } = await import("@happy-dom/global-registrator")
   const { act, createElement } = await import("react")
   const { createServer } = await import("vite")
-  GlobalRegistrator.register()
-  Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
+  const { default: react } = await import("@vitejs/plugin-react")
   const server = await createServer({
-    configFile: false,
+    configFile: false, plugins: [react()],
     resolve: { alias: { "@": path.join(CONSOLE_ROOT, "src") } },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
+  GlobalRegistrator.register()
+  Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
   const { createRoot } = await import("react-dom/client")
   const root = createRoot(document.createElement("div"))
   t.after(async () => {
@@ -607,6 +623,9 @@ test("看板请求生命周期", async (t) => {
     Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT")
     await GlobalRegistrator.unregister()
   })
+  const { consoleRealtime } = await server.ssrLoadModule("/src/lib/console-realtime.ts")
+  let emit!: (msg: unknown) => void
+  consoleRealtime.subscribe = (fn: typeof emit) => { emit = fn; return () => {} }
   const { useTaskBoardData } = await server.ssrLoadModule(
     "/src/components/task-board/use-task-board-data.ts"
   )
@@ -614,7 +633,7 @@ test("看板请求生命周期", async (t) => {
   const reads: {
     signal: AbortSignal
     groupId: string
-    resolve: (value: string) => void
+    resolve: (value: unknown) => void
   }[] = []
   gatewayApi.getTaskBoard = ({
     signal,
@@ -623,7 +642,7 @@ test("看板请求生命周期", async (t) => {
     signal: AbortSignal
     groupId: string
   }) =>
-    new Promise<string>((resolve) => reads.push({ signal, groupId, resolve }))
+    new Promise<unknown>((resolve) => reads.push({ signal, groupId, resolve }))
   let tick!: () => void
   window.setInterval = (fn, ms) => {
     assert.equal(ms, 10_000)
@@ -708,8 +727,71 @@ test("看板请求生命周期", async (t) => {
     assert.equal(board.data, "fourth")
     assert.equal(board.loading, false)
     await background()
-    await act(() => root.unmount())
+    await render("five")
     assert.ok(reads[8].signal.aborted)
+  })
+
+  await t.test("群续聊信号在途合并补刷，继续单卡锁及冲突、失败不假迁", async () => {
+    const task = makeTask({ id: "card", groupId: "five", title: "中断", effectiveStatus: "attention", canResume: true })
+    const snap = (boardVersion: number) => ({ tasks: [task], serverBootId: "boot", boardVersion })
+    const send = () => emit({ type: "botgroup-update", payload: { ...snap(2), reason: "task_board_changed", groupId: "five" } })
+    send()
+    send()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+    assert.equal(reads.length, 10)
+    await act(async () => reads[9].resolve(snap(1)))
+    assert.equal(reads.length, 11)
+    assert.equal(board.data, "fourth")
+    await act(async () => reads[10].resolve(snap(2)))
+    let calls = 0
+    let finish!: (value: unknown) => void
+    gatewayApi.resumeTaskBoardTask = () => {
+      calls++
+      return new Promise(resolve => { finish = resolve })
+    }
+    await act(async () => {
+      void board.resume.run({ ...task, canResume: undefined })
+      void board.resume.run(task)
+      void board.resume.run(task)
+    })
+    assert.equal(calls, 1)
+    assert.ok(board.resume.busy.has(task.id))
+    assert.ok(!board.resume.busy.has("other"))
+    assert.equal(board.data.tasks[0].effectiveStatus, "attention")
+    const running = { ...task, canResume: false, effectiveStatus: "running" }
+    await act(async () => finish({ ...snap(3), task: running }))
+    assert.equal(board.data.tasks[0].canResume, false)
+    await act(async () => reads[11].resolve(snap(2)))
+    assert.equal(board.data.tasks[0].effectiveStatus, "running")
+    const { GatewayApiError } = await server.ssrLoadModule("/src/lib/gateway-api.ts")
+    await act(async () => { void board.refresh(false) })
+    await act(async () => reads[12].resolve(snap(4)))
+    gatewayApi.resumeTaskBoardTask = async () => { throw new GatewayApiError("err", 400, "botgroup_task_waiting_user") }
+    await act(async () => board.resume.run(task, undefined, true))
+    assert.match(board.resume.failures.get(task.id).message, /拍板/)
+    assert.equal(board.data.tasks[0].effectiveStatus, "attention")
+    gatewayApi.resumeTaskBoardTask = async () => {
+      throw new GatewayApiError("err", 409, "botgroup_task_already_running", { ...snap(5), task: running })
+    }
+    await act(async () => board.resume.run(task, undefined, true))
+    assert.equal(board.data.tasks[0].effectiveStatus, "running")
+    assert.equal(board.resume.failures.size, 0)
+    assert.equal(board.resume.busy.size, 0)
+  })
+
+  await t.test("仅显式授权展示继续按钮，提交时保留局部禁用态", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server")
+    const { ResumeButton } = await server.ssrLoadModule("/src/components/task-board/task-board-cards.tsx")
+    const render = (canResume?: boolean, busy = false) => renderToStaticMarkup(createElement(ResumeButton, {
+      task: makeTask({ id: "one", title: "续跑", effectiveStatus: "attention", canResume }),
+      resume: { busy: new Set(busy ? ["one"] : ["other"]) },
+    }))
+    assert.equal(render(), "")
+    assert.equal(render(false), "")
+    assert.match(render(true), /继续任务：续跑/)
+    assert.doesNotMatch(render(true), /disabled/)
+    assert.match(render(true, true), /继续中…/)
+    assert.match(render(true, true), /disabled/)
   })
 })
 
