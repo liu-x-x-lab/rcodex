@@ -1,4 +1,4 @@
-import { getCachedEntrySearchView } from "./local-search-view.js";
+import { characterMasks, getCachedEntrySearchView } from "./local-search-view.js";
 import { NativeSessionBuffer } from "./native-session-buffer.js";
 import { OpenVikingModelConfigService } from "./openviking-model-config-service.js";
 import { redactSecrets } from "./openviking-admin-client.js";
@@ -215,6 +215,13 @@ export function searchLocalScopedEntries(
   const nowMs = Date.now();
   const { queryLower, queryPaths, queryTokens } = extractLocalQuerySignals(cleanQuery, opts?.targetPaths);
   const checkPaths = queryPaths.length > 0 || queryLower.includes("/");
+  // 子串命中的首字符必在原查询中，目录前缀命中的首字符必与规范化路径相同。
+  const queryMask = characterMasks(queryLower);
+  let pathMask = checkPaths ? queryMask.lowerMask | queryMask.upperMask : 0;
+  for (const qp of queryPaths) pathMask |= 1 << (qp.charCodeAt(0) & 31);
+  const tokenMasks = queryTokens.map(t => characterMasks(t));
+  const lower = tokenMasks.map(m => m.lowerMask);
+  const upper = tokenMasks.map(m => m.upperMask);
   const tokenCount = queryTokens.length;
   const scored: Array<{ hit: MemoryHit; exactPathHit: boolean; updatedAt: string }> = [];
   let anyExactPathHit = false;
@@ -224,11 +231,10 @@ export function searchLocalScopedEntries(
     if (entry.status === "forgotten" || entry.status === "superseded") continue;
     if (opts?.excludeStale && entry.status === "stale") continue;
     if (opts?.scope && entry.scope !== opts.scope) continue;
-    if (isNoisyRecallUri(entry.uri)) continue;
 
     const view = getCachedEntrySearchView(entry);
     let exactPathHit = false;
-    if (checkPaths && view.relatedPaths.length > 0) {
+    if ((pathMask & view.pathInitials) !== 0) {
       for (let pi = 0; pi < view.relatedPaths.length; pi += 1) {
         const cleanPath = view.relatedPaths[pi]!;
         if (queryLower.includes(cleanPath)) {
@@ -253,6 +259,8 @@ export function searchLocalScopedEntries(
     if (tokenCount > 0) {
       let matched = 0;
       for (let i = 0; i < tokenCount; i += 1) {
+        if ((view.lowerMask & lower[i]!) !== lower[i]! ||
+            (view.upperMask & upper[i]!) !== upper[i]!) continue;
         const tok = queryTokens[i]!;
         if (view.title.includes(tok) || view.abstract.includes(tok)) {
           matched += 1;
@@ -267,6 +275,7 @@ export function searchLocalScopedEntries(
       continue;
     }
 
+    if (isNoisyRecallUri(entry.uri)) continue;
     const kindBoost =
       entry.kind === "decision" || entry.kind === "pitfall" || entry.kind === "rule" ? 0.08 : 0;
     let score = Math.min(1, (exactPathHit ? 0.55 : 0) + tokenScore + kindBoost);
