@@ -35,6 +35,13 @@ extension _BoardPopover on _BoardState {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (task != null && item == null)
+                      DesktopBadge(
+                        task.status == BoardStatus.attention
+                            ? attentionLabel(task.reason)
+                            : task.status.label,
+                        tone: _tone(task.status),
+                      ),
                     icon(
                       DesktopGlyph.close,
                       '关闭详情',
@@ -96,6 +103,10 @@ extension _BoardPopover on _BoardState {
         .where((row) => row.groupId == task.groupId && row.id == task.mergeId)
         .firstOrNull;
     final targets = mergeTargets(task, tasks);
+    final busy = _resuming.contains(task.id);
+    final failure = _resumeError;
+    final danger = tokens.semantic(DesktopTone.danger);
+    final height = MediaQuery.sizeOf(context).width < 400 ? 28.0 : 32.0;
     return [
       SelectableText(
         task.fullTitle.isEmpty ? task.title : task.fullTitle,
@@ -106,22 +117,62 @@ extension _BoardPopover on _BoardState {
       if (task.summary.isNotEmpty) SelectableText(task.summary),
       if (task.artifact.isNotEmpty) SelectableText(task.artifact),
       const SizedBox(height: 8),
+      if (failure != null)
+        Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: danger.soft,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                failure.message,
+                style: DesktopType.caption.copyWith(color: danger.foreground),
+              ),
+              if (!failure.missing)
+                button('打开会话 ↗', () => _openConversation(task)),
+            ],
+          ),
+        ),
+      if (task.canResume) ...[
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            resumeButton(task, detail: true),
+            if (failure == null)
+              DesktopButton(
+                height: height,
+                kind: DesktopButtonKind.secondary,
+                onPressed: () => _openConversation(task),
+                child: const Text('查看会话 ↗'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+      ],
       Wrap(
         spacing: 4,
         runSpacing: 4,
         children: [
           if (task.status != BoardStatus.done)
-            button('标为完成', () => mutate(task, TaskAction.markDone))
+            button(
+              task.canResume ? '仅标看板完成' : '标为完成',
+              busy ? null : () => mutate(task, TaskAction.markDone),
+            )
           else
             button('重新打开', () => mutate(task, TaskAction.reopen)),
-          button('忽略', () => mutate(task, TaskAction.ignore)),
+          button('忽略', busy ? null : () => mutate(task, TaskAction.ignore)),
           if (targets.isNotEmpty)
             button(
               '合并',
-              () => update(() => picking = !picking),
+              busy ? null : () => update(() => picking = !picking),
               active: picking,
             ),
-          button('跳至原消息', () => jump(task)),
+          if (!task.canResume) button('跳至原消息', () => jump(task)),
         ],
       ),
       if (picking) ...[
@@ -129,7 +180,7 @@ extension _BoardPopover on _BoardState {
         const Text('选择要并入的主线需求'),
         for (final target in targets)
           DesktopButton(
-            onPressed: writing
+            onPressed: writing || busy || _resuming.contains(target.id)
                 ? null
                 : () => write(
                     () => widget.data.api.createTaskBoardMerge(
@@ -165,13 +216,15 @@ extension _BoardPopover on _BoardState {
               if (row.id != merge.primary)
                 button(
                   '移出分支',
-                  () => write(
-                    () => widget.data.api.deleteTaskBoardMerge(
-                      widget.data.endpoint,
-                      merge,
-                      taskId: row.id,
-                    ),
-                  ),
+                  busy || _resuming.contains(row.id)
+                      ? null
+                      : () => write(
+                          () => widget.data.api.deleteTaskBoardMerge(
+                            widget.data.endpoint,
+                            merge,
+                            taskId: row.id,
+                          ),
+                        ),
                 )
               else
                 const DesktopBadge('主线'),
@@ -179,12 +232,14 @@ extension _BoardPopover on _BoardState {
           ),
         button(
           '解除合并',
-          () => write(
-            () => widget.data.api.deleteTaskBoardMerge(
-              widget.data.endpoint,
-              merge,
-            ),
-          ),
+          busy
+              ? null
+              : () => write(
+                  () => widget.data.api.deleteTaskBoardMerge(
+                    widget.data.endpoint,
+                    merge,
+                  ),
+                ),
         ),
       ],
       if (task.steps.isNotEmpty) ...[
