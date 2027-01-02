@@ -325,11 +325,19 @@ class _BoardState extends State<DesktopTaskBoard> {
       lanes = buildTaskBoardLaneUnits(tasks, result.merges);
       final old = selected;
       if (old != null) {
-        selected = tasks
+        final next = tasks
             .where((task) => task.groupId == old.groupId && task.id == old.id)
             .firstOrNull;
-        if (selected?.canResume != true) _resumeError = null;
-        step = selected?.steps.where((item) => item.id == step?.id).firstOrNull;
+        // 保留失败浮窗的定位信息，操作权限只看当前快照。
+        if (next == null &&
+            _resumeError == null &&
+            !_resuming.contains(old.id)) {
+          closeDetails();
+        } else {
+          selected = next ?? old;
+          if (next?.status == BoardStatus.running) _resumeError = null;
+          step = next?.steps.where((item) => item.id == step?.id).firstOrNull;
+        }
       }
     } catch (failure) {
       if (mounted && ticket == epoch) error = boardError(failure);

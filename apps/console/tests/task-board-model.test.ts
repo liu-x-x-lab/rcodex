@@ -779,6 +779,69 @@ test("看板请求生命周期", async (t) => {
     assert.equal(board.resume.busy.size, 0)
   })
 
+  await t.test("详情继续失败后刷新待拍板或移除任务仍保留错误，运行后清除", async () => {
+    const { GatewayApiError } = await server.ssrLoadModule("/src/lib/gateway-api.ts")
+    const { TaskBoardDetailPopover } = await server.ssrLoadModule(
+      "/src/components/task-board/task-board-popover.tsx"
+    )
+    const task = makeTask({
+      id: "detail", title: "中断", effectiveStatus: "attention", canResume: true,
+    })
+    const anchorEl = document.body.appendChild(document.createElement("button"))
+    const target = { kind: "task", task, anchorEl }
+    function Detail() {
+      board = useTaskBoardData({ active: true, groupId: task.groupId, range: "today" })
+      return createElement(TaskBoardDetailPopover, {
+        target, allTasks: board.data?.tasks ?? [], resume: board.resume,
+        onOpenChange: () => {},
+      })
+    }
+    let version = 0
+    const respond = async (tasks: BotGroupBoardTask[]) => {
+      await act(async () => reads.at(-1)!.resolve({
+        tasks, serverBootId: "detail-boot", boardVersion: ++version,
+      }))
+      assert.equal(board.data.boardVersion, version)
+    }
+    const refresh = async (tasks: BotGroupBoardTask[]) => {
+      await act(async () => { void board.refresh(false) })
+      await respond(tasks)
+    }
+    const popup = () => document.querySelector('[data-slot="popover-content"]')!
+    const submit = async (status: number, code: string) => {
+      gatewayApi.resumeTaskBoardTask = async () => {
+        throw new GatewayApiError("err", status, code)
+      }
+      const before = reads.length
+      await act(async () => popup().querySelector<HTMLButtonElement>(".tb-resume")!.click())
+      assert.equal(reads.length, before + 1)
+    }
+    await act(async () => root.render(createElement(Detail)))
+    await respond([task])
+    await submit(400, "botgroup_task_waiting_user")
+    const waiting = { ...task, canResume: false, attentionReason: "waiting_user" as const }
+    await respond([waiting])
+    assert.match(popup().querySelector('[role="alert"]')?.textContent ?? "", /还有待拍板事项，请先在会话中确认/)
+    assert.match(popup().textContent ?? "", /打开会话/)
+    assert.equal(popup().querySelector(".tb-resume"), null)
+    await refresh([{ ...task, effectiveStatus: "running", canResume: false }])
+    assert.match(popup().textContent ?? "", /进行中/)
+    assert.equal(popup().querySelector('[role="alert"]'), null)
+    assert.equal(board.resume.failures.size, 0)
+    await refresh([task])
+    await submit(403, "botgroup_task_resume_forbidden")
+    await respond([{ ...task, canResume: false }])
+    assert.match(popup().querySelector('[role="alert"]')?.textContent ?? "", /权限受限/)
+    assert.equal(popup().querySelector(".tb-resume"), null)
+    await refresh([task])
+    await submit(404, "botgroup_not_found")
+    await respond([])
+    assert.equal(popup().querySelector('[role="alert"]')?.textContent, "原会话已不存在，无法继续")
+    assert.equal(popup().querySelector("button, a"), null)
+    await act(async () => root.render(null))
+    anchorEl.remove()
+  })
+
   await t.test("仅显式授权展示继续按钮，提交时保留局部禁用态", async () => {
     const { renderToStaticMarkup } = await import("react-dom/server")
     const { ResumeButton } = await server.ssrLoadModule("/src/components/task-board/task-board-cards.tsx")

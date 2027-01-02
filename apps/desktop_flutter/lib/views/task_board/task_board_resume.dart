@@ -95,8 +95,10 @@ extension _BoardResume on _BoardState {
     } catch (error) {
       if (!mounted || ticket != scope || !widget.foreground) return;
       final failure = _resumeFailure(error);
-      if (inline && selected?.id == task.id && selected?.canResume == true) {
-        update(() => _resumeError = failure);
+      if (inline && selected?.id == task.id && step == null) {
+        if (selected?.status != BoardStatus.running) {
+          update(() => _resumeError = failure);
+        }
       } else {
         _dismissResume = DesktopToastHost.show(
           context,

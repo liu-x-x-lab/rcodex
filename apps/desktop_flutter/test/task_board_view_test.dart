@@ -257,15 +257,99 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('继续失败刷新为待拍板保留行内错误，转为进行中后清除', (tester) async {
+    var reads = 0;
+    final data = DesktopData(
+      endpoint,
+      api: mock((request) {
+        if (request.method == 'POST') {
+          return http.Response('{"error":"botgroup_task_waiting_user"}', 400);
+        }
+        reads++;
+        return {
+          'ok': true,
+          'tasks': [
+            if (reads == 2)
+              {
+                ...resumable('a'),
+                'canResume': false,
+                'attentionReason': 'waiting_user',
+              }
+            else
+              resumable('a', running: reads > 2),
+          ],
+        };
+      }),
+    );
+    await tester.pumpWidget(app(data, drawer: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('a'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续').last);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(find.text('还有待拍板事项，请先在会话中确认'), findsOneWidget);
+    expect(find.text('打开会话 ↗'), findsOneWidget);
+    expect(find.text('跳至原消息'), findsNothing);
+    expect(find.text('继续'), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    expect(find.byTooltip('关闭详情'), findsOneWidget);
+    expect(find.text('进行中'), findsNWidgets(2));
+    expect(find.text('还有待拍板事项，请先在会话中确认'), findsNothing);
+    expect(find.text('打开会话 ↗'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('权限变化先于 403 响应时，浮窗仍保留权限提示', (tester) async {
+    final post = Completer<Object>();
+    var blocked = false;
+    final data = DesktopData(
+      endpoint,
+      api: mock((request) {
+        if (request.method == 'POST') return post.future;
+        return {
+          'ok': true,
+          'tasks': [
+            {...resumable('a'), 'canResume': !blocked},
+          ],
+        };
+      }),
+    );
+    await tester.pumpWidget(app(data, drawer: true, reduceMotion: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('a'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续').last);
+    await tester.pump();
+    blocked = true;
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('继续中…'), findsNothing);
+    post.complete(
+      http.Response('{"error":"botgroup_task_resume_forbidden"}', 403),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('权限受限，请先在会话中检查权限与工作目录'), findsOneWidget);
+    expect(find.text('打开会话 ↗'), findsOneWidget);
+    expect(find.text('跳至原消息'), findsNothing);
+    expect(find.text('继续'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('原群缺失不显示无效跳转，汇总重试由服务端决定', (tester) async {
+    var reads = 0;
     final data = DesktopData(
       endpoint,
       api: mock((request) {
         if (request.method == 'GET') {
+          reads++;
           return {
             'ok': true,
             'tasks': [
-              {...resumable('summary'), 'resumeStrategy': 'retry_synthesis'},
+              if (reads == 1)
+                {...resumable('summary'), 'resumeStrategy': 'retry_synthesis'},
             ],
           };
         }
@@ -279,10 +363,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('继续').last);
     await tester.pumpAndSettle();
+    expect(reads, 2);
     expect(find.text('原会话已不存在，无法继续'), findsOneWidget);
+    for (final label in ['继续', '跳至原消息', '标为完成', '仅标看板完成', '忽略', '合并']) {
+      expect(find.text(label), findsNothing);
+    }
     expect(find.text('打开会话 ↗'), findsNothing);
     expect(find.text('查看会话 ↗'), findsNothing);
     expect(find.byTooltip('关闭详情'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('原会话已不存在，无法继续'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -58,6 +58,15 @@ export type TaskBoardPopoverTarget =
       allTasks: BotGroupBoardTask[]
     }
 
+function ResumeAlert({ message, children }: React.PropsWithChildren<{ message: string }>) {
+  return (
+    <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-1 rounded-[10px] bg-destructive-soft px-2.5 py-2 text-xs text-destructive-foreground">
+      {message}
+      {children}
+    </div>
+  )
+}
+
 function getStatusBadgeProps(task: BotGroupBoardTask): {
   label: string
   variant: "warning" | "danger" | "info" | "success" | "default"
@@ -140,10 +149,22 @@ export function TaskBoardDetailPopover({
     setSettlingSingle(false)
   }, [target])
 
+  const taskId = target?.kind === "task" ? target.task.id : undefined
+  const currentTask = target?.kind === "task"
+    ? allTasks.find(item => item.id === taskId && item.groupId === target.task.groupId)
+    : undefined
   const clearFailure = resume?.clear
+  const running = currentTask?.effectiveStatus === "running"
+  const lastFailure = taskId ? resume?.failures.get(taskId) : undefined
+  const failure = running ? undefined : lastFailure
   React.useEffect(() => {
-    if (target?.kind === "task") clearFailure?.(target.task.id)
-  }, [target, clearFailure])
+    if (!taskId) return
+    clearFailure?.(taskId)
+    return () => clearFailure?.(taskId)
+  }, [taskId, clearFailure])
+  React.useEffect(() => {
+    if (taskId && running && lastFailure) clearFailure?.(taskId)
+  }, [taskId, running, lastFailure, clearFailure])
 
   if (!target) return null
 
@@ -159,9 +180,13 @@ export function TaskBoardDetailPopover({
         className="w-[min(340px,calc(100vw-24px))] gap-2.5 rounded-[var(--radius-xl)] p-3 text-sm text-popover-foreground"
       >
         {target.kind === "task" && (() => {
-          const task = allTasks.find(item => item.id === target.task.id && item.groupId === target.task.groupId)
-          if (!task) return <span>任务已移出当前看板</span>
-          const failure = task.canResume === true ? resume?.failures.get(task.id) : undefined
+          const task = currentTask
+          // 刷新后的快照决定可用操作，刚失败的请求仍需向用户说明原因。
+          if (!task || failure?.missing) {
+            return failure
+              ? <ResumeAlert message={failure.message} />
+              : <span>任务已移出当前看板</span>
+          }
           const resumable = task.canResume === true && !!resume
           const statusBadge = getStatusBadgeProps(task)
           const mergeCandidates = getMergeablePrimaryTargets(task, allTasks)
@@ -329,13 +354,12 @@ export function TaskBoardDetailPopover({
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   {failure && (
-                    <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-1 rounded-[10px] bg-destructive-soft px-2.5 py-2 text-xs text-destructive-foreground">
-                      {failure.message}
-                      {!failure.missing && <Button size="xs" variant="ghost" onClick={() => {
+                    <ResumeAlert message={failure.message}>
+                      <Button size="xs" variant="ghost" onClick={() => {
                         onJumpToMessage(task.groupId, primaryJump.seq, primaryJump.fallbackSeq)
                         onOpenChange(false)
-                      }}>打开会话 ↗</Button>}
-                    </div>
+                      }}>打开会话 ↗</Button>
+                    </ResumeAlert>
                   )}
                   {resumable && (
                     <div className="flex w-full flex-wrap items-center gap-2">

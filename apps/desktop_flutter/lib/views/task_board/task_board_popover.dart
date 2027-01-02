@@ -6,6 +6,9 @@ extension _BoardPopover on _BoardState {
     final height = math.min(500.0, bounds.maxHeight - 16);
     final task = selected;
     final item = step;
+    final failure = _resumeError;
+    final unavailable =
+        task != null && (failure?.missing == true || !tasks.contains(task));
     return Positioned(
       left: anchor.dx.clamp(8, bounds.maxWidth - width - 8),
       top: anchor.dy.clamp(8, bounds.maxHeight - height - 8),
@@ -28,6 +31,8 @@ extension _BoardPopover on _BoardState {
                       child: Text(
                         ignored
                             ? '已忽略'
+                            : unavailable
+                            ? task.title
                             : item != null
                             ? '步骤详情'
                             : task?.groupName ?? '',
@@ -35,7 +40,7 @@ extension _BoardPopover on _BoardState {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (task != null && item == null)
+                    if (task != null && item == null && !unavailable)
                       DesktopBadge(
                         task.status == BoardStatus.attention
                             ? attentionLabel(task.reason)
@@ -67,7 +72,12 @@ extension _BoardPopover on _BoardState {
                       ],
                     ),
                 if (task != null) ...[
-                  if (item != null) ...[
+                  if (unavailable)
+                    if (failure != null)
+                      resumeAlert(failure.message)
+                    else
+                      const Text('正在确认任务状态…')
+                  else if (item != null) ...[
                     Row(
                       spacing: 6,
                       children: [
@@ -98,6 +108,28 @@ extension _BoardPopover on _BoardState {
     );
   }
 
+  Widget resumeAlert(String message, {BoardTask? task}) {
+    final danger = tokens.semantic(DesktopTone.danger);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: danger.soft,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            message,
+            style: DesktopType.caption.copyWith(color: danger.foreground),
+          ),
+          if (task != null) button('打开会话 ↗', () => _openConversation(task)),
+        ],
+      ),
+    );
+  }
+
   List<Widget> taskDetails(BoardTask task) {
     final merge = snapshot!.merges
         .where((row) => row.groupId == task.groupId && row.id == task.mergeId)
@@ -105,7 +137,6 @@ extension _BoardPopover on _BoardState {
     final targets = mergeTargets(task, tasks);
     final busy = _resuming.contains(task.id);
     final failure = _resumeError;
-    final danger = tokens.semantic(DesktopTone.danger);
     final height = MediaQuery.sizeOf(context).width < 400 ? 28.0 : 32.0;
     return [
       SelectableText(
@@ -117,26 +148,7 @@ extension _BoardPopover on _BoardState {
       if (task.summary.isNotEmpty) SelectableText(task.summary),
       if (task.artifact.isNotEmpty) SelectableText(task.artifact),
       const SizedBox(height: 8),
-      if (failure != null)
-        Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: danger.soft,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                failure.message,
-                style: DesktopType.caption.copyWith(color: danger.foreground),
-              ),
-              if (!failure.missing)
-                button('打开会话 ↗', () => _openConversation(task)),
-            ],
-          ),
-        ),
+      if (failure != null) resumeAlert(failure.message, task: task),
       if (task.canResume) ...[
         Wrap(
           spacing: 8,
@@ -172,7 +184,8 @@ extension _BoardPopover on _BoardState {
               busy ? null : () => update(() => picking = !picking),
               active: picking,
             ),
-          if (!task.canResume) button('跳至原消息', () => jump(task)),
+          if (!task.canResume && failure == null)
+            button('跳至原消息', () => jump(task)),
         ],
       ),
       if (picking) ...[
