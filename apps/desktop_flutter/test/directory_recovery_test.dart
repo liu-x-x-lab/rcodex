@@ -6,6 +6,7 @@ import 'package:rcodex_desktop/views/botgroups/botgroup_settings.dart';
 import 'package:rcodex_desktop/gateway/desktop_realtime.dart';
 import 'package:rcodex_desktop/gateway/desktop_session_approvals.dart';
 import 'package:rcodex_desktop/views/desktop_sessions_view.dart';
+import 'package:rcodex_desktop/views/sessions/session_create_draft.dart';
 import 'package:rcodex_desktop/views/desktop_botgroups_view.dart';
 import 'dart:convert';
 
@@ -49,6 +50,7 @@ void main() {
         final gate = Completer<void>();
         var attempts = 0;
         var market = false;
+        var launcherConsumed = 0;
         String? selected;
         final rows = [
           if (populated)
@@ -123,6 +125,8 @@ void main() {
                     ),
                     '/taskbots' => DesktopTaskBotsView(
                       data: data,
+                      launcherBotId: populated ? 'b' : null,
+                      onLauncherBotOpened: () => launcherConsumed++,
                       foreground: false,
                       onInspect: (_) {},
                       onSelect: (e) {
@@ -166,6 +170,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(attempts, 2);
         if (populated) {
+          if (path == '/taskbots') {
+            expect(selected, 'b');
+            expect(launcherConsumed, 1);
+          }
           final rail = find.byType(DesktopTrailDirectory);
           final search = find.descendant(
             of: rail,
@@ -196,6 +204,51 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
           return;
         }
+        if (path == '/sessions') {
+          expect(find.byType(DesktopTrailEmptyStage), findsNothing);
+          expect(find.byType(SessionCreateDraft), findsOneWidget);
+          await tester.tap(find.text('新建会话'));
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .widget<DesktopTabBar>(find.byType(DesktopTabBar))
+                .tabs
+                .single
+                .draft,
+            isTrue,
+          );
+          await tester.enterText(
+            find.byKey(const ValueKey('message-input')),
+            '关闭后丢弃',
+          );
+          await tester.tap(
+            find.descendant(
+              of: find.byType(DesktopTabBar),
+              matching: find.byWidgetPredicate(
+                (w) => w is DesktopIcon && w.glyph == DesktopGlyph.close,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('关闭后丢弃'), findsNothing);
+          await tester.enterText(
+            find.byKey(const ValueKey('message-input')),
+            '空闲时开始编辑',
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .widget<DesktopTabBar>(find.byType(DesktopTabBar))
+                .tabs
+                .single
+                .draft,
+            isTrue,
+          );
+          expect(find.text('空闲时开始编辑'), findsOneWidget);
+          expect(find.byType(SessionCreateDraft), findsOneWidget);
+          await tester.pumpWidget(const SizedBox.shrink());
+          return;
+        }
         expect(find.byType(DesktopTrailEmptyStage), findsOneWidget);
         await tester.tap(
           find.descendant(
@@ -207,8 +260,6 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
         if (path == '/taskbots') {
           expect(market, isTrue);
-        } else if (path == '/sessions') {
-          expect(find.byType(DesktopTrailEmptyStage), findsNothing);
         } else {
           expect(find.byType(DesktopBotGroupSettingsDrawer), findsOneWidget);
         }
