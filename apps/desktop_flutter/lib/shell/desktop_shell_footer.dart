@@ -100,7 +100,16 @@ final class _CompactSidebarFooter extends StatelessWidget {
         final profile = endpoint == null
             ? null
             : DesktopAccountProfileCache.peek(endpoint);
-        final name = profile?.displayName ?? endpoint?.username ?? worker.space;
+        final username = endpoint?.username.trim() ?? '';
+        final name =
+            profile?.displayName ??
+            (username.isEmpty ? worker.space : username);
+        final subtitle = !connected
+            ? '离线'
+            : username.isEmpty
+            ? worker.space
+            : '@$username';
+        final inset = expanded ? 20.0 : 16.0;
         final avatar = DesktopAccountAvatar(
           customDimension: 24,
           imageUrl: profile?.imageUrl,
@@ -109,23 +118,26 @@ final class _CompactSidebarFooter extends StatelessWidget {
           presetSeed: profile?.presetSeed ?? name,
         );
         return Container(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
-          decoration: BoxDecoration(
+          padding: EdgeInsets.fromLTRB(inset, 8, inset, 18),
+          foregroundDecoration: BoxDecoration(
             border: Border(top: BorderSide(color: tokens.sidebarBorder)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              PluginSidebarFooterTriggers(expanded: expanded),
               // 行 1：快速跳转软底按钮
               InkWell(
                 borderRadius: BorderRadius.circular(DesktopRadius.lg),
                 onTap: onCommands,
                 child: Container(
-                  height: 32,
+                  height: expanded ? 36 : 32,
                   padding: EdgeInsets.symmetric(horizontal: expanded ? 10 : 0),
                   decoration: BoxDecoration(
-                    color: tokens.dark
+                    color: !expanded
+                        ? Colors.transparent
+                        : tokens.dark
                         ? Colors.white.withValues(alpha: 0.05)
                         : tokens.textPrimary.withValues(alpha: 0.04),
                     borderRadius: BorderRadius.circular(DesktopRadius.lg),
@@ -133,22 +145,36 @@ final class _CompactSidebarFooter extends StatelessWidget {
                   child: expanded
                       ? Row(
                           children: [
-                            const DesktopIcon(DesktopGlyph.search, size: 14),
+                            const DesktopIcon(DesktopGlyph.search, size: 16),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 '快速跳转',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: DesktopType.caption.copyWith(
                                   fontSize: 12,
                                   color: tokens.textSecondary,
                                 ),
                               ),
                             ),
-                            Text(
-                              mac ? '⌘K' : 'Ctrl+K',
-                              style: DesktopType.code.copyWith(
-                                fontSize: 10,
-                                color: tokens.textMuted,
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.dark
+                                    ? Colors.white.withValues(alpha: 0.08)
+                                    : tokens.card.withValues(alpha: 0.8),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                mac ? '⌘K' : 'Ctrl+K',
+                                style: DesktopType.code.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.textMuted,
+                                ),
                               ),
                             ),
                           ],
@@ -172,8 +198,8 @@ final class _CompactSidebarFooter extends StatelessWidget {
                         onTap: onOpenSystem,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 4,
+                            horizontal: 10,
+                            vertical: 6,
                           ),
                           child: Row(
                             children: [
@@ -190,17 +216,17 @@ final class _CompactSidebarFooter extends StatelessWidget {
                                       style: DesktopType.caption.copyWith(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w500,
-                                        height: 1.15,
+                                        height: 4 / 3,
                                         color: tokens.textPrimary,
                                       ),
                                     ),
                                     Text(
-                                      connected ? worker.space : '离线',
+                                      subtitle,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: DesktopType.caption.copyWith(
-                                        fontSize: 11,
-                                        height: 1.15,
+                                      style: DesktopType.code.copyWith(
+                                        fontSize: 12,
+                                        height: 4 / 3,
                                         color: tokens.textMuted,
                                       ),
                                     ),
@@ -212,6 +238,7 @@ final class _CompactSidebarFooter extends StatelessWidget {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 4),
                     healthTrigger,
                     const SizedBox(width: 2),
                     prefsTrigger,
@@ -229,7 +256,7 @@ final class _CompactSidebarFooter extends StatelessWidget {
                         child: avatar,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     healthTrigger,
                     const SizedBox(height: 2),
                     prefsTrigger,

@@ -166,7 +166,7 @@ final class _DesktopQuotaStatusBarState extends State<DesktopQuotaStatusBar> {
       height: 28,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: tokens.surfaceL1.withValues(alpha: 0.78),
+        color: tokens.surfaceL1.withValues(alpha: 0.75),
         border: Border(top: BorderSide(color: tokens.borderSubtle)),
       ),
       child: LayoutBuilder(

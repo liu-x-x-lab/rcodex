@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,7 +6,9 @@ import 'package:rcodex_desktop/gateway/desktop_data.dart';
 import 'package:rcodex_desktop/gateway/desktop_gateway.dart';
 import 'package:rcodex_desktop/platform/desktop_tray.dart';
 import 'package:rcodex_desktop/platform/desktop_window.dart';
+import 'package:rcodex_desktop/shell/desktop_quota_status_bar.dart';
 import 'package:rcodex_desktop/shell/desktop_shell.dart';
+import 'package:rcodex_desktop/shell/desktop_shell_nav.dart';
 import 'package:rcodex_desktop/views/desktop_system.dart';
 import 'package:rcodex_desktop/views/desktop_view_parts.dart';
 import 'package:rcodex_desktop_host/rcodex_desktop_host.dart';
@@ -136,8 +139,8 @@ void main() {
     expect(identical(desktopSharedApi(data), data.api), isTrue);
   });
 
-  testWidgets('DesktopShell 保持 Console 3 分组导航与吸底 4 项入口', (tester) async {
-    tester.view.physicalSize = const Size(1280, 800);
+  Future<void> pumpShell(WidgetTester tester, Size size) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -171,7 +174,102 @@ void main() {
       ),
     );
     await tester.pump();
+  }
 
+  testWidgets('DesktopShell 主导航整体滚动，快捷入口吸底，状态栏跨越整窗', (tester) async {
+    await pumpShell(tester, const Size(1024, 680));
+    final rail = find.byType(DesktopShellNavigation);
+    final bar = find.byType(DesktopQuotaStatusBar);
+    final launch = find.descendant(of: rail, matching: find.text('发起需求'));
+    final needs = find.descendant(of: rail, matching: find.text('待我处理'));
+    final jump = find.text('快速跳转');
+    final prefs = find.byTooltip('外观偏好');
+    final jumpRect = tester.getRect(jump);
+    final prefsRect = tester.getRect(prefs);
+    final launchY = tester.getTopLeft(launch).dy;
+    final needsY = tester.getTopLeft(needs).dy;
+    final groupY = tester.getTopLeft(find.text('工作区')).dy;
+
+    Future<void> scrollOver(Finder target) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(target),
+          scrollDelta: const Offset(0, 320),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await scrollOver(jump);
+    expect(tester.getTopLeft(launch).dy, launchY);
+    await scrollOver(launch);
+    final delta = groupY - tester.getTopLeft(find.text('工作区')).dy;
+    expect(delta, greaterThan(0));
+    expect(tester.getTopLeft(launch).dy, launchY - delta);
+    expect(tester.getTopLeft(needs).dy, needsY - delta);
+    expect(
+      find.byKey(const ValueKey('nav-system')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.getRect(jump), jumpRect);
+    expect(tester.getRect(prefs), prefsRect);
+    expect(tester.getRect(bar), const Rect.fromLTWH(0, 652, 1024, 28));
+    expect(tester.getRect(rail).bottom, tester.getRect(bar).top);
+
+    await tester.drag(
+      find.byKey(const ValueKey('nav-system')),
+      const Offset(0, 320),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收起侧边栏'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(rail).width, 64);
+    final toggle = find.byTooltip('展开侧边栏');
+    final toggleRect = tester.getRect(toggle);
+    await tester.drag(find.byTooltip('发起需求'), const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(toggle), toggleRect);
+    expect(
+      find.byKey(const ValueKey('nav-system')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.getRect(bar), const Rect.fromLTWH(0, 652, 1024, 28));
+    expect(tester.getRect(rail).bottom, tester.getRect(bar).top);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('关闭底部额度栏时侧栏同步延伸到底，恢复后重新预留 28px', (tester) async {
+    await pumpShell(tester, const Size(1440, 900));
+    final rail = find.byType(DesktopShellNavigation);
+    final bar = find.byType(DesktopQuotaStatusBar);
+    final jump = find.text('快速跳转');
+    final jumpRect = tester.getRect(jump);
+    expect(tester.getRect(bar), const Rect.fromLTWH(0, 872, 1440, 28));
+    expect(tester.getRect(rail).bottom, 872);
+
+    await tester.tap(find.byTooltip('外观偏好'));
+    await tester.pumpAndSettle();
+    final toggle = find.descendant(
+      of: find
+          .ancestor(of: find.text('底部额度栏'), matching: find.byType(Row))
+          .first,
+      matching: find.byType(DesktopSwitch),
+    );
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(bar).height, 0);
+    expect(tester.getRect(rail).bottom, 900);
+    expect(tester.getRect(jump), jumpRect.shift(const Offset(0, 28)));
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(bar), const Rect.fromLTWH(0, 872, 1440, 28));
+    expect(tester.getRect(jump), jumpRect);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('DesktopShell 保持 Console 3 分组导航与吸底 4 项入口', (tester) async {
+    await pumpShell(tester, const Size(1280, 800));
     expect(find.text('工作区'), findsOneWidget);
     expect(find.text('能力配置'), findsOneWidget);
     expect(find.text('监控与管理'), findsOneWidget);

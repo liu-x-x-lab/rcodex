@@ -68,6 +68,40 @@ UserPluginModel _tokenPulsePlugin({String placement = 'status.bar'}) =>
     });
 
 void main() {
+  testWidgets('侧栏收起时底部插件仅显示居中图标并保留名称提示', (tester) async {
+    final host = PluginHostController();
+    addTearDown(host.dispose);
+    host.setPlugins([_tokenPulsePlugin(placement: 'sidebar.footer')]);
+    for (final expanded in [true, false]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: rcodexDesktopTheme(Brightness.light),
+          home: PluginHostScope(
+            controller: host,
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: expanded ? 160 : 32,
+                  child: PluginSidebarFooterTriggers(expanded: expanded),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Token Pulse'), expanded ? findsOneWidget : findsNothing);
+      final trigger = find.byTooltip('Token Pulse');
+      expect(trigger.hitTestable(), findsOneWidget);
+      if (!expanded) {
+        expect(
+          tester.getCenter(trigger).dx,
+          tester.getCenter(find.byType(PluginSidebarFooterTriggers)).dx,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   test('PluginHostBridge 256-bit nonce、hello/init 握手、500 reqId 去重与 ui.*/RPC 分发', () async {
     final nonce = generatePluginSessionNonce();
     expect(nonce.length, 64);
