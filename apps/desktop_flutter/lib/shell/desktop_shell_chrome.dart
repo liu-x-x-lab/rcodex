@@ -119,10 +119,11 @@ extension _DesktopShellContent on DesktopShellState {
         ),
         DesktopExtraView.taskBoard => DesktopTaskBoard(
           data: data!,
+          realtime: _activityClient,
           foreground: widget.window?.foreground ?? true,
           initialGroupId: _boardGroup,
           needsInputStore: _needsInputStore,
-          onBadgeSync: _readBadge,
+          onBadgeSync: _queueBoardBadge,
           onJump: (id, seq) {
             _boardJump = (id, seq);
             _select(DesktopSection.groups);
@@ -274,7 +275,7 @@ extension _DesktopShellContent on DesktopShellState {
         boardJump: _boardJump,
         onBoardJumpConsumed: () => _boardJump = null,
         boardCounts: _boardBadge?.byGroup ?? const {},
-        onBadgeSync: _readBadge,
+        onBadgeSync: _queueBoardBadge,
         onGlobalBoard: (id) =>
             _selectExtra(DesktopExtraView.taskBoard, groupId: id),
         data: data,
