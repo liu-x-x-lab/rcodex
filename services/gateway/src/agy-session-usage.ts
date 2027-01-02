@@ -1,7 +1,12 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import type { AntigravityTranscriptTailer } from "./antigravity-transcript-tailer.js";
 import type { SessionOutputPayload } from "./protocol.js";
 import type { SessionTimelineEntry } from "./session-history.js";
+
+export const AGY_IMAGE_GUIDANCE =
+  '常规截图优先使用 1x WebP 副本，保留原图。read_file 读图默认用 ImageOptions: { MediaResolution: "low" }，'
+  + '批量验收先看拼图，获授权时可用隔离子任务。像素级核验再对单张原图使用 MediaResolution: "high"。';
 
 export interface AgyImageUsage { images: number; turns: number; bytes?: number }
 export interface AgySessionUsage {
@@ -9,11 +14,14 @@ export interface AgySessionUsage {
   lastContextUsedTokens?: number;
   cumulativePlannerSteps?: number;
   lastTaskRootSeq?: number;
+  agyContextCompacted?: boolean;
+  agyMemoryEpoch?: number;
 }
 export interface AgyTurnUsage {
   images: number;
   bytes: number;
   plannerSteps: number;
+  contextCompacted?: boolean;
   contextUsedTokens?: number;
 }
 
@@ -67,6 +75,9 @@ export function advanceAgySessionUsage(
     lastContextUsedTokens: turn.contextUsedTokens ?? previous?.lastContextUsedTokens,
     cumulativePlannerSteps: (previous?.cumulativePlannerSteps ?? 0) + turn.plannerSteps,
     lastTaskRootSeq: rootSeq,
+    ...(turn.contextCompacted
+      ? { agyContextCompacted: true, agyMemoryEpoch: (previous?.agyMemoryEpoch ?? 0) + 1 }
+      : previous?.agyMemoryEpoch ? { agyMemoryEpoch: previous.agyMemoryEpoch } : {}),
   };
 }
 
@@ -80,6 +91,7 @@ export class AgyTurnMeter {
   private readonly files = new Set<string>();
   private readonly tools = new Set<string>();
   contextUsedTokens?: number;
+  contextCompacted = false;
 
   private read(id: string, value: unknown) {
     if (typeof value !== "string") return;
@@ -110,6 +122,7 @@ export class AgyTurnMeter {
     }
     if (eventType !== "item/completed") return;
     const item = record(jsonPayload?.item);
+    if (item?.type === "contextCompaction" && item.status === "completed") this.contextCompacted = true;
     if (!item || typeof item.id !== "string" || !item.id) return;
     if (["dynamicToolCall", "commandExecution", "collabAgentToolCall"].includes(String(item.type))
         && this.tools.size < 1000) this.tools.add(item.id);
@@ -126,7 +139,7 @@ export class AgyTurnMeter {
 
   get toolCallCount() { return this.tools.size; }
 
-  countImages(events: readonly SessionTimelineEntry[], task: string, reply: string) {
+  countImages(events: readonly SessionTimelineEntry[], task: string, reply: string, inputImages = 0) {
     const generated = new Set<string>();
     let attachments = 0;
     for (const { message } of events) {
@@ -151,7 +164,7 @@ export class AgyTurnMeter {
         if (generated.size >= 1000) return 1000;
       }
     }
-    return Math.min(1000, Math.max(attachments, attached) + generated.size + this.reads.size);
+    return Math.min(1000, Math.max(attachments, attached, inputImages) + generated.size + this.reads.size);
   }
 
   async estimateBytes() {
@@ -170,8 +183,38 @@ export function countAgyImages(events: readonly SessionTimelineEntry[], task: st
 }
 
 export async function collectAgyTurnImageUsage(
-  events: readonly SessionTimelineEntry[], task: string, reply: string, meter = new AgyTurnMeter(),
+  events: readonly SessionTimelineEntry[], task: string, reply: string, meter = new AgyTurnMeter(), inputImages = 0,
 ) {
-  const images = meter.countImages(events, task, reply);
+  const images = meter.countImages(events, task, reply, inputImages);
   return { images, bytes: await meter.estimateBytes() };
+}
+
+/** 群成员和智能体按同一口径取当前水位，不能用整轮累计用量代替上下文。 */
+export async function collectAgyTurnUsage(input: {
+  meter: AgyTurnMeter;
+  events: readonly SessionTimelineEntry[];
+  task: string;
+  reply: string;
+  inputImages?: number;
+  tailer: AntigravityTranscriptTailer;
+  home?: string;
+  providerSessionId?: string;
+  startedAt: number;
+  finishedAt: number;
+  toolCallCount?: number;
+  firstRequestInputTokens?: number;
+}): Promise<AgyTurnUsage> {
+  const { meter, home, providerSessionId } = input;
+  const [images, steps] = await Promise.all([
+    collectAgyTurnImageUsage(input.events, input.task, input.reply, meter, input.inputImages),
+    home && providerSessionId
+      ? input.tailer.read(home, providerSessionId, input.startedAt, input.finishedAt)
+      : [],
+  ]);
+  return {
+    ...images,
+    plannerSteps: steps.length || (meter.toolCallCount || input.toolCallCount || 0) + 1,
+    contextUsedTokens: meter.contextUsedTokens ?? steps.at(-1)?.inputTokens ?? input.firstRequestInputTokens,
+    ...(meter.contextCompacted ? { contextCompacted: true } : {}),
+  };
 }

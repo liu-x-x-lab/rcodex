@@ -119,12 +119,14 @@ async function createHarness(options: {
   const nativeSessions = new Map<string, RemoteSession>();
   const eventsBySession = new Map<string, SessionTimelineEntry[]>();
   const startPrompts: string[] = [];
+  const instructions: string[] = [];
   let startSeq = 0;
 
   const sessionsManager: TaskBotSessionManager = {
     async startSession(input) {
       startSeq += 1;
       startPrompts.push(input.prompt);
+      instructions.push(input.hiddenInstructions ?? "");
       const { session, events } = await options.onStart({ prompt: input.prompt, seq: startSeq });
       nativeSessions.set(session.id, session);
       eventsBySession.set(session.id, events);
@@ -156,6 +158,7 @@ async function createHarness(options: {
     nativeSessions,
     eventsBySession,
     startPrompts,
+    instructions,
     async cleanup() {
       service.dispose();
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -582,7 +585,10 @@ test("AGY 绑定优先使用 ACP 水位，按真实推理步累加，跨任务�
           step_index, type: "PLANNER_RESPONSE", created_at: new Date().toISOString(),
           model: "gemini-4-neon-high", input_tokens: 200000, cache_read_tokens: 50000,
         }) + "\n").join(""));
-        events.unshift(makeErrorEvent("thread/contextUsage/updated", { contextUsage: { usedTokens: 160000 } }));
+        events.unshift(
+          makeErrorEvent("thread/contextUsage/updated", { contextUsage: { usedTokens: 160000 } }),
+          makeErrorEvent("item/completed", { item: { type: "contextCompaction", id: "compact", status: "completed" } }),
+        );
       }
       return { session, events };
     },
@@ -603,17 +609,23 @@ test("AGY 绑定优先使用 ACP 水位，按真实推理步累加，跨任务�
     };
     const first = await send("@backend 执行第一阶段");
     assert.ok(first.lastTaskRootSeq);
+    assert.match(harness.instructions[0]!, /1x WebP.*MediaResolution: "low"/);
+    assert.equal(first.agyContextCompacted, true);
+    assert.equal(first.agyMemoryEpoch, 1);
     assert.equal(first.lastContextUsedTokens, 160000);
     assert.equal(first.cumulativePlannerSteps, 2);
     const second = await send("@backend 执行第二阶段");
     assert.equal(second.sessionId, first.sessionId);
     assert.equal(second.cumulativePlannerSteps, 4);
     assert.equal(second.lastContextUsedTokens, 300000);
+    assert.equal(second.agyContextCompacted, undefined);
+    assert.equal(second.agyMemoryEpoch, 1);
     const third = await send("@backend 执行第三阶段");
     assert.equal(third.sessionId, "agy-meter-2");
     assert.equal(third.turnCount, 1);
     assert.equal(third.cumulativePlannerSteps, 1);
     assert.equal(third.lastContextUsedTokens, undefined);
+    assert.equal(third.agyMemoryEpoch, undefined);
     assert.equal(third.rebuildReason, "max_turns");
     assert.match(third.rebuildDetail!, /300000/);
     assert.match(harness.startPrompts[1], /完成第二阶段/);

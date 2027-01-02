@@ -22,7 +22,7 @@ import {
 } from "../message-quote.js";
 import { AntigravityTranscriptTailer } from "../antigravity-transcript-tailer.js";
 import {
-  advanceAgySessionUsage, agyRotationDetail, AgyTurnMeter, collectAgyTurnImageUsage,
+  advanceAgySessionUsage, agyRotationDetail, AgyTurnMeter, collectAgyTurnUsage,
   type AgySessionUsage, type AgyTurnUsage,
 } from "../agy-session-usage.js";
 import type { AntigravityRuntimeClient } from "../antigravity-runtime-client.js";
@@ -5696,10 +5696,11 @@ export class BotGroupService {
       const assembleMemory = async (includeRepoMapForce?: boolean) => {
         if (!this.memoryBridge) return undefined;
         const isRebuildOrReset = includeRepoMapForce === true || !canContinue || !prevBinding?.sessionId;
+        const compacted = canContinue && prevBinding?.agyContextCompacted === true;
         const assembleOpts: MemoryPromptAssembleOptions = {
           hardMaxChars: 4_800,
           includeRepoMap: true,
-          ...(includeRepoMapForce !== true && canContinue && prevBinding?.lastInjectedRepoMapCommit
+          ...(!isRebuildOrReset && !compacted && prevBinding?.lastInjectedRepoMapCommit
             ? { skipRepoMapIfCommit: prevBinding.lastInjectedRepoMapCommit }
             : {}),
           includeToolHint: supportsMemoryMcp,
@@ -5707,10 +5708,10 @@ export class BotGroupService {
           excludeStale: true,
           ...(!supportsMemoryMcp ? { snippetMaxChars: 360 } : {}),
           ...(prevBinding?.sessionId && !isRebuildOrReset ? { sessionId: prevBinding.sessionId } : {}),
-          contextEpoch: 0,
+          contextEpoch: isRebuildOrReset ? 0 : prevBinding?.agyMemoryEpoch ?? 0,
           turnSeq: isRebuildOrReset ? 1 : (prevBinding?.turnCount ?? 0) + 1,
           isSessionReset: isRebuildOrReset,
-          contextCompacted: Boolean(includeRepoMapForce ? fallbackHandoverCapsule : plannedHandoverCapsule),
+          contextCompacted: compacted || Boolean(includeRepoMapForce ? fallbackHandoverCapsule : plannedHandoverCapsule),
           ...(hasActiveDecisionContext ? { hasActiveDecisionContext: true } : {}),
         };
         if (this.memoryBridge.assemblePromptContextWithTrace) {
@@ -6041,7 +6042,7 @@ export class BotGroupService {
                     contextGeneration: `${primaryGeneration}:${acceptedSessionId}:${reusedSession ? "continue" : "start"}:${attempt}`,
                     ctx: memoryScopeCtx,
                     sessionId: acceptedSessionId,
-                    contextEpoch: 0,
+                    contextEpoch: reusedSession ? prevBinding?.agyMemoryEpoch ?? 0 : 0,
                     turnSeq: usedFallbackPrompt || !reusedSession ? 1 : (prevBinding?.turnCount ?? 0) + 1,
                     entries: chosen.trace.recalledEntries.map((entry) => ({
                       ...(entry.id ? { id: entry.id } : {}),
@@ -9213,20 +9214,13 @@ export class BotGroupService {
         }).catch(() => undefined);
         let agyTurnUsage: AgyTurnUsage | undefined;
         if (resolved.bot.provider === "antigravity" && stage === "chat") {
-          const meter = bindingSnapshot?.agyMeter ?? new AgyTurnMeter();
-          const home = this.resolveAntigravityHomeDir?.(terminal.antigravityAccountId);
-          const [images, steps] = await Promise.all([
-            collectAgyTurnImageUsage(turnEvents, input.imageTask ?? "", text, meter),
-            home && terminal.providerSessionId
-              ? this.agyTailer.read(home, terminal.providerSessionId, turnStartedAtMs, Date.parse(finishIso))
-              : [],
-          ]);
-          const calls = meter.toolCallCount || bindingSnapshot?.toolCallCount || 0;
-          agyTurnUsage = {
-            ...images,
-            plannerSteps: steps.length || Math.max(1, calls + 1),
-            contextUsedTokens: meter.contextUsedTokens ?? steps.at(-1)?.inputTokens ?? turnMetrics?.firstRequestInputTokens,
-          };
+          agyTurnUsage = await collectAgyTurnUsage({
+            meter: bindingSnapshot?.agyMeter ?? new AgyTurnMeter(),
+            events: turnEvents, task: input.imageTask ?? "", reply: text,
+            tailer: this.agyTailer, home: this.resolveAntigravityHomeDir?.(terminal.antigravityAccountId),
+            providerSessionId: terminal.providerSessionId, startedAt: turnStartedAtMs, finishedAt: Date.parse(finishIso),
+            toolCallCount: bindingSnapshot?.toolCallCount, firstRequestInputTokens: turnMetrics?.firstRequestInputTokens,
+          });
         }
         return {
           sessionId: session.id,
