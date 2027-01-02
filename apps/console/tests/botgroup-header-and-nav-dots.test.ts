@@ -14,11 +14,15 @@ import type { SessionSummaryItem } from "../src/lib/sessions-api.ts"
 
 const CONSOLE_ROOT = path.resolve(import.meta.dirname, "..")
 
-test("群顶栏保留视图分段、高频操作、折叠菜单及窄屏入口", () => {
+test("群顶栏以单一按钮展开和收起交互流，保留高频操作、折叠菜单及窄屏入口", () => {
   const src = fs.readFileSync(path.join(CONSOLE_ROOT, "src/views/botgroups-view.tsx"), "utf8")
   const header = src.slice(src.indexOf('className="trail-tools'), src.indexOf("</header>", src.indexOf('className="trail-tools')))
   const [tools, menu] = header.split("<DropdownMenuContent")
-  assert.match(tools, /对话[\s\S]*BotGroupInteractionFlowTrigger[\s\S]*segmented/)
+  assert.doesNotMatch(tools, /trail-switch|>\s*对话\s*<|\bsegmented\b/)
+  assert.equal((tools.match(/<BotGroupInteractionFlowTrigger\b/g) ?? []).length, 1)
+  assert.ok(tools.includes("open={interactionFlowOpen}"))
+  assert.ok(tools.includes("buttonRef={interactionFlowTriggerRef}"))
+  assert.ok(tools.includes("onToggle={() => setInteractionFlowOpen((prev) => !prev)}"))
   for (const label of ["文件", "Git 变更", "任务看板", "更多操作"]) {
     assert.ok(tools.includes(`aria-label="${label}"`))
   }

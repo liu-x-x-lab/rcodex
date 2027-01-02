@@ -4688,19 +4688,13 @@ export function BotGroupsView({
               </div>
 
               <div className="trail-tools flex shrink-0 items-center gap-1">
-                <div className="trail-switch">
-                  <button type="button" aria-pressed={!interactionFlowOpen} onClick={() => setInteractionFlowOpen(false)}>
-                    对话
-                  </button>
-                  <BotGroupInteractionFlowTrigger
-                    segmented
-                    open={interactionFlowOpen}
-                    receiving={interactionFlowReceiving}
-                    liveActivities={liveActivities}
-                    buttonRef={interactionFlowTriggerRef}
-                    onToggle={() => setInteractionFlowOpen(true)}
-                  />
-                </div>
+                <BotGroupInteractionFlowTrigger
+                  open={interactionFlowOpen}
+                  receiving={interactionFlowReceiving}
+                  liveActivities={liveActivities}
+                  buttonRef={interactionFlowTriggerRef}
+                  onToggle={() => setInteractionFlowOpen((prev) => !prev)}
+                />
                 <SideChatTriggerButton
                   open={sideChatOpen}
                   hasHistory={sideChat.hasAnyHistoryForPrefix(`botgroup:${activeGroup.id}:`)}
