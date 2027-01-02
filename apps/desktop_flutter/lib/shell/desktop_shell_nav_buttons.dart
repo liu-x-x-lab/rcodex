@@ -16,7 +16,7 @@ final class _LaunchButton extends StatelessWidget {
             child: SizedBox(
               height: 34,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Row(
                   children: [
                     DesktopIcon(
@@ -60,7 +60,7 @@ final class _LaunchButton extends StatelessWidget {
             ),
           );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: EdgeInsets.symmetric(horizontal: expanded ? 20 : 16),
       child: expanded ? child : Tooltip(message: '发起需求', child: child),
     );
   }
@@ -90,9 +90,9 @@ final class _NeedsInputNavButton extends StatelessWidget {
 
     final body = expanded
         ? SizedBox(
-            height: 38,
+            height: 40,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
                   DesktopIcon(
@@ -100,7 +100,7 @@ final class _NeedsInputNavButton extends StatelessWidget {
                     size: 16,
                     color: selected ? tokens.brandDot : tokens.textSecondary,
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       '待我处理',
@@ -178,7 +178,7 @@ final class _NeedsInputNavButton extends StatelessWidget {
           );
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: EdgeInsets.symmetric(horizontal: expanded ? 20 : 12),
       child: Tooltip(
         message: tooltip,
         child: selected
@@ -215,7 +215,9 @@ final class _NavRow extends StatelessWidget {
     final tokens = RcodexDesktopTokens.of(context);
     final warning = tokens.semantic(DesktopTone.warning);
     final iconColor = item.selected ? tokens.brandDot : tokens.textSecondary;
-    final labelColor = item.selected ? tokens.textPrimary : tokens.textSecondary;
+    final labelColor = item.selected
+        ? tokens.textPrimary
+        : tokens.textSecondary;
 
     final inner = SizedBox(
       height: height,
@@ -288,10 +290,7 @@ final class _NavRow extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: item.onTap,
         // 激活态 L2 表面由底层 DesktopNavMotionPill 共享承载，行本体透明防双层叠加
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: inner,
-        ),
+        child: MouseRegion(cursor: SystemMouseCursors.click, child: inner),
       ),
     );
 
@@ -305,4 +304,3 @@ final class _NavRow extends StatelessWidget {
           );
   }
 }
-

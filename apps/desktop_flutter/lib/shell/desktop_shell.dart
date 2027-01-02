@@ -640,6 +640,22 @@ final class DesktopShellState extends State<DesktopShell> {
     _syncPluginWorkspaceState();
   }
 
+  // 状态栏跨越导航、内容和停靠检查器，仍在抽屉与插件遮罩下方。
+  Widget _workspaceWithStatusBar({required List<Widget> columns}) {
+    return Column(
+      children: [
+        Expanded(child: Row(children: columns)),
+        DesktopQuotaStatusBar(
+          data: widget.data,
+          connected: widget.data != null && widget.worker.connected,
+          foreground: widget.window?.foreground ?? true,
+          visible: _shellPrefs.quotaStatusBarVisible,
+          onOpenUsage: () => _selectExtra(DesktopExtraView.usage),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final mac = Theme.of(context).platform == TargetPlatform.macOS;
@@ -715,8 +731,8 @@ final class DesktopShellState extends State<DesktopShell> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          Row(
-                            children: [
+                          _workspaceWithStatusBar(
+                            columns: [
                               SizedBox(
                                 width: expanded
                                     ? DesktopMetrics.navigation
@@ -775,18 +791,6 @@ final class DesktopShellState extends State<DesktopShell> {
                                         key: ValueKey('content-$_reloadNonce'),
                                         child: content,
                                       ),
-                                    ),
-                                    DesktopQuotaStatusBar(
-                                      data: widget.data,
-                                      connected:
-                                          widget.data != null &&
-                                          widget.worker.connected,
-                                      foreground:
-                                          widget.window?.foreground ?? true,
-                                      visible:
-                                          _shellPrefs.quotaStatusBarVisible,
-                                      onOpenUsage: () =>
-                                          _selectExtra(DesktopExtraView.usage),
                                     ),
                                   ],
                                 ),

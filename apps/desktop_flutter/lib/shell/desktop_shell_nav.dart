@@ -1,5 +1,5 @@
 /// 主侧栏导航与底部 2 行紧凑区（1:1 对齐 Wave 1 Trail UI 规范：
-/// 置顶「＋ 发起需求」、🔔「待我处理」SSOT、可折叠分组持久化与折叠聚合、DesktopNavMotionPill 滑移胶囊）。
+/// 「发起需求」「待我处理」与导航分组共用滚动区、可折叠分组持久化与折叠聚合、DesktopNavMotionPill 滑移胶囊）。
 library;
 
 import 'package:flutter/material.dart';
@@ -113,11 +113,6 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
   Widget build(BuildContext context) {
     final tokens = RcodexDesktopTokens.of(context);
     final expanded = widget.expanded;
-    final compactHeight = MediaQuery.sizeOf(context).height <= 840;
-    final rowHeight = compactHeight ? 33.0 : 38.0;
-    final animDuration = DesktopMotion.resolve(context, DesktopMotion.standard);
-    final chevronDuration = DesktopMotion.resolve(context, DesktopMotion.fast);
-
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.surfaceL1,
@@ -147,10 +142,9 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: 8),
               if (!expanded)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.only(top: 8, bottom: 4),
                   child: Center(
                     child: DesktopButton.icon(
                       tooltip: '展开侧边栏',
@@ -160,56 +154,35 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
                     ),
                   ),
                 ),
-              _LaunchButton(expanded: expanded, onTap: widget.onLaunch),
-              const SizedBox(height: 6),
-              _NeedsInputNavButton(
-                expanded: expanded,
-                total: widget.needsInputTotal,
-                running: widget.needsInputRunning,
-                selected: widget.needsInputOpen,
-                onTap: widget.onOpenNeedsInput,
-              ),
-              const SizedBox(height: 6),
               Expanded(
-                child: DesktopScrollEdgeFade(
-                  fadeFraction: 0.04,
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(
+                    context,
+                  ).copyWith(scrollbars: false),
                   child: SingleChildScrollView(
                     controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    child: DesktopNavMotionPill(
-                      activeKey: _activeKey(),
-                      scrollController: _scrollController,
-                      compact: !expanded,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (var g = 0; g < widget.groups.length; g++) ...[
-                            _buildGroupHeader(
-                              context,
-                              tokens,
-                              widget.groups[g],
-                              isFirst: g == 0,
-                              chevronDuration: chevronDuration,
-                            ),
-                            _buildGroupItems(
-                              tokens,
-                              widget.groups[g],
-                              rowHeight: rowHeight,
-                              animDuration: animDuration,
-                            ),
-                            if (expanded && g + 1 < widget.groups.length)
-                              SizedBox(height: compactHeight ? 4 : 14),
-                          ],
-                        ],
-                      ),
+                    padding: EdgeInsets.only(top: expanded ? 16 : 8, bottom: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _LaunchButton(
+                          expanded: expanded,
+                          onTap: widget.onLaunch,
+                        ),
+                        const SizedBox(height: 4),
+                        _NeedsInputNavButton(
+                          expanded: expanded,
+                          total: widget.needsInputTotal,
+                          running: widget.needsInputRunning,
+                          selected: widget.needsInputOpen,
+                          onTap: widget.onOpenNeedsInput,
+                        ),
+                        _buildGroups(context, tokens),
+                      ],
                     ),
                   ),
                 ),
               ),
-              const PluginSidebarFooterTriggers(),
               _CompactSidebarFooter(
                 expanded: expanded,
                 mac: widget.mac,
@@ -232,6 +205,44 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
     );
   }
 
+  Widget _buildGroups(BuildContext context, RcodexDesktopTokens tokens) {
+    final expanded = widget.expanded;
+    final rowHeight = expanded ? 36.0 : 32.0;
+    final animDuration = DesktopMotion.resolve(context, DesktopMotion.standard);
+    final chevronDuration = DesktopMotion.resolve(context, DesktopMotion.fast);
+
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: expanded ? 20 : 16),
+      child: DesktopNavMotionPill(
+        activeKey: _activeKey(),
+        scrollController: _scrollController,
+        compact: !expanded,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (g, group) in widget.groups.indexed) ...[
+              if (expanded && g > 0) const SizedBox(height: 24),
+              _buildGroupHeader(
+                context,
+                tokens,
+                group,
+                isFirst: g == 0,
+                chevronDuration: chevronDuration,
+              ),
+              if (expanded) SizedBox(height: g == 0 ? 8 : 4),
+              _buildGroupItems(
+                tokens,
+                group,
+                rowHeight: rowHeight,
+                animDuration: animDuration,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildGroupHeader(
     BuildContext context,
     RcodexDesktopTokens tokens,
@@ -243,12 +254,7 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
       if (isFirst) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Divider(
-          height: 1,
-          indent: 12,
-          endIndent: 12,
-          color: tokens.drawerHairline,
-        ),
+        child: Divider(height: 1, color: tokens.drawerHairline),
       );
     }
 
@@ -266,7 +272,8 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
 
     Color dotColorFor(DesktopGroupBadgeTone tone) => switch (tone) {
       DesktopGroupBadgeTone.danger => tokens.semantic(DesktopTone.danger).base,
-      DesktopGroupBadgeTone.warning => tokens.semantic(DesktopTone.warning).base,
+      DesktopGroupBadgeTone.warning =>
+        tokens.semantic(DesktopTone.warning).base,
       DesktopGroupBadgeTone.accent => tokens.primary,
       DesktopGroupBadgeTone.info => tokens.semantic(DesktopTone.info).base,
       DesktopGroupBadgeTone.none => tokens.textMuted,
@@ -365,18 +372,16 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
         widget.collapsedGroups.contains(group.id);
     final list = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 2,
       children: [
         for (final item in group.items)
-          Padding(
-            padding: EdgeInsets.only(bottom: rowHeight == 33 ? 0 : 2),
-            child: DesktopNavMotionSlot(
-              itemKey: item.keyName,
-              child: _NavRow(
-                key: ValueKey(item.keyName),
-                item: item,
-                expanded: widget.expanded,
-                height: rowHeight,
-              ),
+          DesktopNavMotionSlot(
+            itemKey: item.keyName,
+            child: _NavRow(
+              key: ValueKey(item.keyName),
+              item: item,
+              expanded: widget.expanded,
+              height: rowHeight,
             ),
           ),
       ],
@@ -402,4 +407,3 @@ final class _DesktopShellNavigationState extends State<DesktopShellNavigation> {
     );
   }
 }
-

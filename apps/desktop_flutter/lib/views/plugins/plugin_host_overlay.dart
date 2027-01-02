@@ -14,11 +14,13 @@ final class _PluginSlotTriggerStrip extends StatelessWidget {
     required this.panels,
     required this.maxDirect,
     required this.compact,
+    this.iconOnly = false,
   });
 
   final List<PluginPanelSlot> panels;
   final int maxDirect;
   final bool compact;
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +31,7 @@ final class _PluginSlotTriggerStrip extends StatelessWidget {
     final overflow = panels.skip(maxDirect).toList(growable: false);
 
     return Wrap(
+      alignment: iconOnly ? WrapAlignment.center : WrapAlignment.start,
       spacing: 4,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -42,7 +45,9 @@ final class _PluginSlotTriggerStrip extends StatelessWidget {
                   : DesktopButtonKind.ghost,
               height: compact ? 24 : 28,
               padding: EdgeInsets.symmetric(
-                horizontal: slot.displayMode == 'icon-label' ? 8 : 6,
+                horizontal: !iconOnly && slot.displayMode == 'icon-label'
+                    ? 8
+                    : 6,
               ),
               onPressed: () => host.openPanel(
                 slot.plugin.id,
@@ -59,7 +64,7 @@ final class _PluginSlotTriggerStrip extends StatelessWidget {
                         ? tokens.primary
                         : tokens.textMuted,
                   ),
-                  if (slot.displayMode == 'icon-label') ...[
+                  if (!iconOnly && slot.displayMode == 'icon-label') ...[
                     const SizedBox(width: 5),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 112),
@@ -199,7 +204,9 @@ final class PluginSidebarNavTriggers extends StatelessWidget {
 
 /// 左导轨底部插件触发条（`sidebar.footer`）。
 final class PluginSidebarFooterTriggers extends StatelessWidget {
-  const PluginSidebarFooterTriggers({super.key});
+  const PluginSidebarFooterTriggers({super.key, this.expanded = true});
+
+  final bool expanded;
 
   @override
   Widget build(BuildContext context) {
@@ -208,11 +215,16 @@ final class PluginSidebarFooterTriggers extends StatelessWidget {
       return const SizedBox.shrink();
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      padding: EdgeInsets.only(
+        left: expanded ? 4 : 0,
+        right: expanded ? 4 : 0,
+        bottom: 10,
+      ),
       child: _PluginSlotTriggerStrip(
         panels: host.slots.sidebarFooterPanels,
         maxDirect: 3,
-        compact: true,
+        compact: false,
+        iconOnly: !expanded,
       ),
     );
   }
