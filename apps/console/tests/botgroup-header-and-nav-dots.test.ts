@@ -36,6 +36,32 @@ test("群顶栏以单一按钮展开和收起交互流，保留高频操作、�
   assert.ok(header.includes("activeGroup.workspacePath?.trim()"))
 })
 
+test("顶栏仅图标按钮固定为 32px 方形，交互流保留对称内边距和自适应宽度", () => {
+  const css = fs.readFileSync(path.join(CONSOLE_ROOT, "src/trail-shell.css"), "utf8")
+  assert.doesNotMatch(css, /\.trail-tools\s*>\s*button\s*\{[^}]*(?:width\s*:\s*32px|padding\s*:\s*0)/)
+  const iconRule = css.match(/\.trail-tools\s*>\s*button:is\(\[data-size\^="icon"\],\s*\.trail-browser\)\s*\{([^}]*)\}/)
+  assert.ok(iconRule)
+  assert.match(iconRule[1], /width:\s*32px/)
+  assert.match(iconRule[1], /height:\s*32px/)
+  assert.match(iconRule[1], /padding:\s*0/)
+
+  const flow = fs.readFileSync(path.join(CONSOLE_ROOT, "src/components/botgroup-interaction-flow.tsx"), "utf8")
+  const start = flow.indexOf("export function BotGroupInteractionFlowTrigger")
+  const trigger = flow.slice(start, flow.indexOf("</Button>", start))
+  assert.match(trigger, /\bh-8\b/)
+  assert.doesNotMatch(trigger, /data-icon="inline-start"|size="icon/)
+})
+
+test("窄栏将头像收至成员名册，显示总人数并为交互流保留工作区间距", () => {
+  const css = fs.readFileSync(path.join(CONSOLE_ROOT, "src/views/trail-groups.css"), "utf8")
+  const view = fs.readFileSync(path.join(CONSOLE_ROOT, "src/views/botgroups-view.tsx"), "utf8")
+  assert.match(view, /trail-roster-total[^>]*>\s*<UsersIcon[^>]*>\s*<span[^>]*>\{orderedMembers.length\}/)
+  const compact = css.slice(css.indexOf("@container (max-width: 540px)"), css.indexOf("@container (max-width: 350px)"))
+  assert.match(compact, /\.trail-members > button:not\(:last-child\)[^{]*\{\s*display:\s*none/)
+  assert.match(compact, /\.trail-roster-total\s*\{\s*display:\s*inline-flex/)
+  assert.match(css, /\.trail-workspace-branch-trigger\s*\{[^}]*flex-shrink:\s*0/)
+})
+
 test("全站顶栏统一瘦身至 52px 且协作群左侧合并单行（5 枚紧凑头像 + 低调分支微标）", () => {
   const trailShell = fs.readFileSync(path.join(CONSOLE_ROOT, "src/trail-shell.css"), "utf8")
   const trailGroups = fs.readFileSync(path.join(CONSOLE_ROOT, "src/views/trail-groups.css"), "utf8")

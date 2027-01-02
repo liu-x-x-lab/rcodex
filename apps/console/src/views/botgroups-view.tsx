@@ -4518,6 +4518,10 @@ export function BotGroupsView({
                           title={`查看全部 ${orderedMembers.length} 位群成员`}
                           className="inline-flex h-6 items-center gap-1 rounded-full bg-foreground/[0.045] px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground dark:bg-white/[0.055] dark:hover:bg-white/[0.09]"
                         >
+                          <span className="trail-roster-total hidden items-center gap-1">
+                            <UsersIcon className="size-3" />
+                            <span className="tabular-nums">{orderedMembers.length}</span>
+                          </span>
                           <span className="inline-flex items-center gap-1 sm:hidden">
                             {mobileOverflow > 0 ? (
                               <span className="tabular-nums">+{mobileOverflow}</span>
